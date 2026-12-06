@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:religious_tasks_app/core/services/storage_service.dart';
@@ -11,6 +12,7 @@ import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.da
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
 import 'package:religious_tasks_app/features/quran/theme/mushaf_reader_theme.dart';
 import 'package:religious_tasks_app/features/quran/widgets/ayah_tafsir_sheet.dart';
+import 'package:religious_tasks_app/features/quran/widgets/mushaf_marks_guide_sheet.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_page_side_indicator.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_paged_reader.dart';
 
@@ -158,13 +160,15 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     final arabicAyah = QuranTextFormatter.toArabicDigits(verseNum);
     final isAlreadySelected =
         _selectedPage == absolutePage && _selectedAyahNumber == ayahNumber;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark =
+        Provider.of<ThemeProvider>(context, listen: false).isQuranDark(context);
 
     setState(() {
       _inspectingVerse = verseNum;
       _inspectingPage = absolutePage;
     });
 
+    final sheetTitleColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: isDark ? const Color(0xFF15202B) : Colors.white,
@@ -185,7 +189,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                   style: GoogleFonts.cairo(
                     fontSize: 15.5,
                     fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    color: sheetTitleColor,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -198,7 +202,10 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                   ),
                   title: Text(
                     isAlreadySelected ? "إلغاء تحديد الآية" : "تحديد الآية",
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                    style: GoogleFonts.cairo(
+                      fontWeight: FontWeight.bold,
+                      color: sheetTitleColor,
+                    ),
                   ),
                   onTap: () => Navigator.pop(ctx, 'select'),
                 ),
@@ -207,7 +214,10 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                       const Icon(Icons.menu_book_rounded, color: Colors.teal),
                   title: Text(
                     "تفسير الآية",
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                    style: GoogleFonts.cairo(
+                      fontWeight: FontWeight.bold,
+                      color: sheetTitleColor,
+                    ),
                   ),
                   onTap: () => Navigator.pop(ctx, 'tafsir'),
                 ),
@@ -475,6 +485,11 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     final currentAbsPage = _kahfStartPage + _currentPageIndex;
     final hasSelectedVerse =
         _selectedPage == currentAbsPage && _selectedAyahNumber != null;
+    final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final subtitleColor =
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+    final disabledTitleColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     showModalBottomSheet<void>(
       context: context,
@@ -496,7 +511,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                   style: GoogleFonts.cairo(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    color: titleColor,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -505,11 +520,17 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                       color: Colors.amber),
                   title: Text(
                     "حفظ الصفحة الحالية",
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                    style: GoogleFonts.cairo(
+                      fontWeight: FontWeight.bold,
+                      color: titleColor,
+                    ),
                   ),
                   subtitle: Text(
                     "صفحة ${QuranTextFormatter.toArabicDigits(currentAbsPage.toString())}",
-                    style: GoogleFonts.cairo(fontSize: 12),
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      color: subtitleColor,
+                    ),
                   ),
                   onTap: () {
                     Navigator.pop(ctx);
@@ -525,16 +546,17 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                     "حفظ الآية المحددة",
                     style: GoogleFonts.cairo(
                       fontWeight: FontWeight.bold,
-                      color: hasSelectedVerse
-                          ? null
-                          : (isDark ? Colors.white54 : Colors.grey),
+                      color: hasSelectedVerse ? titleColor : disabledTitleColor,
                     ),
                   ),
                   subtitle: Text(
                     hasSelectedVerse
                         ? "آية ${QuranTextFormatter.toArabicDigits(_selectedAyahNumber.toString())}"
                         : "اضغط مطولاً على أي آية واختر تحديد الآية أولاً",
-                    style: GoogleFonts.cairo(fontSize: 12),
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      color: subtitleColor,
+                    ),
                   ),
                   onTap: () {
                     Navigator.pop(ctx);
@@ -561,11 +583,17 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                           color: Colors.teal),
                       title: Text(
                         "الانتقال للصفحة المحفوظة",
-                        style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                        style: GoogleFonts.cairo(
+                          fontWeight: FontWeight.bold,
+                          color: titleColor,
+                        ),
                       ),
                       subtitle: Text(
                         "صفحة ${QuranTextFormatter.toArabicDigits(_savedPageBookmark.toString())}",
-                        style: GoogleFonts.cairo(fontSize: 12),
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          color: subtitleColor,
+                        ),
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.delete_outline_rounded,
@@ -593,11 +621,17 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                           color: Colors.amber),
                       title: Text(
                         "الانتقال للآية المحفوظة",
-                        style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                        style: GoogleFonts.cairo(
+                          fontWeight: FontWeight.bold,
+                          color: titleColor,
+                        ),
                       ),
                       subtitle: Text(
                         "ص ${QuranTextFormatter.toArabicDigits(_savedVerseBookmarkPage.toString())} • آية ${QuranTextFormatter.toArabicDigits(_savedVerseBookmarkVerse!)}",
-                        style: GoogleFonts.cairo(fontSize: 12),
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          color: subtitleColor,
+                        ),
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.delete_outline_rounded,
@@ -709,7 +743,8 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final themeProvider = Provider.of<ThemeProvider>(context);
+    final isDark = themeProvider.isQuranDark(context);
 
     final accent = context.primaryColor;
     final paperColor =
@@ -863,6 +898,22 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                                               visualDensity:
                                                   VisualDensity.compact,
                                               icon: Icon(
+                                                isDark
+                                                    ? Icons.wb_sunny_rounded
+                                                    : Icons.dark_mode_rounded,
+                                                color: readerTheme.actionIcon,
+                                              ),
+                                              tooltip: isDark
+                                                  ? "تغيير إلى الوضع الفاتح للقرآن"
+                                                  : "تغيير إلى الوضع الداكن للقرآن",
+                                              onPressed: () {
+                                                themeProvider.toggleQuranTheme(context);
+                                              },
+                                            ),
+                                            IconButton(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: Icon(
                                                 (_savedPageBookmark != null ||
                                                         _savedVerseBookmarkPage !=
                                                             null)
@@ -894,6 +945,10 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                                               onPressed: () =>
                                                   _showVirtueDialog(
                                                       context, isDark),
+                                            ),
+                                            MushafMarksGuideButton(
+                                              isDark: isDark,
+                                              iconColor: readerTheme.actionIcon,
                                             ),
                                           ],
                                         ),

@@ -12,6 +12,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../../core/constants/strings.dart';
 import '../../../features/happiness_jar/data/happiness_jar_data.dart';
+import '../../../features/quran/services/khatmah_planner_service.dart';
 import '../audio/radio_service.dart';
 import 'notification_preferences.dart';
 import 'notification_preferences_service.dart';
@@ -77,6 +78,7 @@ class AppNotificationService {
   static const String salawatChannelId = 'salawat_notifications_v2';
   static const String salawatSound = 'salawat_sound';
   static const String happinessJarChannelId = 'happiness_jar_daily_v1';
+  static const String khatmahChannelId = 'khatmah_daily_v1';
   static const String notificationChannelVersionKey =
       'notification_channels_v19';
 
@@ -84,6 +86,8 @@ class AppNotificationService {
   static const int _salawatNotificationStartId = 6000;
   static const int _happinessJarNotificationStartId = 7000;
   static const int _happinessJarDaysAhead = 14;
+  static const int _khatmahReminderStartId = 8000;
+  static const int _khatmahDaysAhead = 14;
   static const int _dhikrScheduleWindowMinutes = 48 * 60;
   static const int _morningAthkarNotificationId = 3001;
   static const int _eveningAthkarNotificationId = 3002;
@@ -160,6 +164,7 @@ class AppNotificationService {
     await scheduleDhikrNotifications(
         settings: preferences, forceReschedule: forceReschedule);
     await scheduleHappinessJarNotifications(settings: preferences);
+    await scheduleKhatmahDailyReminder();
   }
 
   Future<void> scheduleMorningEveningAthkar({
@@ -921,6 +926,30 @@ class AppNotificationService {
         ),
       );
     }
+
+    try {
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          khatmahChannelId,
+          'تذكير ورد الختمة اليومي',
+          description: 'تذكير يومي بمتابعة ورد القرآن الكريم وخطة الختمة',
+          importance: Importance.max,
+          sound: RawResourceAndroidNotificationSound(dhikrSound),
+          playSound: true,
+        ),
+      );
+    } catch (e) {
+      if (!_isInvalidSoundError(e)) rethrow;
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          khatmahChannelId,
+          'تذكير ورد الختمة اليومي',
+          description: 'تذكير يومي بمتابعة ورد القرآن الكريم وخطة الختمة',
+          importance: Importance.max,
+          playSound: true,
+        ),
+      );
+    }
   }
 
   Future<void> _configureLocalTimeZone() async {
@@ -1141,6 +1170,89 @@ class AppNotificationService {
         ),
       );
     }
+  }
+
+  Future<void> scheduleKhatmahDailyReminder({
+    KhatmahReminderSettings? settings,
+  }) async {
+    await _ensureInitialized();
+    final reminder =
+        settings ?? await KhatmahPlannerService.loadReminderSettings();
+
+    for (int i = 0; i <= 20; i++) {
+      await _plugin.cancel(_khatmahReminderStartId + i);
+    }
+
+    if (!reminder.enabled) return;
+
+    final plan = await KhatmahPlannerService.loadPlan();
+    final now = tz.TZDateTime.now(tz.local);
+    int scheduledCount = 0;
+
+    for (int dayOffset = 0;
+        dayOffset <= _khatmahDaysAhead &&
+            scheduledCount < _khatmahDaysAhead;
+        dayOffset++) {
+      final candidate = tz.TZDateTime(
+        tz.local,
+        now.year,
+        now.month,
+        now.day + dayOffset,
+        reminder.hour,
+        reminder.minute,
+      );
+
+      if (candidate.isBefore(now.add(const Duration(seconds: 5)))) {
+        continue;
+      }
+
+      final dayDate = DateTime(candidate.year, candidate.month, candidate.day);
+      final body = plan != null
+          ? plan.getTodayRequirement(now: dayDate)
+          : 'لا تنسَ وردك اليومي من القرآن الكريم، ولو صفحات يسيرة تداوم عليها.';
+      const title = '📖 موعد وردك القرآني اليومي';
+
+      await _safeZonedSchedule(
+        _khatmahReminderStartId + scheduledCount,
+        title,
+        body,
+        candidate,
+        _buildKhatmahNotificationDetails(title: title, expandedBody: body),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        invalidSoundFallback: _buildKhatmahNotificationDetails(
+          title: title,
+          expandedBody: body,
+          useCustomSound: false,
+        ),
+      );
+      scheduledCount++;
+    }
+  }
+
+  NotificationDetails _buildKhatmahNotificationDetails({
+    required String title,
+    required String expandedBody,
+    bool useCustomSound = true,
+  }) {
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        khatmahChannelId,
+        'تذكير ورد الختمة اليومي',
+        channelDescription: 'تذكير يومي بمتابعة ورد القرآن الكريم وخطة الختمة',
+        importance: Importance.max,
+        priority: Priority.max,
+        sound: useCustomSound
+            ? const RawResourceAndroidNotificationSound(dhikrSound)
+            : null,
+        playSound: true,
+        styleInformation: BigTextStyleInformation(
+          expandedBody,
+          contentTitle: title,
+          summaryText: 'متابع الختمة 📖',
+        ),
+        visibility: NotificationVisibility.public,
+      ),
+    );
   }
 
   NotificationDetails _buildHappinessJarNotificationDetails({

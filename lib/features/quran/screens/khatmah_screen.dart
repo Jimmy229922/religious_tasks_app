@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
-import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
@@ -12,7 +10,13 @@ import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_index_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
 import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
+import 'package:religious_tasks_app/features/quran/widgets/khatmah_activity_tab.dart';
+import 'package:religious_tasks_app/features/quran/widgets/khatmah_completion_dialog.dart';
+import 'package:religious_tasks_app/features/quran/widgets/khatmah_manual_juz_tab.dart';
+import 'package:religious_tasks_app/features/quran/widgets/khatmah_plan_tab.dart';
+import 'package:religious_tasks_app/features/quran/widgets/khatmah_planner_sheet.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
+import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 
 class KhatmahScreen extends StatefulWidget {
   const KhatmahScreen({super.key});
@@ -26,192 +30,229 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
   Color get _emeraldDark => context.primaryDarkColor;
   static const Color _gold = Color(0xFFD4AF37);
   static const List<int> _juzStartPages = [
-    1, 22, 42, 62, 82, 102, 122, 142, 162, 182,
-    202, 222, 242, 262, 282, 302, 322, 342, 362, 382,
+    1, 22, 42, 62, 82, 102, 121, 142, 162, 182,
+    201, 222, 242, 262, 282, 302, 322, 342, 362, 382,
     402, 422, 442, 462, 482, 502, 522, 542, 562, 582,
   ];
+  static const List<int> _hizbStartPages = [
+    1, 11, 22, 32, 42, 51, 62, 72, 82, 92,
+    102, 112, 121, 132, 142, 151, 162, 173, 182, 192,
+    201, 212, 222, 231, 242, 252, 262, 272, 282, 292,
+    302, 312, 322, 332, 342, 352, 362, 371, 382, 392,
+    402, 413, 422, 431, 442, 451, 462, 472, 482, 491,
+    502, 513, 522, 531, 542, 553, 562, 572, 582, 591,
+  ];
 
-  late TextEditingController _ayahController;
-  late SurahInfo _selectedSurah;
+  late TextEditingController _pageController;
+  SurahInfo _selectedSurah = QuranData.surahs.first;
+  KhatmahManualMode _manualMode = KhatmahManualMode.pageNumber;
+  int _selectedTabIndex = 0;
+  int _selectedManualJuz = 1;
+  int _selectedManualHizb = 1;
+
+  KhatmahPosition _position = const KhatmahPosition();
   KhatmahPlan? _plan;
+  Set<String> _todayPrayerChecks = <String>{};
+  KhatmahDailyLog _dailyLog = const KhatmahDailyLog(
+    dailyPagesRead: <String, int>{},
+    currentStreak: 0,
+    todayPages: 0,
+  );
+  List<KhatmahCompletionRecord> _completedKhatmahs = const [];
+  KhatmahReminderSettings _reminderSettings = const KhatmahReminderSettings();
 
-  String _resolvedKey = '';
-  String _resolvedVerseText = '';
-  int _resolvedPage = 1;
-  bool _isResolvingVerse = false;
   bool _isSavingManual = false;
+  String _todayRangeKey = '';
+  String _todayBoundaryLabel = '';
 
   @override
   void initState() {
     super.initState();
-    final vm = Provider.of<TasksViewModel>(context, listen: false);
-    vm.syncQuranBookmarkFromPrefs();
-    _selectedSurah = QuranRepository.findSurahByName(vm.lastSurah);
-    _ayahController = TextEditingController(text: vm.lastAyah.toString());
-    _resolvedPage = vm.lastPage;
-    _resolvedVerseText = vm.lastVerseText;
-
-    // Preload Quran data in background for instant verse lookup
+    _pageController = TextEditingController(text: '1');
     QuranRepository.loadQuran();
     QuranRepository.loadPageMapping();
-
-    _loadPlan();
-    _ensureVerseResolved(
-      surahNumber: _selectedSurah.number,
-      ayahNumber: vm.lastAyah,
-      fallbackVerseText: vm.lastVerseText,
-      fallbackPage: vm.lastPage,
-    );
+    _loadKhatmahState();
   }
 
   @override
   void dispose() {
-    _ayahController.dispose();
+    _pageController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadPlan() async {
+  Future<void> _loadKhatmahState() async {
     final plan = await KhatmahPlannerService.loadPlan();
-    if (mounted) {
-      setState(() {
-        _plan = plan;
-      });
-    }
-  }
-
-  Future<void> _ensureVerseResolved({
-    required int surahNumber,
-    required int ayahNumber,
-    String fallbackVerseText = '',
-    int fallbackPage = 1,
-  }) async {
-    final key = '$surahNumber:$ayahNumber';
-    if (_resolvedKey == key && _resolvedVerseText.isNotEmpty) return;
-
-    _resolvedKey = key;
-    if (mounted) {
-      setState(() {
-        _isResolvingVerse = true;
-      });
-    }
-
-    final results = await Future.wait([
-      QuranRepository.getVerseText(surahNumber, ayahNumber),
-      QuranRepository.getPageForAyah(surahNumber, ayahNumber),
+    final results = await Future.wait<dynamic>([
+      KhatmahPlannerService.loadKhatmahPosition(
+        fallbackStartPage: plan?.startPage ?? 1,
+      ),
+      KhatmahPlannerService.loadTodayPrayerChecks(),
+      KhatmahPlannerService.loadDailyLog(),
+      KhatmahPlannerService.loadCompletedKhatmahs(),
+      KhatmahPlannerService.loadReminderSettings(),
     ]);
+    if (!mounted) return;
 
-    if (!mounted || _resolvedKey != key) return;
+    final pos = results[0] as KhatmahPosition;
+    var checks = results[1] as Set<String>;
+    final dailyLog = results[2] as KhatmahDailyLog;
+    final history = results[3] as List<KhatmahCompletionRecord>;
+    final reminder = results[4] as KhatmahReminderSettings;
 
-    final fetchedText = results[0] as String?;
-    final fetchedPage = results[1] as int;
+    if (plan != null) {
+      checks = await KhatmahPlannerService.syncPrayerChecksWithPage(
+        pos.savedPage,
+        plan,
+      );
+      if (!mounted) return;
+      _resolveTodayRangeBoundary(plan);
+    } else {
+      _todayRangeKey = '';
+      _todayBoundaryLabel = '';
+    }
+
+    final resolvedSurah = QuranData.surahs.firstWhere(
+      (s) => s.number == pos.surahNumber,
+      orElse: () => QuranData.surahs.first,
+    );
+    final pageStr = pos.savedPage.toString();
+    if (_pageController.text != pageStr) {
+      _pageController.text = pageStr;
+    }
 
     setState(() {
-      _resolvedVerseText = (fetchedText != null && fetchedText.isNotEmpty)
-          ? fetchedText
-          : fallbackVerseText;
-      _resolvedPage = fetchedPage > 0 ? fetchedPage : fallbackPage;
-      _isResolvingVerse = false;
+      _plan = plan;
+      _position = pos;
+      _selectedSurah = resolvedSurah;
+      _selectedManualJuz = QuranPageMapping.getJuzForPage(pos.savedPage);
+      _selectedManualHizb = QuranPageMapping.getHizbForPage(pos.savedPage);
+      _todayPrayerChecks = checks;
+      _dailyLog = dailyLog;
+      _completedKhatmahs = history;
+      _reminderSettings = reminder;
     });
   }
 
-  void _syncEditorWithVm(TasksViewModel vm) {
-    final surah = QuranRepository.findSurahByName(vm.lastSurah);
-    _selectedSurah = surah;
-    final ayahStr = vm.lastAyah.clamp(1, surah.ayahCount).toString();
-    if (_ayahController.text != ayahStr) {
-      _ayahController.text = ayahStr;
-    }
+  Future<void> _resolveTodayRangeBoundary(KhatmahPlan plan) async {
+    final range = plan.getTodayRange();
+    if (range.isCompleted) return;
+    final key = '${range.firstPage}-${range.lastPage}';
+    if (_todayRangeKey == key && _todayBoundaryLabel.isNotEmpty) return;
+    _todayRangeKey = key;
+
+    try {
+      final results = await Future.wait([
+        QuranRepository.getPageContent(range.firstPage),
+        QuranRepository.getPageContent(range.lastPage),
+      ]);
+      if (!mounted || _todayRangeKey != key) return;
+      final startContent = results[0];
+      final endContent = results[1];
+      if (startContent.sections.isNotEmpty && endContent.sections.isNotEmpty) {
+        final firstSec = startContent.sections.first;
+        final lastSec = endContent.sections.last;
+        final startAyahAr = QuranTextFormatter.toArabicDigits(
+          firstSec.verseStart.toString(),
+        );
+        final endAyahAr = QuranTextFormatter.toArabicDigits(
+          lastSec.verseEnd.toString(),
+        );
+        setState(() {
+          _todayBoundaryLabel =
+              'من ${firstSec.surahName} $startAyahAr إلى ${lastSec.surahName} $endAyahAr';
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveKhatmahPagePosition({
+    required TasksViewModel vm,
+    required int page,
+    int? surahNumber,
+    String? surahName,
+    bool recordProgress = true,
+  }) async {
+    final clampedPage = page.clamp(1, 604);
+    final updatedPos = await KhatmahPlannerService.saveKhatmahPosition(
+      clampedPage,
+      surahNumber: surahNumber,
+      surahName: surahName,
+      alsoUpdateLastRead: true,
+      recordProgress: recordProgress,
+    );
+    if (!mounted) return;
+    await _loadKhatmahState();
+    if (!mounted) return;
+    _checkAutoCompleteDailyWird(vm, updatedPos.savedPage);
+
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF0F172A),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: _gold.withValues(alpha: 0.5)),
+        ),
+        content: Row(
+          children: [
+            const Icon(Icons.bookmark_added_rounded,
+                color: Colors.amberAccent, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'تم حفظ موضع الختمة: ص ${QuranTextFormatter.toArabicDigits(updatedPos.savedPage.toString())} • سورة ${updatedPos.surahName}',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _saveManualPosition(TasksViewModel vm) async {
     if (_isSavingManual) return;
     FocusScope.of(context).unfocus();
-
-    final parsedAyah =
-        QuranTextFormatter.parseVerseNumber(_ayahController.text) ?? 1;
-    final clampedAyah = parsedAyah.clamp(1, _selectedSurah.ayahCount);
-    _ayahController.text = clampedAyah.toString();
-
     setState(() => _isSavingManual = true);
 
     try {
-      final results = await Future.wait([
-        QuranRepository.getPageForAyah(_selectedSurah.number, clampedAyah),
-        QuranRepository.getVerseText(_selectedSurah.number, clampedAyah),
-      ]);
+      final int targetPage;
+      int? surahNum;
+      String? surahName;
 
-      final page = (results[0] as int).clamp(1, 604);
-      final verseText = (results[1] as String?) ?? '';
-      final words = verseText.split(RegExp(r'\s+'));
-      final snippet = words.length <= 7
-          ? verseText
-          : '${words.take(7).join(' ')} ...';
-
-      // Sync global Quran bookmark so QuranIndex & QuranSurahReader stay aligned
-      if (StorageService.isInitialized) {
-        final prefs = StorageService.instance.prefs;
-        await prefs.setString(
-          'quran_global_bookmark_verse',
-          clampedAyah.toString(),
-        );
-        await prefs.setInt('quran_global_bookmark_page', page);
-        await prefs.setString(
-          'quran_global_bookmark_surah_name',
-          _selectedSurah.name,
-        );
-        await prefs.setInt(
-          'quran_global_bookmark_surah_number',
-          _selectedSurah.number,
-        );
-        await prefs.setString('quran_global_bookmark_snippet', snippet);
-        await prefs.setString('quran_global_bookmark_full_text', verseText);
-        await prefs.setInt('last_read_surah_number', _selectedSurah.number);
-        await prefs.setString('last_read_surah_name', _selectedSurah.name);
+      if (_manualMode == KhatmahManualMode.pageNumber) {
+        final parsed =
+            QuranTextFormatter.parseVerseNumber(_pageController.text) ?? 1;
+        targetPage = parsed.clamp(1, 604);
+      } else if (_manualMode == KhatmahManualMode.surahStart) {
+        targetPage =
+            (QuranPageMapping.surahStartPage[_selectedSurah.number] ?? 1)
+                .clamp(1, 604);
+        surahNum = _selectedSurah.number;
+        surahName = _selectedSurah.name;
+      } else {
+        targetPage = _hizbStartPages[(_selectedManualHizb - 1).clamp(0, 59)];
       }
 
-      await vm.updateQuranProgress(
-        _selectedSurah.name,
-        clampedAyah,
-        surahNumber: _selectedSurah.number,
-        page: page,
-        verseText: verseText,
-        hasBookmark: true,
-      );
+      if (surahNum == null) {
+        final pageContent = await QuranRepository.getPageContent(targetPage);
+        if (pageContent.sections.isNotEmpty) {
+          surahNum = pageContent.sections.first.surahNumber;
+          surahName = pageContent.sections.first.surahName;
+        }
+      }
 
-      if (!mounted) return;
-      setState(() {
-        _resolvedKey = '${_selectedSurah.number}:$clampedAyah';
-        _resolvedPage = page;
-        _resolvedVerseText = verseText;
-      });
-
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: const Color(0xFF0F172A),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(color: _gold.withValues(alpha: 0.5)),
-          ),
-          content: Row(
-            children: [
-              const Icon(Icons.bookmark_added_rounded,
-                  color: Colors.amberAccent, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  "تم حفظ موقفك: سورة ${_selectedSurah.name} • آية ${QuranTextFormatter.toArabicDigits(clampedAyah.toString())} • ص ${QuranTextFormatter.toArabicDigits(page.toString())}",
-                  style: GoogleFonts.cairo(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+      await _saveKhatmahPagePosition(
+        vm: vm,
+        page: targetPage,
+        surahNumber: surahNum,
+        surahName: surahName,
       );
     } finally {
       if (mounted) {
@@ -220,35 +261,323 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
     }
   }
 
-  Future<void> _openQuranAtPosition(
-    SurahInfo surah,
-    int page,
-    TasksViewModel vm,
-  ) async {
+  void _checkAutoCompleteDailyWird(TasksViewModel vm, int savedPage) {
+    final plan = _plan;
+    if (plan == null) return;
+    final range = plan.getTodayRange();
+    final slices = plan.getPrayerSlices();
+    final allSlicesChecked = slices.isNotEmpty &&
+        slices.every((s) => _todayPrayerChecks.contains(s.key));
+    if ((!range.isCompleted && savedPage >= range.lastPage) ||
+        allSlicesChecked) {
+      vm.setQuranWirdCompleted(true);
+    }
+  }
+
+  Future<void> _openKhatmahReader(int targetPage, TasksViewModel vm) async {
+    final clampedPage = targetPage.clamp(1, 604);
+    final range = QuranPageMapping.getPageRange(clampedPage);
+    final surah = QuranData.surahs.firstWhere(
+      (s) => s.number == range.startSurah,
+      orElse: () => QuranData.surahs.first,
+    );
+
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => QuranSurahReaderScreen(
           surah: surah,
-          initialPage: page,
+          initialPage: clampedPage,
+          khatmahMode: true,
         ),
       ),
     );
     if (!mounted) return;
-    vm.syncQuranBookmarkFromPrefs();
-    _syncEditorWithVm(vm);
-    _resolvedKey = '';
-    _ensureVerseResolved(
-      surahNumber: QuranRepository.findSurahByName(vm.lastSurah).number,
-      ayahNumber: vm.lastAyah,
-      fallbackVerseText: vm.lastVerseText,
-      fallbackPage: vm.lastPage,
+    await _loadKhatmahState();
+    if (!mounted) return;
+    _checkAutoCompleteDailyWird(vm, _position.savedPage);
+  }
+
+  Future<void> _syncReminderSchedule([KhatmahReminderSettings? settings]) async {
+    try {
+      await AppNotificationService().scheduleKhatmahDailyReminder(
+        settings: settings,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _handleCompleteKhatmah(TasksViewModel vm) async {
+    HapticFeedback.heavyImpact();
+    final activePlan = _plan;
+    final updatedRecords = await KhatmahPlannerService.completeKhatmah(
+      startPage: activePlan?.startPage ?? 1,
+      startDateMillis: activePlan?.startDateMillis,
+    );
+    if (!mounted) return;
+    vm.setQuranWirdCompleted(true);
+    await _syncReminderSchedule();
+    if (!mounted) return;
+
+    final latest = updatedRecords.first;
+    setState(() {
+      _completedKhatmahs = updatedRecords;
+      _plan = null;
+    });
+
+    await showKhatmahCompletionDialog(
+      context,
+      khatmahNumber: latest.index,
+      daysTaken: latest.totalDays,
+      onStartNewKhatmah: () {
+        _saveKhatmahPagePosition(
+          vm: vm,
+          page: 1,
+          surahNumber: 1,
+          surahName: QuranData.surahs.first.name,
+          recordProgress: false,
+        );
+      },
+    );
+  }
+
+  Future<void> _toggleReminder(bool enabled) async {
+    final next = _reminderSettings.copyWith(enabled: enabled);
+    await KhatmahPlannerService.saveReminderSettings(next);
+    await _syncReminderSchedule(next);
+    if (!mounted) return;
+    setState(() {
+      _reminderSettings = next;
+    });
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          enabled
+              ? 'تم تفعيل تذكير ورد الختمة اليومي ✓'
+              : 'تم إيقاف تذكير ورد الختمة',
+          style: const TextStyle(fontFamily: 'Cairo'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickReminderTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: _reminderSettings.hour,
+        minute: _reminderSettings.minute,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final next = _reminderSettings.copyWith(
+      enabled: true,
+      hour: picked.hour,
+      minute: picked.minute,
+    );
+    await KhatmahPlannerService.saveReminderSettings(next);
+    await _syncReminderSchedule(next);
+    if (!mounted) return;
+    setState(() {
+      _reminderSettings = next;
+    });
+  }
+
+  void _showRebalanceDialog(int savedPage, KhatmahPlan plan) {
+    final preview = plan.previewRebalance(savedPage);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final remPagesAr =
+        QuranTextFormatter.toArabicDigits(preview.remainingPages.toString());
+    final remDaysAr =
+        QuranTextFormatter.toArabicDigits(preview.remainingDays.toString());
+    final fitDailyAr = QuranTextFormatter.toArabicDigits(
+      preview.fitRemainingDaysDaily.toString(),
+    );
+    final extendDaysAr = QuranTextFormatter.toArabicDigits(
+      preview.extendDurationDays.toString(),
+    );
+    final extendDailyAr = QuranTextFormatter.toArabicDigits(
+      preview.extendDailyPages.toString(),
+    );
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF162130) : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.auto_fix_high_rounded, color: _gold),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'إعادة جدولة الختمة بذكاء',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'المتبقي لك $remPagesAr صفحة من موضعك المحفوظ (ص ${QuranTextFormatter.toArabicDigits(savedPage.toString())}). اختر طريقة التوزيع الأنسب:',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12.5,
+                  color: isDark ? Colors.white70 : Colors.grey.shade700,
+                ),
+              ),
+              const SizedBox(height: 14),
+              _buildRebalanceOptionCard(
+                isDark: isDark,
+                recommended: !preview.shouldSuggestExtension,
+                title: 'على الأيام المتبقية ($remDaysAr يوماً)',
+                subtitle: 'الورد الجديد: $fitDailyAr صفحة يومياً',
+                icon: Icons.event_available_rounded,
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await KhatmahPlannerService.rebalancePlan(
+                    savedPage,
+                    extendDuration: false,
+                  );
+                  await _syncReminderSchedule();
+                  await _loadKhatmahState();
+                },
+              ),
+              const SizedBox(height: 10),
+              _buildRebalanceOptionCard(
+                isDark: isDark,
+                recommended: preview.shouldSuggestExtension,
+                title: 'تمديد المدة بنفس وتيرتك ($extendDaysAr يوماً)',
+                subtitle: 'ورد مريح: $extendDailyAr صفحة يومياً',
+                icon: Icons.more_time_rounded,
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await KhatmahPlannerService.rebalancePlan(
+                    savedPage,
+                    extendDuration: true,
+                  );
+                  await _syncReminderSchedule();
+                  await _loadKhatmahState();
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text(
+                'إلغاء',
+                style: TextStyle(fontFamily: 'Cairo'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRebalanceOptionCard({
+    required bool isDark,
+    required bool recommended,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: recommended
+              ? _emerald.withValues(alpha: isDark ? 0.22 : 0.1)
+              : (isDark ? const Color(0xFF1E2B3C) : const Color(0xFFF8FAFC)),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: recommended
+                ? _emerald
+                : (isDark ? Colors.white12 : Colors.grey.shade300),
+            width: recommended ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: recommended ? _gold : _emerald, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      if (recommended) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: _gold.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'موصى به',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: isDark
+                                  ? Colors.amberAccent
+                                  : const Color(0xFF92400E),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 11.5,
+                      color: isDark ? Colors.white70 : Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   void _showSurahPickerSheet(bool isDark) {
     final searchCtrl = TextEditingController();
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -289,9 +618,10 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                         children: [
                           Icon(Icons.menu_book_rounded, color: _emerald),
                           const SizedBox(width: 8),
-                          Text(
-                            "اختر السورة",
-                            style: GoogleFonts.cairo(
+                          const Text(
+                            'اختر السورة',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
                               fontSize: 17,
                               fontWeight: FontWeight.bold,
                             ),
@@ -305,8 +635,11 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                         controller: searchCtrl,
                         onChanged: (_) => setSheetState(() {}),
                         decoration: InputDecoration(
-                          hintText: "ابحث باسم السورة أو رقمها...",
-                          hintStyle: GoogleFonts.cairo(fontSize: 13),
+                          hintText: 'ابحث باسم السورة أو رقمها...',
+                          hintStyle: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                          ),
                           prefixIcon:
                               Icon(Icons.search_rounded, color: _emerald),
                           filled: true,
@@ -333,17 +666,14 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                           final surah = filtered[index];
                           final isSelected =
                               surah.number == _selectedSurah.number;
+                          final startP =
+                              QuranPageMapping.surahStartPage[surah.number] ??
+                                  1;
                           return InkWell(
                             borderRadius: BorderRadius.circular(14),
                             onTap: () {
                               setState(() {
                                 _selectedSurah = surah;
-                                final curr = int.tryParse(
-                                        _ayahController.text.trim()) ??
-                                    1;
-                                if (curr > surah.ayahCount || curr < 1) {
-                                  _ayahController.text = "1";
-                                }
                               });
                               Navigator.pop(ctx);
                             },
@@ -379,7 +709,8 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                                       child: Text(
                                         QuranTextFormatter.toArabicDigits(
                                             surah.number.toString()),
-                                        style: GoogleFonts.cairo(
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
                                           fontSize: 12,
                                           fontWeight: FontWeight.bold,
                                           color: isSelected
@@ -396,15 +727,17 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          "سورة ${surah.name}",
-                                          style: GoogleFonts.cairo(
+                                          'سورة ${surah.name}',
+                                          style: const TextStyle(
+                                            fontFamily: 'Cairo',
                                             fontSize: 14.5,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
                                         Text(
-                                          "${surah.type} • ${QuranTextFormatter.toArabicDigits(surah.ayahCount.toString())} آية",
-                                          style: GoogleFonts.cairo(
+                                          'تبدأ من صفحة ${QuranTextFormatter.toArabicDigits(startP.toString())}',
+                                          style: TextStyle(
+                                            fontFamily: 'Cairo',
                                             fontSize: 11.5,
                                             color: isDark
                                                 ? Colors.white54
@@ -434,253 +767,67 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
     ).whenComplete(() => searchCtrl.dispose());
   }
 
-  void _showPlannerDialog(int currentPage) {
-    double targetDays = (_plan?.targetDays ?? 30).toDouble();
-    bool startFromCurrentPage = false;
+  void _showPlannerDialog(int currentSavedPage) {
     final messenger = ScaffoldMessenger.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final startPage = startFromCurrentPage ? currentPage.clamp(1, 604) : 1;
-          final remainingPages = 605 - startPage;
-          final dailyPages = (remainingPages / targetDays).ceil();
-          final pagesPerPrayer = (dailyPages / 5).ceil();
-
-          return Directionality(
-            textDirection: TextDirection.rtl,
-            child: AlertDialog(
-              backgroundColor:
-                  isDark ? const Color(0xFF162130) : Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
+    showKhatmahPlannerSheet(
+      context,
+      emerald: _emerald,
+      emeraldDark: _emeraldDark,
+      gold: _gold,
+      existingPlan: _plan,
+      currentSavedPage: currentSavedPage,
+      onSavePlan: (days, startPage) async {
+        await KhatmahPlannerService.savePlan(days, startPage: startPage);
+        await _syncReminderSchedule();
+        await _loadKhatmahState();
+        if (!mounted) return;
+        messenger.showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              'تم اعتماد خطة الختمة الذكية بنجاح',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
               ),
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: _emerald.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(Icons.menu_book_rounded,
-                        color: _gold, size: 22),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      "المنظم الذكي للختمة",
-                      style: GoogleFonts.cairo(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 17,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      "اختر المدة المناسبة لك، وسنحسب وردك اليومي وتوزيعه بعد كل صلاة تلقائياً:",
-                      style: GoogleFonts.cairo(
-                        fontSize: 12.5,
-                        color: isDark ? Colors.white70 : Colors.grey.shade700,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [7, 15, 30, 60].map((d) {
-                        final selected = targetDays.toInt() == d;
-                        return ChoiceChip(
-                          label: Text(
-                            "${QuranTextFormatter.toArabicDigits(d.toString())} يوماً",
-                            style: GoogleFonts.cairo(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: selected
-                                  ? Colors.white
-                                  : (isDark ? Colors.white70 : _emerald),
-                            ),
-                          ),
-                          selected: selected,
-                          selectedColor: _emerald,
-                          backgroundColor: _emerald.withValues(alpha: 0.1),
-                          onSelected: (_) => setDialogState(() {
-                            targetDays = d.toDouble();
-                          }),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          "مدة الختمة:",
-                          style: GoogleFonts.cairo(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
-                        ),
-                        Text(
-                          "${QuranTextFormatter.toArabicDigits(targetDays.toInt().toString())} يوماً",
-                          style: GoogleFonts.cairo(
-                            fontWeight: FontWeight.bold,
-                            color: _emerald,
-                            fontSize: 15,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Slider(
-                      value: targetDays,
-                      min: 5,
-                      max: 60,
-                      divisions: 55,
-                      activeColor: _emerald,
-                      label: "${targetDays.toInt()} يوماً",
-                      onChanged: (val) => setDialogState(() {
-                        targetDays = val;
-                      }),
-                    ),
-                    if (currentPage > 1) ...[
-                      const SizedBox(height: 4),
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        activeTrackColor: _emerald,
-                        title: Text(
-                          "البدء من موقفي الحالي (ص ${QuranTextFormatter.toArabicDigits(currentPage.toString())})",
-                          style: GoogleFonts.cairo(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        value: startFromCurrentPage,
-                        onChanged: (val) => setDialogState(() {
-                          startFromCurrentPage = val;
-                        }),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: _emerald.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: _emerald.withValues(alpha: 0.25),
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Icon(Icons.auto_stories_rounded,
-                                  color: _emerald, size: 19),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  "الورد اليومي: ${QuranTextFormatter.toArabicDigits(dailyPages.toString())} صفحة / يومياً",
-                                  style: GoogleFonts.cairo(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12.5,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Icon(Icons.mosque_rounded,
-                                  color: _emerald, size: 19),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  "بعد كل صلاة: نحو ${QuranTextFormatter.toArabicDigits(pagesPerPrayer.toString())} صفحات",
-                                  style: GoogleFonts.cairo(fontSize: 12),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                if (_plan != null)
-                  TextButton(
-                    onPressed: () async {
-                      await KhatmahPlannerService.clearPlan();
-                      await _loadPlan();
-                      if (ctx.mounted) {
-                        Navigator.pop(ctx);
-                        messenger.showSnackBar(
-                          SnackBar(
-                            behavior: SnackBarBehavior.floating,
-                            content: Text(
-                              "تم إيقاف خطة الختمة",
-                              style: GoogleFonts.cairo(),
-                            ),
-                          ),
-                        );
-                      }
-                    },
-                    child: Text(
-                      "إيقاف الخطة",
-                      style: GoogleFonts.cairo(color: Colors.redAccent),
-                    ),
-                  ),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text("إلغاء", style: GoogleFonts.cairo()),
-                ),
-                ElevatedButton(
-                  onPressed: () async {
-                    await KhatmahPlannerService.savePlan(
-                      targetDays.toInt(),
-                      startPage: startPage,
-                    );
-                    await _loadPlan();
-                    if (ctx.mounted) {
-                      Navigator.pop(ctx);
-                      messenger.showSnackBar(
-                        SnackBar(
-                          behavior: SnackBarBehavior.floating,
-                          content: Text(
-                            "تم اعتماد خطة الختمة الذكية بنجاح",
-                            style: GoogleFonts.cairo(
-                                fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _emerald,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: Text(
-                    "اعتماد الخطة",
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
             ),
-          );
-        },
+          ),
+        );
+      },
+      onClearPlan: () async {
+        await KhatmahPlannerService.clearPlan();
+        await _syncReminderSchedule();
+        await _loadKhatmahState();
+        if (!mounted) return;
+        messenger.showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text(
+              'تم إيقاف خطة الختمة',
+              style: TextStyle(fontFamily: 'Cairo'),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _activateQuickPlan(int days) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await KhatmahPlannerService.savePlan(days, startPage: 1);
+    await _syncReminderSchedule();
+    await _loadKhatmahState();
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          'تم تفعيل خطة ${QuranTextFormatter.toArabicDigits(days.toString())} يوماً بنجاح',
+          style: const TextStyle(
+            fontFamily: 'Cairo',
+            fontWeight: FontWeight.bold,
+          ),
+        ),
       ),
     );
   }
@@ -696,40 +843,11 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
       textDirection: TextDirection.rtl,
       child: Consumer<TasksViewModel>(
         builder: (context, tasksVm, _) {
-          final currentSurahInfo =
-              QuranRepository.findSurahByName(tasksVm.lastSurah);
-          final currentAyah =
-              tasksVm.lastAyah.clamp(1, currentSurahInfo.ayahCount);
-          final targetKey = '${currentSurahInfo.number}:$currentAyah';
-
-          if (_resolvedKey != targetKey && !_isResolvingVerse) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              _ensureVerseResolved(
-                surahNumber: currentSurahInfo.number,
-                ayahNumber: currentAyah,
-                fallbackVerseText: tasksVm.lastVerseText,
-                fallbackPage: tasksVm.lastPage,
-              );
-            });
-          }
-
-          final effectivePage =
-              (_resolvedKey == targetKey ? _resolvedPage : tasksVm.lastPage)
-                  .clamp(1, 604);
-          final effectiveJuz = QuranPageMapping.getJuzForPage(effectivePage);
-          final effectiveVerseText = _resolvedKey == targetKey &&
-                  _resolvedVerseText.isNotEmpty
-              ? _resolvedVerseText
-              : tasksVm.lastVerseText;
-
-          final completedAyahs = QuranRepository.getCompletedAyahsCount(
-            currentSurahInfo.number,
-            currentAyah,
-          );
-          final progressRatio = (completedAyahs / 6236).clamp(0.0, 1.0);
+          final savedPage = _position.savedPage;
+          final savedJuz = QuranPageMapping.getJuzForPage(savedPage);
+          final progressRatio = (savedPage / 604.0).clamp(0.0, 1.0);
           final progressPercent = (progressRatio * 100).toStringAsFixed(1);
-          final remainingPages = (604 - effectivePage).clamp(0, 604);
+          final remainingPages = (604 - savedPage).clamp(0, 604);
 
           return Scaffold(
             resizeToAvoidBottomInset: true,
@@ -742,17 +860,26 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                   isDark ? const Color(0xFF0B131E) : _emerald,
               foregroundColor: Colors.white,
               systemOverlayStyle: SystemUiOverlayStyle.light,
-              title: Text(
-                "متابع ومخطط الختمة",
-                style: GoogleFonts.cairo(
+              title: const Text(
+                'متابع ومخطط الختمة',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
                   fontWeight: FontWeight.bold,
                   fontSize: 18,
                 ),
               ),
               actions: [
                 IconButton(
+                  icon: const Icon(Icons.emoji_events_rounded),
+                  tooltip: 'سجل الختمات ودعاء الختم',
+                  onPressed: () => showKhatmahArchiveSheet(
+                    context,
+                    records: _completedKhatmahs,
+                  ),
+                ),
+                IconButton(
                   icon: const Icon(Icons.menu_book_rounded),
-                  tooltip: "فهرس المصحف الشريف",
+                  tooltip: 'فهرس المصحف الشريف',
                   onPressed: () async {
                     await Navigator.push(
                       context,
@@ -760,15 +887,12 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                         builder: (_) => const QuranIndexScreen(),
                       ),
                     );
-                    if (!mounted) return;
-                    tasksVm.syncQuranBookmarkFromPrefs();
-                    _syncEditorWithVm(tasksVm);
                   },
                 ),
                 IconButton(
                   icon: const Icon(Icons.tune_rounded),
-                  tooltip: "المنظم الذكي للختمة",
-                  onPressed: () => _showPlannerDialog(effectivePage),
+                  tooltip: 'المنظم الذكي للختمة',
+                  onPressed: () => _showPlannerDialog(savedPage),
                 ),
               ],
             ),
@@ -783,45 +907,162 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                 ),
               ),
               child: SafeArea(
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildHeroPositionCard(
-                        context: context,
-                        isDark: isDark,
-                        vm: tasksVm,
-                        surah: currentSurahInfo,
-                        ayah: currentAyah,
-                        page: effectivePage,
-                        juz: effectiveJuz,
-                        verseText: effectiveVerseText,
-                        progressRatio: progressRatio,
-                        progressPercent: progressPercent,
-                        completedAyahs: completedAyahs,
-                        remainingPages: remainingPages,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    return SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: (constraints.maxHeight - 34).clamp(
+                            0.0,
+                            double.infinity,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _buildHeroPositionCard(
+                                  context: context,
+                                  isDark: isDark,
+                                  vm: tasksVm,
+                                  savedPage: savedPage,
+                                  savedJuz: savedJuz,
+                                  progressRatio: progressRatio,
+                                  progressPercent: progressPercent,
+                                  remainingPages: remainingPages,
+                                ),
+                                const SizedBox(height: 12),
+                                _buildQuickKpiStrip(isDark: isDark),
+                                const SizedBox(height: 14),
+                                _buildSegmentedTabBar(isDark: isDark),
+                                const SizedBox(height: 14),
+                                if (_selectedTabIndex == 0)
+                                  KhatmahPlanTab(
+                                    isDark: isDark,
+                                    emerald: _emerald,
+                                    emeraldDark: _emeraldDark,
+                                    gold: _gold,
+                                    plan: _plan,
+                                    currentPage: savedPage,
+                                    todayBoundaryLabel: _todayBoundaryLabel,
+                                    todayPrayerChecks: _todayPrayerChecks,
+                                    reminderSettings: _reminderSettings,
+                                    onOpenPlanner: () =>
+                                        _showPlannerDialog(savedPage),
+                                    onOpenRebalance: () {
+                                      if (_plan != null) {
+                                        _showRebalanceDialog(
+                                            savedPage, _plan!);
+                                      }
+                                    },
+                                    onTogglePrayerSlice:
+                                        (key, val, slices) async {
+                                      final next = await KhatmahPlannerService
+                                          .setPrayerCheck(
+                                        key,
+                                        val,
+                                      );
+                                      if (!mounted) return;
+                                      setState(() {
+                                        _todayPrayerChecks = next;
+                                      });
+                                      final allDone = slices
+                                          .every((s) => next.contains(s.key));
+                                      tasksVm.setQuranWirdCompleted(allDone);
+                                    },
+                                    onOpenTodayWird: (targetPage) =>
+                                        _openKhatmahReader(targetPage, tasksVm),
+                                    onToggleReminder: _toggleReminder,
+                                    onPickReminderTime: _pickReminderTime,
+                                    onQuickStartPlan: _activateQuickPlan,
+                                    onJumpToManualTab: () =>
+                                        setState(() => _selectedTabIndex = 1),
+                                    onOpenArchive: () => showKhatmahArchiveSheet(
+                                      context,
+                                      records: _completedKhatmahs,
+                                    ),
+                                    onOpenDua: () =>
+                                        showKhatmahCompletionDialog(
+                                      context,
+                                      khatmahNumber: _completedKhatmahs.length,
+                                      daysTaken: 0,
+                                      isDuaOnlyView: true,
+                                    ),
+                                  )
+                                else if (_selectedTabIndex == 1)
+                                  KhatmahManualJuzTab(
+                                    isDark: isDark,
+                                    emerald: _emerald,
+                                    gold: _gold,
+                                    manualMode: _manualMode,
+                                    selectedSurah: _selectedSurah,
+                                    pageController: _pageController,
+                                    selectedManualJuz: _selectedManualJuz,
+                                    selectedManualHizb: _selectedManualHizb,
+                                    currentJuz: savedJuz,
+                                    currentPage: savedPage,
+                                    isSavingManual: _isSavingManual,
+                                    juzStartPages: _juzStartPages,
+                                    hizbStartPages: _hizbStartPages,
+                                    onModeChanged: (mode) =>
+                                        setState(() => _manualMode = mode),
+                                    onPickSurah: () =>
+                                        _showSurahPickerSheet(isDark),
+                                    onPageStep: (val) => setState(
+                                      () => _pageController.text =
+                                          val.toString(),
+                                    ),
+                                    onPageTextChanged: () => setState(() {}),
+                                    onJuzChanged: (val) => setState(() {
+                                      _selectedManualJuz = val;
+                                      _selectedManualHizb = (val - 1) * 2 + 1;
+                                    }),
+                                    onHizbChanged: (val) => setState(() {
+                                      _selectedManualHizb = val;
+                                      _selectedManualJuz =
+                                          ((val - 1) ~/ 2) + 1;
+                                    }),
+                                    onSaveManual: () =>
+                                        _saveManualPosition(tasksVm),
+                                    onOpenJuzStartPage: (startPage) =>
+                                        _openKhatmahReader(startPage, tasksVm),
+                                  )
+                                else
+                                  KhatmahActivityTab(
+                                    isDark: isDark,
+                                    emerald: _emerald,
+                                    gold: _gold,
+                                    dailyLog: _dailyLog,
+                                    completedKhatmahs: _completedKhatmahs,
+                                    onOpenArchive: () =>
+                                        showKhatmahArchiveSheet(
+                                      context,
+                                      records: _completedKhatmahs,
+                                    ),
+                                    onOpenDua: () =>
+                                        showKhatmahCompletionDialog(
+                                      context,
+                                      khatmahNumber: _completedKhatmahs.length,
+                                      daysTaken: 0,
+                                      isDuaOnlyView: true,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: _buildInspirationFooter(isDark: isDark),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 16),
-                      _buildSmartPlannerCard(
-                        isDark: isDark,
-                        vm: tasksVm,
-                        currentPage: effectivePage,
-                      ),
-                      const SizedBox(height: 16),
-                      _buildManualUpdateCard(
-                        isDark: isDark,
-                        vm: tasksVm,
-                      ),
-                      const SizedBox(height: 16),
-                      _buildJuzOverviewCard(
-                        isDark: isDark,
-                        currentJuz: effectiveJuz,
-                        vm: tasksVm,
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -831,26 +1072,221 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
     );
   }
 
+  Widget _buildQuickKpiStrip({required bool isDark}) {
+    final streakAr =
+        QuranTextFormatter.toArabicDigits(_dailyLog.currentStreak.toString());
+    final todayAr =
+        QuranTextFormatter.toArabicDigits(_dailyLog.todayPages.toString());
+    final countAr = QuranTextFormatter.toArabicDigits(
+      _completedKhatmahs.length.toString(),
+    );
+
+    return Row(
+      children: [
+        Expanded(
+          child: _buildKpiTile(
+            isDark: isDark,
+            icon: Icons.local_fire_department_rounded,
+            iconColor: Colors.orange,
+            label: 'الاستمرارية',
+            value: '$streakAr يوم',
+            onTap: () => setState(() => _selectedTabIndex = 2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _buildKpiTile(
+            isDark: isDark,
+            icon: Icons.auto_stories_rounded,
+            iconColor: _emerald,
+            label: 'قراءة اليوم',
+            value: '$todayAr صفحة',
+            onTap: () => setState(() => _selectedTabIndex = 2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _buildKpiTile(
+            isDark: isDark,
+            icon: Icons.emoji_events_rounded,
+            iconColor: _gold,
+            label: 'الختمات',
+            value: '$countAr ختمة',
+            onTap: () => showKhatmahArchiveSheet(
+              context,
+              records: _completedKhatmahs,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildKpiTile({
+    required bool isDark,
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required String value,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF172231) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : _emerald.withValues(alpha: 0.14),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: iconColor),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 10,
+                      color: isDark ? Colors.white54 : Colors.grey.shade600,
+                    ),
+                  ),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSegmentedTabBar({required bool isDark}) {
+    const tabs = <({String label, IconData icon})>[
+      (label: 'الخطة والورد', icon: Icons.today_rounded),
+      (label: 'التحديث والأجزاء', icon: Icons.grid_view_rounded),
+      (label: 'النشاط والسجل', icon: Icons.bar_chart_rounded),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF172231) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : _emerald.withValues(alpha: 0.14),
+        ),
+      ),
+      child: Row(
+        children: List.generate(tabs.length, (i) {
+          final selected = _selectedTabIndex == i;
+          final tab = tabs[i];
+          return Expanded(
+            child: InkWell(
+              onTap: () {
+                if (_selectedTabIndex == i) return;
+                HapticFeedback.selectionClick();
+                setState(() => _selectedTabIndex = i);
+              },
+              borderRadius: BorderRadius.circular(12),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding:
+                    const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+                decoration: BoxDecoration(
+                  color: selected ? _emerald : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        tab.icon,
+                        size: 15,
+                        color: selected
+                            ? Colors.white
+                            : (isDark ? Colors.white60 : Colors.grey.shade700),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        tab.label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: selected
+                              ? Colors.white
+                              : (isDark
+                                  ? Colors.white70
+                                  : Colors.grey.shade700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
   Widget _buildHeroPositionCard({
     required BuildContext context,
     required bool isDark,
     required TasksViewModel vm,
-    required SurahInfo surah,
-    required int ayah,
-    required int page,
-    required int juz,
-    required String verseText,
+    required int savedPage,
+    required int savedJuz,
     required double progressRatio,
     required String progressPercent,
-    required int completedAyahs,
     required int remainingPages,
   }) {
-    final arabicAyah = QuranTextFormatter.toArabicDigits(ayah.toString());
-    final arabicPage = QuranTextFormatter.toArabicDigits(page.toString());
-    final arabicJuz = QuranTextFormatter.toArabicDigits(juz.toString());
+    final arabicSavedPage =
+        QuranTextFormatter.toArabicDigits(savedPage.toString());
+    final arabicJuz = QuranTextFormatter.toArabicDigits(savedJuz.toString());
     final arabicPercent = QuranTextFormatter.toArabicDigits(progressPercent);
     final arabicRemaining =
         QuranTextFormatter.toArabicDigits(remainingPages.toString());
+    final arabicLastBrowse = QuranTextFormatter.toArabicDigits(
+      _position.lastReadPage.toString(),
+    );
+    final hasBrowseAhead = _position.hasUncommittedBrowse;
+
+    final plan = _plan;
+    final planPercent = plan != null && plan.startPage > 1
+        ? QuranTextFormatter.toArabicDigits(
+            (plan.planProgressRatio(savedPage) * 100).toStringAsFixed(0),
+          )
+        : null;
 
     return Container(
       decoration: BoxDecoration(
@@ -875,78 +1311,64 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
         ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Top Status Row
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(9),
+                  padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     color: _gold.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: _gold.withValues(alpha: 0.5)),
                   ),
                   child: const Icon(
                     Icons.bookmark_rounded,
                     color: Colors.amberAccent,
-                    size: 22,
+                    size: 20,
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        "موقف القراءة الحالي",
-                        style: GoogleFonts.cairo(
+                      const Text(
+                        'موقفك المحفوظ في الختمة',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
                           color: Colors.white,
                         ),
                       ),
-                      Row(
-                        children: [
-                          Icon(
-                            vm.hasQuranBookmark
-                                ? Icons.sync_rounded
-                                : Icons.auto_stories_rounded,
-                            size: 13,
-                            color: Colors.amberAccent.withValues(alpha: 0.9),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              vm.hasQuranBookmark
-                                  ? "متزامن تلقائياً مع المصحف الشريف"
-                                  : "اضغط على أي آية في المصحف لحفظها تلقائياً",
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.cairo(
-                                fontSize: 11,
-                                color: Colors.white.withValues(alpha: 0.8),
-                              ),
-                            ),
-                          ),
-                        ],
+                      Text(
+                        'منفصل تماماً عن القرآن الرئيسي • المتابعة بالصفحة',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11,
+                          color: Colors.white.withValues(alpha: 0.8),
+                        ),
                       ),
                     ],
                   ),
                 ),
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                   decoration: BoxDecoration(
                     color: _gold.withValues(alpha: 0.22),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: _gold.withValues(alpha: 0.65)),
                   ),
                   child: Text(
-                    "$arabicPercent٪",
-                    style: GoogleFonts.cairo(
+                    '$arabicPercent٪',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
                       fontSize: 13.5,
                       fontWeight: FontWeight.bold,
                       color: Colors.amberAccent,
@@ -955,219 +1377,175 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                 ),
               ],
             ),
-
-            const SizedBox(height: 16),
-
-            // Surah / Ayah / Page / Juz Stat Grid
+            const SizedBox(height: 14),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
               decoration: BoxDecoration(
                 color: Colors.black.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(15),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
               ),
               child: Row(
                 children: [
-                  _buildHeroStatItem("السورة", surah.name, flex: 3),
+                  _buildHeroStatItem('الصفحة المحفوظة', 'ص $arabicSavedPage',
+                      flex: 3),
                   _buildStatDivider(),
-                  _buildHeroStatItem("الآية", arabicAyah, flex: 2),
+                  _buildHeroStatItem('السورة', _position.surahName, flex: 3),
                   _buildStatDivider(),
-                  _buildHeroStatItem("الصفحة", arabicPage, flex: 2),
-                  _buildStatDivider(),
-                  _buildHeroStatItem("الجزء", arabicJuz, flex: 2),
+                  _buildHeroStatItem('الجزء', arabicJuz, flex: 2),
                 ],
               ),
             ),
-
-            const SizedBox(height: 14),
-
-            // Progress Bar
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: LinearProgressIndicator(
+                value: progressRatio,
+                minHeight: 7,
+                backgroundColor: Colors.white.withValues(alpha: 0.16),
+                valueColor:
+                    const AlwaysStoppedAnimation<Color>(Color(0xFFFBBF24)),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: LinearProgressIndicator(
-                    value: progressRatio,
-                    minHeight: 8,
-                    backgroundColor: Colors.white.withValues(alpha: 0.16),
-                    valueColor:
-                        const AlwaysStoppedAnimation<Color>(Color(0xFFFBBF24)),
+                Text(
+                  'صفحة $arabicSavedPage من ٦٠٤',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11,
+                    color: Colors.white.withValues(alpha: 0.85),
                   ),
                 ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Text(
+                  remainingPages == 0
+                      ? 'أتممت قراءة المصحف بحمد الله'
+                      : 'متبقي $arabicRemaining صفحة${planPercent != null ? ' • خطتك $planPercent٪' : ''}',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.amberAccent,
+                  ),
+                ),
+              ],
+            ),
+            if (hasBrowseAhead) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.24),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: _gold.withValues(alpha: 0.45)),
+                ),
+                child: Row(
                   children: [
-                    Text(
-                      "${QuranTextFormatter.toArabicDigits(completedAyahs.toString())} من ٦٢٣٦ آية",
-                      style: GoogleFonts.cairo(
-                        fontSize: 11,
-                        color: Colors.white.withValues(alpha: 0.85),
-                      ),
-                    ),
-                    Text(
-                      remainingPages == 0
-                          ? "أتممت قراءة المصحف بحمد الله"
-                          : "متبقي $arabicRemaining صفحة للختمة",
-                      style: GoogleFonts.cairo(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.amberAccent,
+                    const Icon(Icons.menu_book_rounded,
+                        size: 17, color: Colors.amberAccent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'آخر تصفح لك: ص $arabicLastBrowse (موضع الختمة ما زال محفوظاً عند ص $arabicSavedPage)',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 11.5,
+                          color: Colors.white.withValues(alpha: 0.92),
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ],
-            ),
-
-            const SizedBox(height: 16),
-
-            // Current Stopped Ayah Display Card
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF101B27)
-                    : const Color(0xFFFFFDF7),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: _gold.withValues(alpha: isDark ? 0.45 : 0.7),
-                  width: 1.3,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.12),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.format_quote_rounded,
-                            size: 18,
-                            color: isDark ? Colors.amberAccent : _emerald,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            "الآية التي تقف عندها",
-                            style: GoogleFonts.cairo(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.amberAccent : _emerald,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _gold.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          "${surah.name} : $arabicAyah",
-                          style: GoogleFonts.cairo(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: isDark
-                                ? Colors.amber.shade200
-                                : const Color(0xFF92400E),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (_isResolvingVerse && verseText.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Center(
-                        child: SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: isDark ? Colors.amberAccent : _emerald,
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (verseText.isNotEmpty)
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: verseText,
-                            style: GoogleFonts.amiri(
-                              fontSize: 21,
-                              height: 1.9,
-                              fontWeight: FontWeight.w600,
-                              color: isDark
-                                  ? Colors.white
-                                  : const Color(0xFF0F172A),
-                            ),
-                          ),
-                          TextSpan(
-                            text: "  ﴿$arabicAyah﴾",
-                            style: GoogleFonts.amiri(
-                              fontSize: 20,
-                              height: 1.9,
-                              fontWeight: FontWeight.bold,
-                              color: isDark
-                                  ? Colors.amberAccent
-                                  : const Color(0xFFB45309),
-                            ),
-                          ),
-                        ],
-                      ),
-                      textAlign: TextAlign.center,
-                    )
-                  else
-                    Text(
-                      "سورة ${surah.name} • الآية $arabicAyah",
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.amiri(
-                        fontSize: 19,
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: () =>
+                        _openKhatmahReader(_position.lastReadPage, vm),
+                    icon: const Icon(Icons.menu_book_rounded, size: 20),
+                    label: Text(
+                      hasBrowseAhead
+                          ? 'متابعة التصفح (ص $arabicLastBrowse)'
+                          : 'متابعة القراءة (ص $arabicSavedPage)',
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 13.5,
                         fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white70 : Colors.black87,
                       ),
                     ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _gold,
+                      foregroundColor: const Color(0xFF0F172A),
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+                if (hasBrowseAhead) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () => _openKhatmahReader(savedPage, vm),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.45),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: Text(
+                      'المحفوظ ص $arabicSavedPage',
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
                 ],
-              ),
-            ),
-
-            const SizedBox(height: 14),
-
-            // Continue Reading CTA Button
-            ElevatedButton.icon(
-              onPressed: () => _openQuranAtPosition(surah, page, vm),
-              icon: const Icon(Icons.menu_book_rounded, size: 20),
-              label: Text(
-                "متابعة القراءة من هذه الآية",
-                style: GoogleFonts.cairo(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _gold,
-                foregroundColor: const Color(0xFF0F172A),
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 13),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
+                if (savedPage >= 590) ...[
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: () => _handleCompleteKhatmah(vm),
+                    icon: const Icon(Icons.workspace_premium_rounded,
+                        size: 19),
+                    label: const Text(
+                      'أتممت الختمة',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
         ),
@@ -1182,7 +1560,8 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
         children: [
           Text(
             label,
-            style: GoogleFonts.cairo(
+            style: TextStyle(
+              fontFamily: 'Cairo',
               fontSize: 10.5,
               color: Colors.white.withValues(alpha: 0.72),
             ),
@@ -1193,7 +1572,8 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
             child: Text(
               value,
               maxLines: 1,
-              style: GoogleFonts.cairo(
+              style: const TextStyle(
+                fontFamily: 'Cairo',
                 fontSize: 14.5,
                 fontWeight: FontWeight.bold,
                 color: Colors.white,
@@ -1208,709 +1588,37 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
   Widget _buildStatDivider() {
     return Container(
       width: 1,
-      height: 28,
+      height: 26,
       color: Colors.white.withValues(alpha: 0.16),
     );
   }
 
-  Widget _buildSmartPlannerCard({
-    required bool isDark,
-    required TasksViewModel vm,
-    required int currentPage,
-  }) {
-    final plan = _plan;
-    final todayRange = plan?.getTodayRange();
-    final elapsedDay = (plan?.elapsedDays() ?? 0) + 1;
-
+  Widget _buildInspirationFooter({required bool isDark}) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF172231) : Colors.white,
-        borderRadius: BorderRadius.circular(22),
+        color: (isDark ? const Color(0xFF172231) : Colors.white)
+            .withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : _emerald.withValues(alpha: 0.14),
+          color: _gold.withValues(alpha: isDark ? 0.25 : 0.3),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: _gold.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(Icons.event_note_rounded,
-                    color: _gold, size: 21),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      "خطة الختمة الذكية",
-                      style: GoogleFonts.cairo(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      plan == null
-                          ? "نظّم وردك اليومي حسب المدة المناسبة لك"
-                          : "خطة ${QuranTextFormatter.toArabicDigits(plan.targetDays.toString())} يوماً • اليوم ${QuranTextFormatter.toArabicDigits(elapsedDay.clamp(1, plan.targetDays).toString())}",
-                      style: GoogleFonts.cairo(
-                        fontSize: 11.5,
-                        color: isDark ? Colors.white60 : Colors.grey.shade600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () => _showPlannerDialog(currentPage),
-                icon: Icon(
-                  plan == null ? Icons.add_circle_outline_rounded : Icons.edit_rounded,
-                  size: 17,
-                  color: _emerald,
-                ),
-                label: Text(
-                  plan == null ? "إعداد" : "تعديل",
-                  style: GoogleFonts.cairo(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12.5,
-                    color: isDark ? Colors.tealAccent : _emerald,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (plan != null && todayRange != null) ...[
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildMiniPlanMetric(
-                    isDark: isDark,
-                    icon: Icons.auto_stories_rounded,
-                    label: "الورد اليومي",
-                    value:
-                        "${QuranTextFormatter.toArabicDigits(plan.pagesPerDay.toString())} صفحة",
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildMiniPlanMetric(
-                    isDark: isDark,
-                    icon: Icons.mosque_rounded,
-                    label: "بعد كل صلاة",
-                    value:
-                        "${QuranTextFormatter.toArabicDigits(plan.pagesPerPrayer.toString())} صفحات",
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: _emerald.withValues(alpha: isDark ? 0.16 : 0.08),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _emerald.withValues(alpha: 0.22)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.today_rounded,
-                          size: 17, color: _emerald),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          todayRange.isCompleted
-                              ? "اكتملت مدة خطة الختمة. يمكنك بدء خطة جديدة."
-                              : "ورد اليوم: من صفحة ${QuranTextFormatter.toArabicDigits(todayRange.firstPage.toString())} إلى ${QuranTextFormatter.toArabicDigits(todayRange.lastPage.toString())}",
-                          style: GoogleFonts.cairo(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? Colors.tealAccent : _emeraldDark,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (!todayRange.isCompleted) ...[
-                    const SizedBox(height: 6),
-                    _buildTodayStatusText(
-                      isDark: isDark,
-                      currentPage: currentPage,
-                      firstPage: todayRange.firstPage,
-                      lastPage: todayRange.lastPage,
-                    ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () {
-                          final targetPage = currentPage >= todayRange.firstPage &&
-                                  currentPage <= todayRange.lastPage
-                              ? currentPage
-                              : todayRange.firstPage;
-                          final range = QuranPageMapping.getPageRange(targetPage);
-                          final surah = QuranData.surahs.firstWhere(
-                            (s) => s.number == range.startSurah,
-                            orElse: () => QuranData.surahs.first,
-                          );
-                          _openQuranAtPosition(surah, targetPage, vm);
-                        },
-                        icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                        label: Text(
-                          "افتح ورد اليوم (ص ${QuranTextFormatter.toArabicDigits((currentPage >= todayRange.firstPage && currentPage <= todayRange.lastPage ? currentPage : todayRange.firstPage).toString())})",
-                          style: GoogleFonts.cairo(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor:
-                              isDark ? Colors.tealAccent : _emerald,
-                          side: BorderSide(
-                            color: _emerald.withValues(alpha: 0.45),
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ] else ...[
-            const SizedBox(height: 12),
-            ElevatedButton.icon(
-              onPressed: () => _showPlannerDialog(currentPage),
-              icon: const Icon(Icons.edit_calendar_rounded, size: 18),
-              label: Text(
-                "تحديد خطة ختمة ذكية",
-                style: GoogleFonts.cairo(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _emerald.withValues(alpha: 0.12),
-                foregroundColor: isDark ? Colors.tealAccent : _emerald,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTodayStatusText({
-    required bool isDark,
-    required int currentPage,
-    required int firstPage,
-    required int lastPage,
-  }) {
-    final String msg;
-    final Color color;
-    final IconData icon;
-
-    if (currentPage >= lastPage) {
-      msg = "ما شاء الله! وصلت لهدف ورد اليوم وأتممته";
-      color = isDark ? Colors.greenAccent : Colors.green.shade700;
-      icon = Icons.check_circle_rounded;
-    } else if (currentPage >= firstPage) {
-      final left = lastPage - currentPage + 1;
-      msg =
-          "أنت في المسار الصحيح • متبقي ${QuranTextFormatter.toArabicDigits(left.toString())} صفحات لإتمام ورد اليوم";
-      color = isDark ? Colors.amberAccent : const Color(0xFFB45309);
-      icon = Icons.trending_up_rounded;
-    } else {
-      final behind = firstPage - currentPage;
-      msg =
-          "متأخر بـ ${QuranTextFormatter.toArabicDigits(behind.toString())} صفحة عن بداية ورد اليوم";
-      color = isDark ? Colors.orangeAccent : Colors.deepOrange.shade700;
-      icon = Icons.schedule_rounded;
-    }
-
-    return Row(
-      children: [
-        Icon(icon, size: 15, color: color),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            msg,
-            style: GoogleFonts.cairo(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMiniPlanMetric({
-    required bool isDark,
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E2B3C) : const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(14),
       ),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 18, color: _emerald),
+          const Icon(Icons.auto_awesome_rounded, size: 15, color: _gold),
           const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: GoogleFonts.cairo(
-                    fontSize: 10.5,
-                    color: isDark ? Colors.white54 : Colors.grey.shade600,
-                  ),
-                ),
-                Text(
-                  value,
-                  style: GoogleFonts.cairo(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildManualUpdateCard({
-    required bool isDark,
-    required TasksViewModel vm,
-  }) {
-    final maxAyah = _selectedSurah.ayahCount;
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF172231) : Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : _emerald.withValues(alpha: 0.14),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: _emerald.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(Icons.edit_location_alt_rounded,
-                    color: _emerald, size: 21),
+          Flexible(
+            child: Text(
+              '﴿ وَرَتِّلِ الْقُرْآنَ تَرْتِيلًا ﴾ • المداومة على القليل خير من الكثير المنقطع',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white70 : Colors.grey.shade700,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      "تحديث الموقف يدوياً",
-                      style: GoogleFonts.cairo(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      "في حال القراءة من مصحف ورقي، حدد السورة والآية هنا",
-                      style: GoogleFonts.cairo(
-                        fontSize: 11.5,
-                        color: isDark ? Colors.white60 : Colors.grey.shade600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Searchable Surah Picker Tile
-          InkWell(
-            onTap: () => _showSurahPickerSheet(isDark),
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF1E2B3C)
-                    : const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: _emerald.withValues(alpha: 0.35),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: _emerald.withValues(alpha: 0.14),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(
-                      child: Text(
-                        QuranTextFormatter.toArabicDigits(
-                            _selectedSurah.number.toString()),
-                        style: GoogleFonts.cairo(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: _emerald,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          "سورة ${_selectedSurah.name}",
-                          style: GoogleFonts.cairo(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          "${_selectedSurah.type} • ${QuranTextFormatter.toArabicDigits(maxAyah.toString())} آية",
-                          style: GoogleFonts.cairo(
-                            fontSize: 11,
-                            color: isDark ? Colors.white54 : Colors.grey.shade600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    color: isDark ? Colors.white70 : _emerald,
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          // Ayah Stepper & Field
-          Row(
-            children: [
-              _buildStepperButton(
-                isDark: isDark,
-                icon: Icons.remove_rounded,
-                onTap: () {
-                  final curr =
-                      QuranTextFormatter.parseVerseNumber(_ayahController.text) ??
-                          1;
-                  final next = (curr - 1).clamp(1, maxAyah);
-                  setState(() => _ayahController.text = next.toString());
-                },
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _ayahController,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.cairo(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  decoration: InputDecoration(
-                    labelText:
-                        "رقم الآية (١ - ${QuranTextFormatter.toArabicDigits(maxAyah.toString())})",
-                    labelStyle: GoogleFonts.cairo(
-                      fontSize: 12,
-                      color: isDark ? Colors.tealAccent : _emerald,
-                    ),
-                    filled: true,
-                    fillColor: isDark
-                        ? const Color(0xFF1E2B3C)
-                        : const Color(0xFFF8FAFC),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: _emerald.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: _emerald.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: _emerald, width: 1.6),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  onSubmitted: (_) => _saveManualPosition(vm),
-                ),
-              ),
-              const SizedBox(width: 10),
-              _buildStepperButton(
-                isDark: isDark,
-                icon: Icons.add_rounded,
-                onTap: () {
-                  final curr =
-                      QuranTextFormatter.parseVerseNumber(_ayahController.text) ??
-                          1;
-                  final next = (curr + 1).clamp(1, maxAyah);
-                  setState(() => _ayahController.text = next.toString());
-                },
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 16),
-
-          ElevatedButton.icon(
-            onPressed: _isSavingManual ? null : () => _saveManualPosition(vm),
-            icon: _isSavingManual
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.bookmark_added_rounded, size: 20),
-            label: Text(
-              "حفظ وتحديث الموقف",
-              style: GoogleFonts.cairo(
-                fontSize: 14.5,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _emerald,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(vertical: 13),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStepperButton({
-    required bool isDark,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        width: 48,
-        height: 50,
-        decoration: BoxDecoration(
-          color: _emerald.withValues(alpha: isDark ? 0.22 : 0.12),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _emerald.withValues(alpha: 0.35)),
-        ),
-        child: Icon(
-          icon,
-          color: isDark ? Colors.tealAccent : _emerald,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildJuzOverviewCard({
-    required bool isDark,
-    required int currentJuz,
-    required TasksViewModel vm,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF172231) : Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.08)
-              : _emerald.withValues(alpha: 0.14),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: _emerald.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(Icons.grid_view_rounded,
-                        color: _emerald, size: 19),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    "خريطة الأجزاء (٣٠ جزءاً)",
-                    style: GoogleFonts.cairo(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              Text(
-                "الجزء ${QuranTextFormatter.toArabicDigits(currentJuz.toString())} / ٣٠",
-                style: GoogleFonts.cairo(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.amberAccent : _emerald,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: 30,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 6,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
-              childAspectRatio: 1.15,
-            ),
-            itemBuilder: (_, index) {
-              final juzNum = index + 1;
-              final isCompleted = juzNum < currentJuz;
-              final isCurrent = juzNum == currentJuz;
-
-              Color bg;
-              Color fg;
-              Border? border;
-
-              if (isCurrent) {
-                bg = _gold;
-                fg = const Color(0xFF0F172A);
-                border = Border.all(color: Colors.amber.shade200, width: 1.5);
-              } else if (isCompleted) {
-                bg = _emerald;
-                fg = Colors.white;
-              } else {
-                bg = isDark
-                    ? const Color(0xFF1E2B3C)
-                    : const Color(0xFFF1F5F9);
-                fg = isDark ? Colors.white60 : Colors.grey.shade700;
-              }
-
-              return InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () {
-                  final startPage = _juzStartPages[index];
-                  final range = QuranPageMapping.getPageRange(startPage);
-                  final surah = QuranData.surahs.firstWhere(
-                    (s) => s.number == range.startSurah,
-                    orElse: () => QuranData.surahs.first,
-                  );
-                  _openQuranAtPosition(surah, startPage, vm);
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: BorderRadius.circular(10),
-                    border: border,
-                  ),
-                  child: Center(
-                    child: Text(
-                      QuranTextFormatter.toArabicDigits(juzNum.toString()),
-                      style: GoogleFonts.cairo(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.bold,
-                        color: fg,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 10),
-          Text(
-            "اضغط على أي جزء للانتقال مباشرة إلى بدايته في المصحف الشريف",
-            textAlign: TextAlign.center,
-            style: GoogleFonts.cairo(
-              fontSize: 11,
-              color: isDark ? Colors.white54 : Colors.grey.shade600,
             ),
           ),
         ],

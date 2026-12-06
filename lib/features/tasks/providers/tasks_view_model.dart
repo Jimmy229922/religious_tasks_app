@@ -17,6 +17,7 @@ import 'package:religious_tasks_app/core/services/location_service.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
+import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
@@ -1294,6 +1295,7 @@ class TasksViewModel extends ChangeNotifier {
     final effectivePage =
         (page ?? QuranPageMapping.surahStartPage[effectiveSurahNum] ?? 1)
             .clamp(1, 604);
+    final pageDelta = effectivePage - _lastPage;
 
     _lastSurah = surah;
     _lastAyah = ayah;
@@ -1311,9 +1313,18 @@ class TasksViewModel extends ChangeNotifier {
     if (verseText != null) {
       await _storage.setString(_quranVerseTextKey, verseText);
     }
+    if (pageDelta > 0) {
+      await KhatmahPlannerService.recordPagesRead(pageDelta);
+    }
 
     _updateOtherWidgets();
     notifyListeners();
+  }
+
+  void setQuranWirdCompleted(bool completed) {
+    final idx = _tasks.indexWhere((t) => t.name == kQuranWird);
+    if (idx == -1 || _tasks[idx].isCompleted == completed) return;
+    toggleTask(idx, completionValue: completed);
   }
 
   Future<void> clearQuranBookmark() async {

@@ -142,9 +142,13 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
 
   @override
   Widget build(BuildContext context) {
-    final isDark = widget.isDark;
-    final paperColor =
-        isDark ? const Color(0xFF121820) : const Color(0xFFFBF7EE);
+    if (!kReleaseMode) {
+      developer.Timeline.startSync('QCF.buildPageWidget(p${widget.pageData.pageNumber})');
+    }
+    try {
+      final isDark = widget.isDark;
+      final paperColor =
+          isDark ? const Color(0xFF121820) : const Color(0xFFFBF7EE);
     final inkColor =
         isDark ? const Color(0xFFF3EFE4) : const Color(0xFF1A1610);
     final divineNameColor =
@@ -355,6 +359,11 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
         ],
       ),
     );
+    } finally {
+      if (!kReleaseMode) {
+        developer.Timeline.finishSync();
+      }
+    }
   }
 }
 
@@ -541,13 +550,22 @@ class _PreparedQcfLine {
       maxLines: 1,
       textScaler: textScaler,
     );
-    if (!kReleaseMode && onLayoutUs != null) {
-      final sw = Stopwatch()..start();
-      tp.layout();
-      sw.stop();
-      onLayoutUs(sw.elapsedMicroseconds);
-    } else {
-      tp.layout();
+    if (!kReleaseMode) {
+      developer.Timeline.startSync('QCF.lineLayout(line:${line.lineNumber})');
+    }
+    try {
+      if (!kReleaseMode && onLayoutUs != null) {
+        final sw = Stopwatch()..start();
+        tp.layout();
+        sw.stop();
+        onLayoutUs(sw.elapsedMicroseconds);
+      } else {
+        tp.layout();
+      }
+    } finally {
+      if (!kReleaseMode) {
+        developer.Timeline.finishSync();
+      }
     }
 
     final lineHeight = tp.height;
@@ -920,28 +938,37 @@ class _QcfStaticLinesPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (lines.isEmpty || size.width <= 0 || size.height <= 0) return;
-    final slotH = size.height / lines.length;
-    if (slotH <= 0) return;
+    if (!kReleaseMode) {
+      developer.Timeline.startSync('QCF.paintStaticLines(count:${lines.length})');
+    }
+    try {
+      final slotH = size.height / lines.length;
+      if (slotH <= 0) return;
 
-    for (int i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (line.isHeader || line.naturalWidth <= 0 || line.naturalHeight <= 0) {
-        continue;
-      }
-      final scale = math.min(
-        1.0,
-        math.min(size.width / line.naturalWidth, slotH / line.naturalHeight),
-      );
-      final dx = (size.width - line.naturalWidth * scale) / 2.0;
-      final dy = (i * slotH) + (slotH - line.naturalHeight * scale) / 2.0;
+      for (int i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        if (line.isHeader || line.naturalWidth <= 0 || line.naturalHeight <= 0) {
+          continue;
+        }
+        final scale = math.min(
+          1.0,
+          math.min(size.width / line.naturalWidth, slotH / line.naturalHeight),
+        );
+        final dx = (size.width - line.naturalWidth * scale) / 2.0;
+        final dy = (i * slotH) + (slotH - line.naturalHeight * scale) / 2.0;
 
-      canvas.save();
-      canvas.translate(dx, dy);
-      if (scale != 1.0) {
-        canvas.scale(scale);
+        canvas.save();
+        canvas.translate(dx, dy);
+        if (scale != 1.0) {
+          canvas.scale(scale);
+        }
+        line.paintStaticContent(canvas, isDark);
+        canvas.restore();
       }
-      line.paintStaticContent(canvas, isDark);
-      canvas.restore();
+    } finally {
+      if (!kReleaseMode) {
+        developer.Timeline.finishSync();
+      }
     }
   }
 
@@ -970,35 +997,44 @@ class _QcfPageHighlightPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (lines.isEmpty || size.width <= 0 || size.height <= 0) return;
-    final slotH = size.height / lines.length;
-    if (slotH <= 0) return;
+    if (!kReleaseMode) {
+      developer.Timeline.startSync('QCF.paintHighlight($verseKey)');
+    }
+    try {
+      final slotH = size.height / lines.length;
+      if (slotH <= 0) return;
 
-    for (int i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      final rrect = line.highlightRRectFor(verseKey);
-      if (rrect == null || line.naturalWidth <= 0 || line.naturalHeight <= 0) {
-        continue;
-      }
-      final scale = math.min(
-        1.0,
-        math.min(size.width / line.naturalWidth, slotH / line.naturalHeight),
-      );
-      final dx = (size.width - line.naturalWidth * scale) / 2.0;
-      final dy = (i * slotH) + (slotH - line.naturalHeight * scale) / 2.0;
+      for (int i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        final rrect = line.highlightRRectFor(verseKey);
+        if (rrect == null || line.naturalWidth <= 0 || line.naturalHeight <= 0) {
+          continue;
+        }
+        final scale = math.min(
+          1.0,
+          math.min(size.width / line.naturalWidth, slotH / line.naturalHeight),
+        );
+        final dx = (size.width - line.naturalWidth * scale) / 2.0;
+        final dy = (i * slotH) + (slotH - line.naturalHeight * scale) / 2.0;
 
-      canvas.save();
-      canvas.translate(dx, dy);
-      if (scale != 1.0) {
-        canvas.scale(scale);
+        canvas.save();
+        canvas.translate(dx, dy);
+        if (scale != 1.0) {
+          canvas.scale(scale);
+        }
+        _PreparedQcfLine.paintHighlightRRect(
+          canvas,
+          rrect,
+          fillColor,
+          borderColor,
+          fade.value,
+        );
+        canvas.restore();
       }
-      _PreparedQcfLine.paintHighlightRRect(
-        canvas,
-        rrect,
-        fillColor,
-        borderColor,
-        fade.value,
-      );
-      canvas.restore();
+    } finally {
+      if (!kReleaseMode) {
+        developer.Timeline.finishSync();
+      }
     }
   }
 

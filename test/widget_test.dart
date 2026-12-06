@@ -11,15 +11,21 @@ import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/data/athkar_data.dart';
 import 'package:religious_tasks_app/features/athkar/screens/duaa_safar_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/qiyam_layl_screen.dart';
+import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/data/happiness_jar_data.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/names_of_allah/screens/names_of_allah_screen.dart';
 import 'package:religious_tasks_app/features/prayers/screens/prayer_details_screen.dart';
 import 'package:religious_tasks_app/features/qibla/screens/qibla_screen.dart';
+import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
+import 'package:religious_tasks_app/features/quran/screens/khatmah_screen.dart';
+import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
+import 'package:religious_tasks_app/features/quran/widgets/mushaf_marks_guide_sheet.dart';
 import 'package:religious_tasks_app/features/radio/providers/radio_view_model.dart';
 import 'package:religious_tasks_app/features/radio/screens/radio_screen.dart';
 import 'package:religious_tasks_app/features/ruqyah/screens/ruqyah_screen.dart';
+import 'package:religious_tasks_app/features/settings/screens/permissions_onboarding_screen.dart';
 import 'package:religious_tasks_app/features/tasbeeh/screens/guided_tasbeeh_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import 'package:religious_tasks_app/features/tasks/screens/tasks_screen.dart';
@@ -54,6 +60,18 @@ void main() {
     provider.setThemeMode(AppThemeMode.light);
     expect(provider.appThemeMode, AppThemeMode.light);
     expect(provider.themeMode, ThemeMode.light);
+  });
+
+  test('ThemeProvider manages quran theme mode correctly', () async {
+    final provider = ThemeProvider();
+
+    expect(provider.quranThemeMode, AppThemeMode.system);
+
+    await provider.setQuranThemeMode(AppThemeMode.dark);
+    expect(provider.quranThemeMode, AppThemeMode.dark);
+
+    await provider.setQuranThemeMode(AppThemeMode.light);
+    expect(provider.quranThemeMode, AppThemeMode.light);
   });
 
   test('ThemeProvider manages accent color, text scale, and OLED black',
@@ -599,6 +617,575 @@ void main() {
     } finally {
       FlutterError.onError = originalOnError;
       tasksVm.dispose();
+    }
+    expect(recordedErrors, isEmpty,
+        reason: recordedErrors.map((e) => e.exceptionAsString()).join('\n'));
+  });
+
+  testWidgets(
+      'MushafMarksGuideButton opens guide sheet across light/dark and responsive widths without overflow',
+      (WidgetTester tester) async {
+    final originalOnError = FlutterError.onError;
+    final recordedErrors = <FlutterErrorDetails>[];
+    FlutterError.onError = (details) {
+      recordedErrors.add(details);
+    };
+
+    try {
+      for (final spec in [
+        (width: 320.0, scale: 1.2, dark: false),
+        (width: 390.0, scale: 1.0, dark: true),
+        (width: 720.0, scale: 1.15, dark: false),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('guide-${spec.width}-${spec.scale}-${spec.dark}'),
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            theme: ThemeData(
+              useMaterial3: true,
+              brightness: spec.dark ? Brightness.dark : Brightness.light,
+            ),
+            builder: (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(textScaler: TextScaler.linear(spec.scale)),
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
+            home: Directionality(
+              textDirection: TextDirection.rtl,
+              child: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: spec.width,
+                    child: Align(
+                      alignment: Alignment.center,
+                      child: MushafMarksGuideButton(isDark: spec.dark),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        await tester.tap(find.byTooltip('دليل علامات المصحف'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('دليل علامات المصحف'), findsOneWidget);
+        expect(find.text('أولًا: علامات الوقف والوصل'), findsOneWidget);
+        expect(find.text('الوقف اللازم'), findsOneWidget);
+        expect(find.textContaining('يَسْمَعُونَ'), findsOneWidget);
+        expect(find.text('متابعة القراءة'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('ثانيًا: علامات الضبط والرموز'),
+          240,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(find.text('ثانيًا: علامات الضبط والرموز'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('التسهيل'),
+          240,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(find.text('التسهيل'), findsOneWidget);
+
+        await tester.tap(find.text('متابعة القراءة'));
+        await tester.pumpAndSettle();
+        expect(find.text('دليل علامات المصحف'), findsNothing);
+      }
+    } finally {
+      FlutterError.onError = originalOnError;
+    }
+    expect(recordedErrors, isEmpty,
+        reason: recordedErrors.map((e) => e.exceptionAsString()).join('\n'));
+  });
+
+  testWidgets(
+      'QuranSurahReaderScreen, singleSurahOnly reader, and SurahKahfScreen toggle MushafMarksGuideButton with header',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final themeProvider = ThemeProvider();
+    addTearDown(themeProvider.dispose);
+    final surahKahfMeta = QuranData.surahs.firstWhere((s) => s.number == 18);
+    final surahMulkMeta = QuranData.surahs.firstWhere((s) => s.number == 67);
+
+    Widget wrapReader(Widget screen) {
+      return ChangeNotifierProvider<ThemeProvider>.value(
+        value: themeProvider,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: screen,
+        ),
+      );
+    }
+
+    for (final screen in <Widget>[
+      QuranSurahReaderScreen(surah: surahKahfMeta, initialPage: 293),
+      QuranSurahReaderScreen(
+        surah: surahMulkMeta,
+        initialPage: 562,
+        singleSurahOnly: true,
+      ),
+      const SurahKahfScreen(),
+    ]) {
+      await tester.pumpWidget(wrapReader(screen));
+      await tester.pump();
+
+      expect(find.byTooltip('دليل علامات المصحف'), findsNothing);
+
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump();
+
+      expect(find.byTooltip('دليل علامات المصحف'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('دليل علامات المصحف'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('دليل علامات المصحف'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('إغلاق'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('دليل علامات المصحف'), findsNothing);
+      expect(find.byTooltip('دليل علامات المصحف'), findsOneWidget);
+
+      await tester.tapAt(const Offset(200, 300));
+      await tester.pump();
+      expect(find.byTooltip('دليل علامات المصحف'), findsNothing);
+    }
+  });
+
+  test(
+      'KhatmahPlannerService computes 5-prayer slices, smart rebalance, streaks, archive, and reminder settings',
+      () async {
+    final start = DateTime(2026, 12, 1);
+    final plan = KhatmahPlan(
+      targetDays: 30,
+      startPage: 1,
+      startDateMillis: start.millisecondsSinceEpoch,
+    );
+
+    final slices = plan.getPrayerSlices(now: start);
+    expect(slices.length, 5);
+    expect(slices.first.key, 'fajr');
+    expect(slices.first.startPage, 1);
+    expect(slices.last.key, 'isha');
+    expect(slices.last.endPage, 21);
+    expect(
+      slices.fold<int>(0, (sum, s) => sum + s.pageCount),
+      21,
+    );
+
+    final preview = plan.previewRebalance(
+      100,
+      now: DateTime(2026, 12, 26),
+    );
+    expect(preview.remainingPages, 505);
+    expect(preview.remainingDays, 5);
+    expect(preview.shouldSuggestExtension, isTrue);
+    expect(preview.extendDurationDays, greaterThan(5));
+
+    await KhatmahPlannerService.savePlan(
+      30,
+      startPage: 1,
+      startDateMillis: start.millisecondsSinceEpoch,
+    );
+    final rebalanced = await KhatmahPlannerService.rebalancePlan(
+      100,
+      extendDuration: true,
+      now: DateTime(2026, 12, 26),
+    );
+    expect(rebalanced.startPage, 100);
+    expect(rebalanced.targetDays, preview.extendDurationDays);
+
+    await KhatmahPlannerService.recordPagesRead(10, now: DateTime(2026, 12, 4));
+    await KhatmahPlannerService.recordPagesRead(12, now: DateTime(2026, 12, 5));
+    await KhatmahPlannerService.recordPagesRead(8, now: DateTime(2026, 12, 6));
+    final log = await KhatmahPlannerService.loadDailyLog(
+      now: DateTime(2026, 12, 6),
+    );
+    expect(log.todayPages, 8);
+    expect(log.currentStreak, 3);
+    expect(log.last7Days(now: DateTime(2026, 12, 6)).length, 7);
+
+    final history = await KhatmahPlannerService.completeKhatmah(
+      startPage: 1,
+      startDateMillis: start.millisecondsSinceEpoch,
+      now: DateTime(2026, 12, 6),
+    );
+    expect(history.length, 1);
+    expect(history.first.index, 1);
+    expect(history.first.totalDays, 6);
+    expect(await KhatmahPlannerService.loadPlan(), isNull);
+
+    const reminder = KhatmahReminderSettings(
+      enabled: true,
+      hour: 21,
+      minute: 15,
+    );
+    await KhatmahPlannerService.saveReminderSettings(reminder);
+    final loadedReminder = await KhatmahPlannerService.loadReminderSettings();
+    expect(loadedReminder.enabled, isTrue);
+    expect(loadedReminder.hour, 21);
+    expect(loadedReminder.minute, 15);
+  });
+
+  test(
+      'KhatmahPlannerService isolates savedPage from lastReadPage and main Quran keys',
+      () async {
+    await KhatmahPlannerService.saveKhatmahPosition(5);
+    await KhatmahPlannerService.saveKhatmahLastReadPage(9);
+
+    final pos = await KhatmahPlannerService.loadKhatmahPosition();
+    expect(pos.savedPage, 5);
+    expect(pos.lastReadPage, 9);
+    expect(pos.hasUncommittedBrowse, isTrue);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt('quran_global_bookmark_page'), isNull);
+    expect(prefs.getInt('last_read_page_number'), isNull);
+  });
+
+  testWidgets(
+      'KhatmahScreen renders isolated page tracking, updates savedPage without touching main Quran, and opens archive/dua without overflow',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    await KhatmahPlannerService.savePlan(30, startPage: 1);
+    await KhatmahPlannerService.saveKhatmahPosition(5, recordProgress: false);
+    await KhatmahPlannerService.saveKhatmahLastReadPage(9);
+    await KhatmahPlannerService.recordPagesRead(15);
+    final tasksVm = TasksViewModel();
+    addTearDown(tasksVm.dispose);
+
+    final originalOnError = FlutterError.onError;
+    final recordedErrors = <FlutterErrorDetails>[];
+    FlutterError.onError = (details) {
+      recordedErrors.add(details);
+    };
+
+    try {
+      await tester.pumpWidget(
+        ChangeNotifierProvider<TasksViewModel>.value(
+          value: tasksVm,
+          child: const MaterialApp(
+            locale: Locale('ar'),
+            supportedLocales: [Locale('ar')],
+            localizationsDelegates: [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: KhatmahScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text('متابع ومخطط الختمة'), findsOneWidget);
+      expect(find.text('متابعة التصفح (ص ٩)'), findsOneWidget);
+      expect(find.text('المحفوظ ص ٥'), findsOneWidget);
+      expect(find.text('خطة الختمة الذكية'), findsOneWidget);
+      expect(find.text('توزيع الورد بعد الصلوات الخمس'), findsOneWidget);
+
+      await tester.tap(find.text('التحديث والأجزاء'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('تحديث موضع الختمة بالصفحة'), findsOneWidget);
+      expect(find.text('رقم الصفحة'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '293');
+      await tester.pump();
+      expect(find.textContaining('الكهف'), findsWidgets);
+
+      await tester.ensureVisible(find.text('حفظ كموضع الختمة'));
+      await tester.tap(find.text('حفظ كموضع الختمة'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final updatedPos = await KhatmahPlannerService.loadKhatmahPosition();
+      expect(updatedPos.savedPage, 293);
+      expect(updatedPos.lastReadPage, 293);
+      expect(tasksVm.lastPage, 1);
+
+      await tester.tap(find.text('النشاط والسجل'));
+      await tester.pumpAndSettle();
+      expect(find.text('الاستمرارية ونشاط الأسبوع'), findsOneWidget);
+
+      await tester.tap(find.text('سجل الختمات'));
+      await tester.pumpAndSettle();
+      expect(find.text('سجل الختمات المكتملة'), findsOneWidget);
+
+      await tester.tap(find.text('دعاء الختم').last);
+      await tester.pumpAndSettle();
+      expect(find.text('دعاء ختم القرآن الكريم'), findsOneWidget);
+
+      await tester.tap(find.text('إغلاق'));
+      await tester.pumpAndSettle();
+      expect(find.text('دعاء ختم القرآن الكريم'), findsNothing);
+    } finally {
+      FlutterError.onError = originalOnError;
+    }
+    expect(recordedErrors, isEmpty,
+        reason: recordedErrors.map((e) => e.exceptionAsString()).join('\n'));
+  });
+
+  testWidgets(
+      'QuranSurahReaderScreen in khatmahMode shows Khatmah header and 1-tap page save button',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final themeProvider = ThemeProvider();
+    addTearDown(themeProvider.dispose);
+    final surahKahfMeta = QuranData.surahs.firstWhere((s) => s.number == 18);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ThemeProvider>.value(
+        value: themeProvider,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: QuranSurahReaderScreen(
+            surah: surahKahfMeta,
+            initialPage: 293,
+            khatmahMode: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tapAt(const Offset(200, 300));
+    await tester.pump();
+
+    expect(find.textContaining('وضع الختمة'), findsOneWidget);
+    expect(find.text('حفظ هذه الصفحة لموضع الختمة (ص ٢٩٣)'), findsOneWidget);
+  });
+
+  testWidgets(
+      'QuranSurahReaderScreen in khatmahMode displays daily target and celebration banner upon reaching today end page',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    await KhatmahPlannerService.savePlan(30, startPage: 1);
+    await KhatmahPlannerService.saveKhatmahPosition(1, recordProgress: false);
+    final themeProvider = ThemeProvider();
+    final tasksVm = TasksViewModel();
+    addTearDown(() {
+      themeProvider.dispose();
+      tasksVm.dispose();
+    });
+    final surahBaqarahMeta = QuranData.surahs.firstWhere((s) => s.number == 2);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+          ChangeNotifierProvider<TasksViewModel>.value(value: tasksVm),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: QuranSurahReaderScreen(
+            surah: surahBaqarahMeta,
+            initialPage: 21,
+            khatmahMode: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(
+      find.text('ما شاء الله! وصلت لنهاية ورد اليوم (ص ٢١)'),
+      findsOneWidget,
+    );
+    expect(find.text('حفظ وإتمام ورد اليوم'), findsOneWidget);
+    expect(find.text('مواصلة القراءة'), findsOneWidget);
+
+    await tester.tapAt(const Offset(200, 120));
+    await tester.pump();
+
+    expect(find.textContaining('هدف اليوم: ص ٢١'), findsWidgets);
+    expect(
+      find.text('وصلت لهدف اليوم (ص ٢١) — احفظ لإتمام الورد'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('حفظ وإتمام ورد اليوم'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final pos = await KhatmahPlannerService.loadKhatmahPosition();
+    expect(pos.savedPage, 21);
+    expect(find.text('ما شاء الله! وصلت لنهاية ورد اليوم (ص ٢١)'), findsNothing);
+    expect(
+      find.text('هذه هي صفحة الختمة المحفوظة (ص ٢١) ✓'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'PermissionsOnboardingScreen renders luxury Islamic layout across light/dark and responsive widths without overflow',
+      (WidgetTester tester) async {
+    final originalOnError = FlutterError.onError;
+    final recordedErrors = <FlutterErrorDetails>[];
+    FlutterError.onError = (details) {
+      recordedErrors.add(details);
+    };
+
+    try {
+      for (final spec in [
+        (width: 320.0, scale: 1.2, dark: false),
+        (width: 390.0, scale: 1.0, dark: true),
+        (width: 720.0, scale: 1.15, dark: false),
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('onb-${spec.width}-${spec.scale}-${spec.dark}'),
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            theme: ThemeData(
+              useMaterial3: true,
+              brightness: spec.dark ? Brightness.dark : Brightness.light,
+            ),
+            builder: (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(textScaler: TextScaler.linear(spec.scale)),
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
+            home: SizedBox(
+              width: spec.width,
+              child: const PermissionsOnboardingScreen(),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('أهلاً بك في رفيق المسلم'), findsOneWidget);
+        expect(find.text('الصلاحيات الأساسية'), findsOneWidget);
+        expect(find.text('الإشعارات والتنبيهات'), findsOneWidget);
+        expect(find.text('الموقع الجغرافي'), findsOneWidget);
+        expect(find.text('تفعيل الصلاحيات الأساسية الآن'), findsOneWidget);
+      }
+    } finally {
+      FlutterError.onError = originalOnError;
+    }
+    expect(recordedErrors, isEmpty,
+        reason: recordedErrors.map((e) => e.exceptionAsString()).join('\n'));
+  });
+
+  testWidgets(
+      'KhatmahScreen initial entry renders quick presets, guide card, bottom footer, and smart planner sheet without overflow',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final tasksVm = TasksViewModel();
+    addTearDown(tasksVm.dispose);
+
+    final originalOnError = FlutterError.onError;
+    final recordedErrors = <FlutterErrorDetails>[];
+    FlutterError.onError = (details) {
+      recordedErrors.add(details);
+    };
+
+    try {
+      for (final spec in [
+        (width: 320.0, scale: 1.2, dark: false),
+        (width: 390.0, scale: 1.0, dark: true),
+        (width: 720.0, scale: 1.1, dark: false),
+      ]) {
+        await tester.pumpWidget(
+          ChangeNotifierProvider<TasksViewModel>.value(
+            value: tasksVm,
+            child: MaterialApp(
+              key: ValueKey('khatmah-init-${spec.width}-${spec.dark}'),
+              locale: const Locale('ar'),
+              supportedLocales: const [Locale('ar')],
+              localizationsDelegates: const [
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              theme: ThemeData(
+                useMaterial3: true,
+                brightness: spec.dark ? Brightness.dark : Brightness.light,
+              ),
+              builder: (context, child) {
+                final mq = MediaQuery.of(context);
+                return MediaQuery(
+                  data: mq.copyWith(textScaler: TextScaler.linear(spec.scale)),
+                  child: child ?? const SizedBox.shrink(),
+                );
+              },
+              home: SizedBox(
+                width: spec.width,
+                child: const KhatmahScreen(),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.text('خطة الختمة الذكية'), findsOneWidget);
+        expect(find.text('كيف تعمل متابعة الختمة؟'), findsOneWidget);
+        expect(find.text('تخصيص خطة عبر المنظم الذكي'), findsOneWidget);
+        expect(find.textContaining('وَرَتِّلِ الْقُرْآنَ تَرْتِيلًا'), findsOneWidget);
+      }
+
+      await tester.ensureVisible(find.text('تخصيص خطة عبر المنظم الذكي'));
+      await tester.tap(find.text('تخصيص خطة عبر المنظم الذكي'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('المنظم الذكي للختمة'), findsOneWidget);
+      expect(find.text('اختر باقة الختمة المناسبة'), findsOneWidget);
+      expect(find.text('معاينة خطتك اليومية وتوزيع الصلوات'), findsOneWidget);
+      expect(find.textContaining('الختم المتوقع:'), findsOneWidget);
+
+      await tester.tap(find.text('١٥ يوماً'));
+      await tester.pump();
+      expect(find.text('٤١ صفحة'), findsOneWidget);
+
+      await tester.tap(find.text('اعتماد خطة الختمة الذكية'));
+      await tester.pumpAndSettle();
+
+      final savedPlan = await KhatmahPlannerService.loadPlan();
+      expect(savedPlan, isNotNull);
+      expect(savedPlan!.targetDays, 15);
+    } finally {
+      FlutterError.onError = originalOnError;
     }
     expect(recordedErrors, isEmpty,
         reason: recordedErrors.map((e) => e.exceptionAsString()).join('\n'));

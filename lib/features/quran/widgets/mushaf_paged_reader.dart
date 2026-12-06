@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -78,7 +79,11 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
       final buildMs = timing.buildDuration.inMicroseconds / 1000.0;
       final rasterMs = timing.rasterDuration.inMicroseconds / 1000.0;
       final totalMs = timing.totalSpan.inMicroseconds / 1000.0;
-      if (buildMs > 16.6 || rasterMs > 16.6 || totalMs > 16.6) {
+      final isSlow = buildMs > 16.67 || rasterMs > 16.67 || totalMs > 16.67;
+      debugPrint(
+        '[QCF_FRAME] ui=${buildMs.toStringAsFixed(2)}ms raster=${rasterMs.toStringAsFixed(2)}ms total=${totalMs.toStringAsFixed(2)}ms isSlow=$isSlow',
+      );
+      if (isSlow) {
         debugPrint(
           '[QCF_PERF] slowFrame ui=${buildMs.toStringAsFixed(2)}ms raster=${rasterMs.toStringAsFixed(2)}ms total=${totalMs.toStringAsFixed(2)}ms',
         );
@@ -106,55 +111,64 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
           child: SafeArea(
             top: false,
             child: PageView.builder(
-              controller: widget.controller,
-              allowImplicitScrolling: true,
-              physics: const MushafPageScrollPhysics(
-                parent: ClampingScrollPhysics(),
-              ),
-              itemCount: itemCount,
-              onPageChanged: (pageIndex) {
-                final newPage = _pageAt(pageIndex);
-                final prevToastValue =
-                    widget.toastPageNotifier.value + widget.toastPageIndexOffset;
-                final readingDirection = newPage.compareTo(prevToastValue);
-                final cached = QcfMushafRepository.getCachedPage(
-                  newPage,
-                  onlySurahNumber: widget.onlySurahNumber,
-                );
-                if (!kReleaseMode) {
-                  debugPrint(
-                    '[QCF_PERF] onPageChanged index=$pageIndex page=$newPage dir=$readingDirection cached=${cached != null}',
+                controller: widget.controller,
+                allowImplicitScrolling: true,
+                physics: const MushafPageScrollPhysics(
+                  parent: ClampingScrollPhysics(),
+                ),
+                itemCount: itemCount,
+                onPageChanged: (pageIndex) {
+                  final newPage = _pageAt(pageIndex);
+                  final prevToastValue =
+                      widget.toastPageNotifier.value + widget.toastPageIndexOffset;
+                  final readingDirection = newPage.compareTo(prevToastValue);
+                  final cached = QcfMushafRepository.getCachedPage(
+                    newPage,
+                    onlySurahNumber: widget.onlySurahNumber,
                   );
-                }
-                widget.onPageChanged(pageIndex, newPage, cached);
-                QcfMushafRepository.prefetchAdjacentPages(
-                  newPage,
-                  direction: readingDirection,
-                  onlySurahNumber: widget.onlySurahNumber,
-                  allowedPages: pageList,
-                );
-              },
-              itemBuilder: (context, index) {
-                final pageNumber = _pageAt(index);
-                return _MushafPageFutureSlot(
-                  key: ValueKey<String>(
-                    'qcf_slot_${widget.onlySurahNumber ?? 'all'}_$pageNumber',
-                  ),
-                  pageNumber: pageNumber,
-                  onlySurahNumber: widget.onlySurahNumber,
-                  isDark: widget.isDark,
-                  accentColor: widget.accentColor,
-                  loadingSourceName: widget.loadingSourceName,
-                  isPageBookmarked: widget.bookmarkedPage == pageNumber,
-                  topInset: topInset,
-                  highlightedVerseKeyBuilder: widget.highlightedVerseKeyBuilder,
-                  onTapVerse: widget.onTapVerse,
-                  onLongPressVerse: widget.onLongPressVerse,
-                );
-              },
+                  if (!kReleaseMode) {
+                    debugPrint(
+                      '[QCF_PERF] onPageChanged index=$pageIndex page=$newPage dir=$readingDirection cached=${cached != null}',
+                    );
+                  }
+                  widget.onPageChanged(pageIndex, newPage, cached);
+                  QcfMushafRepository.prefetchAdjacentPages(
+                    newPage,
+                    direction: readingDirection,
+                    onlySurahNumber: widget.onlySurahNumber,
+                    allowedPages: pageList,
+                  );
+                },
+                itemBuilder: (context, index) {
+                  final pageNumber = _pageAt(index);
+                  if (!kReleaseMode) {
+                    developer.Timeline.startSync('QCF.itemBuilder(idx:$index, page:$pageNumber)');
+                  }
+                  try {
+                    return _MushafPageFutureSlot(
+                      key: ValueKey<String>(
+                        'qcf_slot_${widget.onlySurahNumber ?? 'all'}_$pageNumber',
+                      ),
+                      pageNumber: pageNumber,
+                      onlySurahNumber: widget.onlySurahNumber,
+                      isDark: widget.isDark,
+                      accentColor: widget.accentColor,
+                      loadingSourceName: widget.loadingSourceName,
+                      isPageBookmarked: widget.bookmarkedPage == pageNumber,
+                      topInset: topInset,
+                      highlightedVerseKeyBuilder: widget.highlightedVerseKeyBuilder,
+                      onTapVerse: widget.onTapVerse,
+                      onLongPressVerse: widget.onLongPressVerse,
+                    );
+                  } finally {
+                    if (!kReleaseMode) {
+                      developer.Timeline.finishSync();
+                    }
+                  }
+                },
+              ),
             ),
           ),
-        ),
         MushafSectionStartToast(
           pageNotifier: widget.toastPageNotifier,
           isDark: widget.isDark,
@@ -262,49 +276,60 @@ class _MushafPageFutureSlotState extends State<_MushafPageFutureSlot> {
 
   @override
   Widget build(BuildContext context) {
-    final cached = _cachedPage;
-    if (cached != null) {
-      return _buildPageWidget(cached);
+    if (!kReleaseMode) {
+      developer.Timeline.startSync(
+        'QCF.buildSlot(p${widget.pageNumber}, cached:${_cachedPage != null})',
+      );
     }
+    try {
+      final cached = _cachedPage;
+      if (cached != null) {
+        return _buildPageWidget(cached);
+      }
 
-    return FutureBuilder<QcfMushafPageData>(
-      future: _loadFuture,
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          final arabicPageNum = QuranTextFormatter.toArabicDigits(
-            widget.pageNumber.toString(),
-          );
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: CircularProgressIndicator(
-                    color: widget.accentColor,
-                    strokeWidth: 3,
+      return FutureBuilder<QcfMushafPageData>(
+        future: _loadFuture,
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            final arabicPageNum = QuranTextFormatter.toArabicDigits(
+              widget.pageNumber.toString(),
+            );
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(
+                      color: widget.accentColor,
+                      strokeWidth: 3,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'جاري فتح الصفحة $arabicPageNum من ${widget.loadingSourceName}...',
-                  style: GoogleFonts.cairo(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color:
-                        widget.isDark ? Colors.tealAccent : widget.accentColor,
+                  const SizedBox(height: 14),
+                  Text(
+                    'جاري فتح الصفحة $arabicPageNum من ${widget.loadingSourceName}...',
+                    style: GoogleFonts.cairo(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color:
+                          widget.isDark ? Colors.tealAccent : widget.accentColor,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          );
-        }
+                ],
+              ),
+            );
+          }
 
-        final pageData = snapshot.data!;
-        _cachedPage = pageData;
-        return _buildPageWidget(pageData);
-      },
-    );
+          final pageData = snapshot.data!;
+          _cachedPage = pageData;
+          return _buildPageWidget(pageData);
+        },
+      );
+    } finally {
+      if (!kReleaseMode) {
+        developer.Timeline.finishSync();
+      }
+    }
   }
 }

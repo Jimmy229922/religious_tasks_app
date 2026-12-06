@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:developer' as developer;
@@ -408,13 +409,17 @@ class QcfMushafRepository {
 
   static Future<void> _ensureFontRegistered(
     String family,
-    String assetPath,
-  ) {
+    String assetPath, {
+    String origin = 'ON_DEMAND',
+  }) {
     if (_loadedFontFamilies.contains(family)) {
       return Future<void>.value();
     }
     final existing = _inFlightFonts[family];
-    if (existing != null) return existing;
+    if (existing != null) {
+      _qcfPerfLog('fontRegister family=$family origin=ALREADY_IN_FLIGHT');
+      return existing;
+    }
 
     final future = () async {
       final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
@@ -435,7 +440,7 @@ class QcfMushafRepository {
           final registerMs =
               ((sw.elapsedMicroseconds - readUs) / 1000.0).toStringAsFixed(2);
           _qcfPerfLog(
-            'fontRegister family=$family total=${totalMs}ms (assetRead=${readMs}ms, fontLoader=${registerMs}ms)',
+            'fontRegister family=$family origin=$origin total=${totalMs}ms (assetRead=${readMs}ms, fontLoader=${registerMs}ms)',
           );
         }
       } finally {
@@ -452,7 +457,10 @@ class QcfMushafRepository {
     return future;
   }
 
-  static Future<void> ensurePageFontsLoaded(int pageNumber) async {
+  static Future<void> ensurePageFontsLoaded(
+    int pageNumber, {
+    String origin = 'ON_DEMAND',
+  }) async {
     final page = pageNumber.clamp(1, 604);
     final family = fontFamilyFor(page);
     final needPageFont = !_loadedFontFamilies.contains(family);
@@ -461,21 +469,23 @@ class QcfMushafRepository {
       return;
     }
     if (needPageFont && !needBasmalaFont) {
-      await _ensureFontRegistered(family, fontAssetPathFor(page));
+      await _ensureFontRegistered(family, fontAssetPathFor(page), origin: origin);
       return;
     }
     if (!needPageFont && needBasmalaFont) {
       await _ensureFontRegistered(
         basmalaFontFamily,
         'assets/mushaf_qcf/fonts/QCF_BSML.ttf',
+        origin: origin,
       );
       return;
     }
     await Future.wait(<Future<void>>[
-      _ensureFontRegistered(family, fontAssetPathFor(page)),
+      _ensureFontRegistered(family, fontAssetPathFor(page), origin: origin),
       _ensureFontRegistered(
         basmalaFontFamily,
         'assets/mushaf_qcf/fonts/QCF_BSML.ttf',
+        origin: origin,
       ),
     ]);
   }
@@ -503,13 +513,14 @@ class QcfMushafRepository {
   static Future<QcfMushafPageData> loadPage(
     int pageNumber, {
     int? onlySurahNumber,
+    String origin = 'ON_DEMAND',
   }) async {
     final page = pageNumber.clamp(1, 604);
     final key = _cacheKey(page, onlySurahNumber);
     final cached = _pageCache.remove(key);
     if (cached != null) {
       final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
-      await ensurePageFontsLoaded(page);
+      await ensurePageFontsLoaded(page, origin: origin);
       _pageCache[key] = cached;
       if (sw != null) {
         sw.stop();
@@ -537,7 +548,7 @@ class QcfMushafRepository {
         int jsonParseUs = 0;
         final fontFuture = () async {
           final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
-          await ensurePageFontsLoaded(page);
+          await ensurePageFontsLoaded(page, origin: origin);
           if (sw != null) {
             sw.stop();
             fontUs = sw.elapsedMicroseconds;
@@ -634,6 +645,7 @@ class QcfMushafRepository {
           if (getCachedPage(target, onlySurahNumber: onlySurahNumber) != null) {
             continue;
           }
+
           final isImmediateAdjacent = i < 2;
           if (generation != _pagePrefetchGeneration) {
             if (!isImmediateAdjacent) {
@@ -654,8 +666,13 @@ class QcfMushafRepository {
               return;
             }
           }
+
           try {
-            await loadPage(target, onlySurahNumber: onlySurahNumber);
+            await loadPage(
+              target,
+              onlySurahNumber: onlySurahNumber,
+              origin: 'SPECULATIVE_PREFETCH',
+            );
             loadedCount++;
           } catch (_) {
             // The visible page will retry normally if prefetching fails.
@@ -701,7 +718,10 @@ class QcfMushafRepository {
           await _waitForSettledFrames();
           if (generation != _fontPrefetchGeneration) return;
           try {
-            await ensurePageFontsLoaded(target);
+            await ensurePageFontsLoaded(
+              target,
+              origin: 'SPECULATIVE_PREFETCH',
+            );
             loadedCount++;
           } catch (_) {
             // The visible page will retry normally if prefetching fails.
@@ -735,7 +755,11 @@ class QcfMushafRepository {
           }
           await _waitForSettledFrames();
           try {
-            await loadPage(target, onlySurahNumber: onlySurahNumber);
+            await loadPage(
+              target,
+              onlySurahNumber: onlySurahNumber,
+              origin: 'SPECULATIVE_PREFETCH',
+            );
             loadedCount++;
           } catch (_) {
             // The visible page will retry normally if prefetching fails.

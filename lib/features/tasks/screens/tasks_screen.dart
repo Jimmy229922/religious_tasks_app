@@ -39,13 +39,17 @@ class _TasksScreenState extends State<TasksScreen>
   static const double _maxContentWidth = 1040.0;
 
   bool _showRemainingSunnahOnly = false;
-  int _currentTabIndex = 0;
+  final ValueNotifier<int> _currentTabIndexNotifier = ValueNotifier<int>(0);
+  int? _programmaticTargetTab;
+  late final PageController _tabPageController;
   int _lanternReplayTick = 0;
   DateTime? _lastBackPressTime;
 
   @override
   void initState() {
     super.initState();
+    _tabPageController =
+        PageController(initialPage: _currentTabIndexNotifier.value);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemNavigator.setFrameworkHandlesBack(true);
@@ -55,6 +59,8 @@ class _TasksScreenState extends State<TasksScreen>
 
   @override
   void dispose() {
+    _currentTabIndexNotifier.dispose();
+    _tabPageController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -403,12 +409,37 @@ class _TasksScreenState extends State<TasksScreen>
     );
   }
 
+  void _switchToTab(int targetIndex) {
+    final current = _currentTabIndexNotifier.value;
+    if (current == targetIndex) return;
+    _lastBackPressTime = null;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    final distance = (targetIndex - current).abs();
+    _currentTabIndexNotifier.value = targetIndex;
+    if (!_tabPageController.hasClients) return;
+    _programmaticTargetTab = targetIndex;
+    if (distance > 1) {
+      _tabPageController.jumpToPage(targetIndex);
+      _programmaticTargetTab = null;
+    } else {
+      _tabPageController
+          .animateToPage(
+        targetIndex,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      )
+          .whenComplete(() {
+        if (_programmaticTargetTab == targetIndex) {
+          _programmaticTargetTab = null;
+        }
+      });
+    }
+  }
+
   void _handleRootBackPress(bool isDark) {
-    if (_currentTabIndex != 0) {
+    if (_currentTabIndexNotifier.value != 0) {
       HapticFeedback.selectionClick();
-      _lastBackPressTime = null;
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      setState(() => _currentTabIndex = 0);
+      _switchToTab(0);
       return;
     }
 
@@ -490,35 +521,43 @@ class _TasksScreenState extends State<TasksScreen>
                   ? allSunnah.where((t) => !t.isCompleted).toList()
                   : allSunnah;
 
-              return AnimatedSwitcher(
-                duration: const Duration(milliseconds: 280),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) {
-                  return FadeTransition(
-                    opacity: animation,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.03),
-                        end: Offset.zero,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  );
-                },
-                child: KeyedSubtree(
-                  key: ValueKey(_currentTabIndex),
-                  child: _buildCurrentTabContent(
-                    context: context,
-                    vm: vm,
-                    isDark: isDark,
-                    backgroundColor: backgroundColor,
-                    iconColor: iconColor,
-                    textScale: textScale,
-                    allSunnah: allSunnah,
-                    displayedSunnah: displayedSunnah,
-                  ),
+              return PageView(
+                controller: _tabPageController,
+                allowImplicitScrolling: true,
+                physics: const _MainTabScrollPhysics(
+                  parent: ClampingScrollPhysics(),
                 ),
+                onPageChanged: (index) {
+                  if (_programmaticTargetTab != null &&
+                      _programmaticTargetTab != index) {
+                    return;
+                  }
+                  _programmaticTargetTab = null;
+                  if (_currentTabIndexNotifier.value == index) return;
+                  HapticFeedback.selectionClick();
+                  _lastBackPressTime = null;
+                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                  _currentTabIndexNotifier.value = index;
+                },
+                children: [
+                  for (int tabIdx = 0; tabIdx < 4; tabIdx++)
+                    _KeepAliveTabPage(
+                      key: ValueKey<int>(tabIdx),
+                      child: RepaintBoundary(
+                        child: _buildTabContent(
+                          tabIndex: tabIdx,
+                          context: context,
+                          vm: vm,
+                          isDark: isDark,
+                          backgroundColor: backgroundColor,
+                          iconColor: iconColor,
+                          textScale: textScale,
+                          allSunnah: allSunnah,
+                          displayedSunnah: displayedSunnah,
+                        ),
+                      ),
+                    ),
+                ],
               );
             },
           ),
@@ -529,7 +568,8 @@ class _TasksScreenState extends State<TasksScreen>
     );
   }
 
-  Widget _buildCurrentTabContent({
+  Widget _buildTabContent({
+    required int tabIndex,
     required BuildContext context,
     required TasksViewModel vm,
     required bool isDark,
@@ -539,14 +579,14 @@ class _TasksScreenState extends State<TasksScreen>
     required List<TaskItem> allSunnah,
     required List<TaskItem> displayedSunnah,
   }) {
-    if (_currentTabIndex == 2) {
+    if (tabIndex == 2) {
       return AllFeaturesScreen(
         vm: vm,
         embedded: true,
         themeProvider: widget.themeProvider,
       );
     }
-    if (_currentTabIndex == 3) {
+    if (tabIndex == 3) {
       return StatisticsScreen(
         morningStreak: vm.morningStreak,
         eveningStreak: vm.eveningStreak,
@@ -569,7 +609,7 @@ class _TasksScreenState extends State<TasksScreen>
               parent: AlwaysScrollableScrollPhysics(),
             ),
             slivers: [
-              if (_currentTabIndex == 1)
+              if (tabIndex == 1)
                 SliverToBoxAdapter(
                   child: RepaintBoundary(
                     child: Padding(
@@ -582,7 +622,7 @@ class _TasksScreenState extends State<TasksScreen>
                     ),
                   ),
                 ),
-              if (_currentTabIndex == 0) ...[
+              if (tabIndex == 0) ...[
                 SliverToBoxAdapter(
                   child: RepaintBoundary(
                     child: Padding(
@@ -591,11 +631,7 @@ class _TasksScreenState extends State<TasksScreen>
                         vm: vm,
                         themeProvider: widget.themeProvider,
                         isDark: isDark,
-                        onOpenServicesTab: () {
-                          _lastBackPressTime = null;
-                          ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                          setState(() => _currentTabIndex = 2);
-                        },
+                        onOpenServicesTab: () => _switchToTab(2),
                         onOpenPrayerDetails: (task) {
                           final idx = vm.tasks.indexOf(task);
                           if (idx != -1) {
@@ -746,86 +782,87 @@ class _TasksScreenState extends State<TasksScreen>
         top: false,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: List.generate(items.length, (idx) {
-              final item = items[idx];
-              final selected = _currentTabIndex == idx;
-              return Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    if (_currentTabIndex == idx) return;
-                    HapticFeedback.selectionClick();
-                    _lastBackPressTime = null;
-                    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                    setState(() => _currentTabIndex = idx);
-                  },
-                  behavior: HitTestBehavior.opaque,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    padding:
-                        const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-                    decoration: BoxDecoration(
-                      gradient: selected
-                          ? const LinearGradient(
-                              colors: [goldLight, gold],
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                            )
-                          : null,
-                      color: selected ? null : Colors.transparent,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: selected
-                            ? gold
-                            : Colors.transparent,
-                        width: 1.1,
+          child: ValueListenableBuilder<int>(
+            valueListenable: _currentTabIndexNotifier,
+            builder: (context, currentTab, _) {
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: List.generate(items.length, (idx) {
+                  final item = items[idx];
+                  final selected = currentTab == idx;
+                  return Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        if (currentTab == idx) return;
+                        HapticFeedback.selectionClick();
+                        _switchToTab(idx);
+                      },
+                      behavior: HitTestBehavior.opaque,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 8, horizontal: 6),
+                        decoration: BoxDecoration(
+                          gradient: selected
+                              ? const LinearGradient(
+                                  colors: [goldLight, gold],
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                )
+                              : null,
+                          color: selected ? null : Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: selected ? gold : Colors.transparent,
+                            width: 1.1,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedScale(
+                              scale: selected ? 1.1 : 1.0,
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutBack,
+                              child: Icon(
+                                item.icon,
+                                size: 22,
+                                color: selected
+                                    ? const Color(0xFF041D16)
+                                    : (isDark
+                                        ? Colors.white60
+                                        : const Color(0xFF475569)),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                item.label,
+                                maxLines: 1,
+                                style: GoogleFonts.cairo(
+                                  fontSize: 11,
+                                  fontWeight: selected
+                                      ? FontWeight.bold
+                                      : FontWeight.w600,
+                                  color: selected
+                                      ? const Color(0xFF041D16)
+                                      : (isDark
+                                          ? Colors.white60
+                                          : const Color(0xFF475569)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AnimatedScale(
-                          scale: selected ? 1.1 : 1.0,
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutBack,
-                          child: Icon(
-                            item.icon,
-                            size: 22,
-                            color: selected
-                                ? const Color(0xFF041D16)
-                                : (isDark
-                                    ? Colors.white60
-                                    : const Color(0xFF475569)),
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            item.label,
-                            maxLines: 1,
-                            style: GoogleFonts.cairo(
-                              fontSize: 11,
-                              fontWeight: selected
-                                  ? FontWeight.bold
-                                  : FontWeight.w600,
-                              color: selected
-                                  ? const Color(0xFF041D16)
-                                  : (isDark
-                                      ? Colors.white60
-                                      : const Color(0xFF475569)),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                  );
+                }),
               );
-            }),
+            },
           ),
         ),
       ),
@@ -2640,6 +2677,45 @@ class _TasksScreenState extends State<TasksScreen>
       }
     });
   }
+}
+
+class _KeepAliveTabPage extends StatefulWidget {
+  final Widget child;
+  const _KeepAliveTabPage({super.key, required this.child});
+
+  @override
+  State<_KeepAliveTabPage> createState() => _KeepAliveTabPageState();
+}
+
+class _KeepAliveTabPageState extends State<_KeepAliveTabPage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+class _MainTabScrollPhysics extends PageScrollPhysics {
+  const _MainTabScrollPhysics({super.parent});
+
+  @override
+  _MainTabScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return _MainTabScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  SpringDescription get spring => SpringDescription.withDampingRatio(
+        mass: 1.0,
+        stiffness: 560.0,
+        ratio: 1.0,
+      );
+
+  @override
+  double get minFlingVelocity => 150.0;
 }
 
 class _WorshipArchLatticePainter extends CustomPainter {

@@ -46,6 +46,7 @@ enum AppAccentColor {
 class ThemeProvider extends ChangeNotifier {
   static const String _themeKey = 'app_theme_mode_v1';
   static const String _legacyThemeKey = 'app_theme_mode';
+  static const String _quranThemeKey = 'quran_theme_mode_v1';
   static const String _accentKey = 'app_accent_color_v1';
   static const String _textScaleKey = 'app_text_scale_v1';
   static const String _oledBlackKey = 'app_oled_black_v1';
@@ -53,6 +54,7 @@ class ThemeProvider extends ChangeNotifier {
   static const List<double> supportedTextScales = [0.92, 1.0, 1.08, 1.16];
 
   AppThemeMode _appThemeMode = AppThemeMode.system;
+  AppThemeMode _quranThemeMode = AppThemeMode.system;
   AppAccentColor _accentColor = AppAccentColor.emerald;
   double _textScaleFactor = 1.0;
   bool _useOledBlack = true;
@@ -67,6 +69,7 @@ class ThemeProvider extends ChangeNotifier {
   }
 
   AppThemeMode get appThemeMode => _appThemeMode;
+  AppThemeMode get quranThemeMode => _quranThemeMode;
   AppAccentColor get accentColor => _accentColor;
   double get textScaleFactor => _textScaleFactor;
   bool get useOledBlack => _useOledBlack;
@@ -74,6 +77,19 @@ class ThemeProvider extends ChangeNotifier {
       _prayerPhase ?? _clockPhase(DateTime.now().hour);
   PrayerThemePhase? get nextPrayerPhase => _nextPrayerPhase;
   DateTime? get nextPhaseAt => _nextPhaseAt;
+
+  bool isQuranDark(BuildContext context) {
+    switch (_quranThemeMode) {
+      case AppThemeMode.light:
+        return false;
+      case AppThemeMode.dark:
+        return true;
+      case AppThemeMode.system:
+        return Theme.of(context).brightness == Brightness.dark;
+      case AppThemeMode.dynamic:
+        return prayerPhase.isNight;
+    }
+  }
 
   ThemeMode get themeMode {
     switch (_appThemeMode) {
@@ -220,6 +236,14 @@ class ThemeProvider extends ChangeNotifier {
           );
         }
 
+        final savedQuranModeStr = StorageService.instance.getString(_quranThemeKey);
+        if (savedQuranModeStr != null) {
+          _quranThemeMode = AppThemeMode.values.firstWhere(
+            (e) => e.name == savedQuranModeStr,
+            orElse: () => AppThemeMode.system,
+          );
+        }
+
         final savedAccentStr = StorageService.instance.getString(_accentKey);
         if (savedAccentStr != null) {
           _accentColor = AppAccentColor.values.firstWhere(
@@ -257,6 +281,18 @@ class ThemeProvider extends ChangeNotifier {
         );
         if (_appThemeMode != loadedMode) {
           _appThemeMode = loadedMode;
+          changed = true;
+        }
+      }
+
+      final savedQuranModeStr = prefs.getString(_quranThemeKey);
+      if (savedQuranModeStr != null) {
+        final loadedQuranMode = AppThemeMode.values.firstWhere(
+          (e) => e.name == savedQuranModeStr,
+          orElse: () => AppThemeMode.system,
+        );
+        if (_quranThemeMode != loadedQuranMode) {
+          _quranThemeMode = loadedQuranMode;
           changed = true;
         }
       }
@@ -314,6 +350,25 @@ class ThemeProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> setQuranThemeMode(AppThemeMode mode) async {
+    _quranThemeMode = mode;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_quranThemeKey, mode.name);
+      if (StorageService.isInitialized) {
+        await StorageService.instance.setString(_quranThemeKey, mode.name);
+      }
+    } catch (e) {
+      debugPrint("Could not save quran theme mode: $e");
+    }
+  }
+
+  Future<void> toggleQuranTheme(BuildContext context) async {
+    final currentlyDark = isQuranDark(context);
+    await setQuranThemeMode(currentlyDark ? AppThemeMode.light : AppThemeMode.dark);
+  }
+
   Future<void> setAccentColor(AppAccentColor accent) async {
     _accentColor = accent;
     notifyListeners();
@@ -359,6 +414,7 @@ class ThemeProvider extends ChangeNotifier {
 
   Future<void> resetAppearanceDefaults() async {
     await setThemeMode(AppThemeMode.system);
+    await setQuranThemeMode(AppThemeMode.system);
     await setAccentColor(AppAccentColor.emerald);
     await setTextScaleFactor(1.0);
     await setUseOledBlack(true);

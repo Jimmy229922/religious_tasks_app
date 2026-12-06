@@ -1,12 +1,15 @@
 import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
-import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import '../../tasks/screens/tasks_screen.dart';
 
 class PermissionsOnboardingScreen extends StatefulWidget {
@@ -19,12 +22,15 @@ class PermissionsOnboardingScreen extends StatefulWidget {
 
 class _PermissionsOnboardingScreenState
     extends State<PermissionsOnboardingScreen> with WidgetsBindingObserver {
-  // Permission statuses
+  static const Color _gold = Color(0xFFD4AF37);
+  static const Color _goldLight = Color(0xFFFDE68A);
+
   PermissionStatus _notificationStatus = PermissionStatus.denied;
   PermissionStatus _locationStatus = PermissionStatus.denied;
   PermissionStatus _exactAlarmStatus = PermissionStatus.denied;
   PermissionStatus _ignoreBatteryStatus = PermissionStatus.denied;
   PermissionStatus _overlayStatus = PermissionStatus.denied;
+  bool _isRequestingBatch = false;
 
   @override
   void initState() {
@@ -41,28 +47,28 @@ class _PermissionsOnboardingScreenState
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // تحديث الصلاحيات فور العودة للتطبيق من الإعدادات
     if (state == AppLifecycleState.resumed) {
       _checkPermissions();
     }
   }
 
   Future<void> _checkPermissions() async {
-    final statuses = await Future.wait<PermissionStatus>([
-      Permission.notification.status,
-      Permission.locationWhenInUse.status,
-      Permission.ignoreBatteryOptimizations.status,
-      Permission.systemAlertWindow.status,
-      if (Platform.isAndroid) Permission.scheduleExactAlarm.status,
-    ]);
-    final notif = statuses[0];
-    final loc = statuses[1];
-    final battery = statuses[2];
-    final overlay = statuses[3];
-    final alarm =
-        Platform.isAndroid ? statuses[4] : PermissionStatus.granted;
+    try {
+      final statuses = await Future.wait<PermissionStatus>([
+        Permission.notification.status,
+        Permission.locationWhenInUse.status,
+        Permission.ignoreBatteryOptimizations.status,
+        Permission.systemAlertWindow.status,
+        if (Platform.isAndroid) Permission.scheduleExactAlarm.status,
+      ]);
+      final notif = statuses[0];
+      final loc = statuses[1];
+      final battery = statuses[2];
+      final overlay = statuses[3];
+      final alarm =
+          Platform.isAndroid ? statuses[4] : PermissionStatus.granted;
 
-    if (mounted) {
+      if (!mounted) return;
       setState(() {
         _notificationStatus = notif;
         _locationStatus = loc;
@@ -70,78 +76,129 @@ class _PermissionsOnboardingScreenState
         _ignoreBatteryStatus = battery;
         _overlayStatus = overlay;
       });
-    }
+    } catch (_) {}
   }
 
   Future<void> _requestPermission(Permission permission) async {
-    if (permission == Permission.ignoreBatteryOptimizations) {
-      // محاولة الطلب المباشر أولاً
-      final status = await permission.request();
-      if (!status.isGranted) {
-        // إذا لم يظهر الحوار، نفتح إعدادات التطبيق مباشرة
-        // في شاومي، إعدادات البطارية موجودة داخل إعدادات التطبيق
-        await openAppSettings();
+    HapticFeedback.selectionClick();
+    try {
+      if (permission == Permission.ignoreBatteryOptimizations) {
+        final status = await permission.request();
+        if (!status.isGranted) {
+          await openAppSettings();
+        }
+        await _checkPermissions();
+        return;
       }
-      // تحديث الحالة فوراً
+
+      if (permission == Permission.systemAlertWindow) {
+        await permission.request();
+        await _checkPermissions();
+        return;
+      }
+
+      final status = await permission.request();
       await _checkPermissions();
-      return;
-    }
 
-    if (permission == Permission.systemAlertWindow) {
-      // صلاحية الظهور فوق التطبيقات تحتاج فتح الإعدادات دائماً
-      await permission.request();
-      await _checkPermissions();
-      return;
-    }
-
-    final status = await permission.request();
-    await _checkPermissions();
-
-    if (status.isPermanentlyDenied) {
-      if (mounted) {
+      if (status.isPermanentlyDenied && mounted) {
         _showOpenSettingsDialog();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _requestEssentialPermissions() async {
+    if (_isRequestingBatch) return;
+    HapticFeedback.mediumImpact();
+    setState(() => _isRequestingBatch = true);
+    try {
+      if (!_notificationStatus.isGranted) {
+        await _requestPermission(Permission.notification);
+      }
+      if (!mounted) return;
+      if (!_locationStatus.isGranted) {
+        await _requestPermission(Permission.locationWhenInUse);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isRequestingBatch = false);
       }
     }
   }
 
   void _showOpenSettingsDialog() {
-    showDialog(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("محتاجين اذنك"),
-        content: const Text(
-            "تم رفض الصلاحية نهائياً. يرجى فتح الإعدادات وتفعيلها يدوياً لضمان عمل التطبيق."),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text("إلغاء"),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF15202B) : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
           ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              openAppSettings();
-            },
-            child: const Text("الإعدادات"),
+          title: Text(
+            'تفعيل الصلاحية من الإعدادات',
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+              color: isDark ? Colors.white : const Color(0xFF0F172A),
+            ),
           ),
-        ],
+          content: Text(
+            'تم رفض الصلاحية سابقاً. يمكنك تفعيلها يدوياً من إعدادات التطبيق لضمان عمل الأذان والتنبيهات بدقة.',
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 13,
+              height: 1.6,
+              color: isDark
+                  ? const Color(0xFFCBD5E1)
+                  : const Color(0xFF475569),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text(
+                'إلغاء',
+                style: TextStyle(fontFamily: 'Cairo'),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                openAppSettings();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: context.primaryColor,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text(
+                'فتح الإعدادات',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Future<void> _finishOnboarding() async {
-    // Permissions remain optional. Features that depend on a denied permission
-    // already provide reduced functionality or an inexact scheduling fallback.
+    HapticFeedback.mediumImpact();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('onboarding_completed', true);
 
-    // تفعيل الأذكار العائمة تلقائياً لو المستخدم وافق على الصلاحية
     if (_overlayStatus.isGranted) {
       final prefsService = NotificationPreferencesService();
       await prefsService.setFloatingDhikrEnabled(true);
     }
 
     AppNotificationService().init().catchError((Object error) {
-      debugPrint("Notification init error: $error");
+      debugPrint('Notification init error: $error');
     });
 
     if (!mounted) return;
@@ -150,278 +207,522 @@ class _PermissionsOnboardingScreenState
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
-          builder: (context) => TasksScreen(themeProvider: themeProvider)),
+        builder: (_) => TasksScreen(themeProvider: themeProvider),
+      ),
+    );
+  }
+
+  void _showLockGuideDialog() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final bodyColor =
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155);
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF15202B) : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: _gold.withValues(alpha: 0.45)),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.lock_outline_rounded, color: _gold, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'قفل التطبيق في الخلفية',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: titleColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildGuideStep('١', 'افتح قائمة التطبيقات الأخيرة (المهام).', bodyColor),
+                const SizedBox(height: 8),
+                _buildGuideStep(
+                    '٢', 'اضغط مطولاً على بطاقة تطبيق «رفيق المسلم».', bodyColor),
+                const SizedBox(height: 8),
+                _buildGuideStep('٣', 'اضغط على أيقونة القفل لتثبيته في الذاكرة.', bodyColor),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: _gold.withValues(alpha: isDark ? 0.14 : 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    'يساعد قفل التطبيق على تقليل إيقاف الأذان والأذكار عند تنظيف الذاكرة على بعض الهواتف.',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 11.5,
+                      height: 1.5,
+                      color: isDark
+                          ? Colors.amber.shade200
+                          : const Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: context.primaryColor,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: const Text(
+                'فهمت',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGuideStep(String num, String text, Color color) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 22,
+          height: 22,
+          decoration: BoxDecoration(
+            color: _gold.withValues(alpha: 0.2),
+            shape: BoxShape.circle,
+          ),
+          child: Center(
+            child: Text(
+              num,
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: _gold,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12.5,
+              height: 1.5,
+              color: color,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = context.primaryColor;
+    final accentDark = context.primaryDarkColor;
 
-    return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF0A0A0A) : const Color(0xFFF6F7FB),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 20),
-              Icon(
-                Icons.security,
-                size: 80,
-                color:
-                    isDark ? Colors.tealAccent.shade400 : Colors.teal.shade800,
+    final isAndroid = Platform.isAndroid;
+    final totalCount = isAndroid ? 5 : 2;
+    final grantedCount = (_notificationStatus.isGranted ? 1 : 0) +
+        (_locationStatus.isGranted ? 1 : 0) +
+        (isAndroid && _exactAlarmStatus.isGranted ? 1 : 0) +
+        (isAndroid && _ignoreBatteryStatus.isGranted ? 1 : 0) +
+        (isAndroid && _overlayStatus.isGranted ? 1 : 0);
+    final essentialGranted =
+        _notificationStatus.isGranted && _locationStatus.isGranted;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          backgroundColor: context.appScaffoldBg,
+          body: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: context.appBgGradient,
               ),
-              const SizedBox(height: 20),
-              Text(
-                "إعداد التطبيق",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.white : Colors.black87,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                "عشان نقدر نفيدك بكل مميزات التطبيق، محتاجين تسمحلنا بالصلاحيات دي",
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 16,
-                  color: isDark ? Colors.white70 : Colors.grey[600],
-                ),
-              ),
-              const SizedBox(height: 40),
-              Expanded(
-                child: ListView(
-                  children: [
-                    _buildPermissionCard(
-                      title: "الإشعارات",
-                      description: "لتلقي تنبيهات الأذان والأذكار في مواعيدها.",
-                      icon: Icons.notifications_active,
-                      status: _notificationStatus,
-                      isDark: isDark,
-                      onTap: () => _requestPermission(Permission.notification),
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _OnboardingLatticePainter(
+                        color: _gold.withValues(alpha: isDark ? 0.06 : 0.11),
+                      ),
                     ),
-                    const SizedBox(height: 16),
-                    _buildPermissionCard(
-                      title: "الموقع الجغرافي",
-                      description:
-                          "لحساب مواقيت الصلاة والقبلة بدقة لمكانك الحالي.",
-                      icon: Icons.location_on,
-                      status: _locationStatus,
-                      isDark: isDark,
-                      onTap: () =>
-                          _requestPermission(Permission.locationWhenInUse),
-                    ),
-                    if (Platform.isAndroid) ...[
-                      const SizedBox(height: 16),
-                      _buildPermissionCard(
-                        title: "المنبه الدقيق",
-                        description:
-                            "لتحسين دقة توقيت التنبيهات. عند عدم تفعيله قد يعمل التنبيه بتوقيت تقريبي.",
-                        icon: Icons.alarm,
-                        status: _exactAlarmStatus,
-                        isDark: isDark,
-                        onTap: () =>
-                            _requestPermission(Permission.scheduleExactAlarm),
+                  ),
+                ),
+                SafeArea(
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _buildHeroHeader(isDark, accent, accentDark),
+                              const SizedBox(height: 16),
+                              _buildReadinessCard(
+                                isDark: isDark,
+                                accent: accent,
+                                grantedCount: grantedCount,
+                                totalCount: totalCount,
+                                essentialGranted: essentialGranted,
+                              ),
+                              const SizedBox(height: 18),
+                              _buildSectionTitle(
+                                isDark: isDark,
+                                accent: accent,
+                                title: 'الصلاحيات الأساسية',
+                                subtitle: 'لتشغيل الأذان ومواقيت الصلاة والقبلة',
+                              ),
+                              const SizedBox(height: 10),
+                              _buildPermissionCard(
+                                title: 'الإشعارات والتنبيهات',
+                                description:
+                                    'لتلقي تنبيهات الأذان والأذكار وموعد ورد الختمة في وقتها.',
+                                badge: 'أساسي',
+                                icon: Icons.notifications_active_rounded,
+                                status: _notificationStatus,
+                                isDark: isDark,
+                                accent: accent,
+                                onTap: () =>
+                                    _requestPermission(Permission.notification),
+                              ),
+                              const SizedBox(height: 10),
+                              _buildPermissionCard(
+                                title: 'الموقع الجغرافي',
+                                description:
+                                    'لحساب مواقيت الصلاة واتجاه القبلة بدقة حسب موقعك الحالي.',
+                                badge: 'أساسي',
+                                icon: Icons.location_on_rounded,
+                                status: _locationStatus,
+                                isDark: isDark,
+                                accent: accent,
+                                onTap: () => _requestPermission(
+                                    Permission.locationWhenInUse),
+                              ),
+                              if (isAndroid) ...[
+                                const SizedBox(height: 20),
+                                _buildSectionTitle(
+                                  isDark: isDark,
+                                  accent: accent,
+                                  title: 'تحسين الدقة والاستقرار (اختياري)',
+                                  subtitle:
+                                      'تضمن عمل الأذان بالثانية واستمرار الأذكار في الخلفية',
+                                ),
+                                const SizedBox(height: 10),
+                                _buildPermissionCard(
+                                  title: 'المنبه الدقيق',
+                                  description:
+                                      'لرفع الأذان في وقته المحدد بدقة تامة دون تأخير من النظام.',
+                                  badge: 'اختياري',
+                                  icon: Icons.alarm_rounded,
+                                  status: _exactAlarmStatus,
+                                  isDark: isDark,
+                                  accent: accent,
+                                  onTap: () => _requestPermission(
+                                      Permission.scheduleExactAlarm),
+                                ),
+                                const SizedBox(height: 10),
+                                _buildPermissionCard(
+                                  title: 'إلغاء قيود البطارية',
+                                  description:
+                                      'يحافظ على وصول تنبيهات الصلاة والأذكار في الخلفية.',
+                                  badge: 'اختياري',
+                                  icon: Icons.battery_charging_full_rounded,
+                                  status: _ignoreBatteryStatus,
+                                  isDark: isDark,
+                                  accent: accent,
+                                  onTap: () => _requestPermission(
+                                      Permission.ignoreBatteryOptimizations),
+                                ),
+                                const SizedBox(height: 10),
+                                _buildPermissionCard(
+                                  title: 'الظهور فوق التطبيقات',
+                                  description:
+                                      'لعرض الأذكار العائمة اللطيفة أثناء استخدامك للهاتف.',
+                                  badge: 'اختياري',
+                                  icon: Icons.layers_rounded,
+                                  status: _overlayStatus,
+                                  isDark: isDark,
+                                  accent: accent,
+                                  onTap: () => _requestPermission(
+                                      Permission.systemAlertWindow),
+                                ),
+                                const SizedBox(height: 10),
+                                _buildGuideCard(isDark),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 16),
-                      _buildPermissionCard(
-                        title: "إلغاء قيود البطارية",
-                        description:
-                            "اختياري لتحسين موثوقية التنبيهات في الخلفية على بعض الأجهزة.",
-                        icon: Icons.battery_charging_full,
-                        status: _ignoreBatteryStatus,
+                      _buildBottomActionsBar(
                         isDark: isDark,
-                        onTap: () => _requestPermission(
-                            Permission.ignoreBatteryOptimizations),
+                        accent: accent,
+                        essentialGranted: essentialGranted,
                       ),
-                      const SizedBox(height: 16),
-                      _buildPermissionCard(
-                        title: "الظهور فوق التطبيقات",
-                        description:
-                            "لعرض الأذكار العائمة على الشاشة أثناء استخدامك للهاتف.",
-                        icon: Icons.layers,
-                        status: _overlayStatus,
-                        isDark: isDark,
-                        onTap: () =>
-                            _requestPermission(Permission.systemAlertWindow),
-                      ),
-                      const SizedBox(height: 16),
-                      _buildGuideCard(isDark),
                     ],
-                  ],
-                ),
-              ),
-              ElevatedButton(
-                onPressed: _finishOnboarding,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1565C0), // Blue
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                child: const Text(
-                  "متابعة",
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildGuideCard(bool isDark) {
+  Widget _buildHeroHeader(bool isDark, Color accent, Color accentDark) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
       decoration: BoxDecoration(
-        color: isDark
-            ? Colors.orange.withValues(alpha: 0.12)
-            : Colors.orange.shade50,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isDark
-              ? Colors.orange.withValues(alpha: 0.35)
-              : Colors.orange.shade200,
+        gradient: LinearGradient(
+          colors: isDark
+              ? const [Color(0xFF0A2820), Color(0xFF0F2230)]
+              : [accent, accentDark],
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
         ),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.5 : 0.7),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (isDark ? Colors.black : accent).withValues(alpha: 0.22),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 300;
-          final button = TextButton(
-            onPressed: _showLockGuideDialog,
-            style: TextButton.styleFrom(
-              backgroundColor: Colors.orange,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
-            ),
-            child: const Text(
-              "كيف؟",
-              style:
-                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-            ),
-          );
-
-          if (isNarrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.lock_outline,
-                      color: isDark
-                          ? Colors.orange.shade300
-                          : Colors.orange.shade800,
-                      size: 28,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        "قفل التطبيق",
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: isDark
-                              ? Colors.orange.shade200
-                              : Colors.orange.shade900,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  "قد يساعد ذلك على تقليل إيقاف التنبيهات في الخلفية، ولا يضمن عملها على جميع الأجهزة.",
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDark ? Colors.white70 : Colors.black87,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: button,
+      child: Column(
+        children: [
+          Container(
+            width: 82,
+            height: 82,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isDark ? const Color(0xFF0A241D) : Colors.white,
+              border: Border.all(color: _gold, width: 2.2),
+              boxShadow: [
+                BoxShadow(
+                  color: _gold.withValues(alpha: 0.3),
+                  blurRadius: 16,
+                  spreadRadius: 1,
                 ),
               ],
-            );
-          }
+            ),
+            child: ClipOval(
+              child: Image.asset(
+                isDark
+                    ? 'assets/icon/app_icon_dark.jpg'
+                    : 'assets/icon/app_icon_light.jpg',
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Icon(
+                  Icons.mosque_rounded,
+                  size: 40,
+                  color: isDark ? _goldLight : accent,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'أهلاً بك في رفيق المسلم',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 21,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'خطوة سريعة لتهيئة الأذان ومواقيت الصلاة والقرآن الكريم بدقة عالية',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12.5,
+              height: 1.5,
+              color: Colors.white.withValues(alpha: 0.86),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-          return Row(
+  Widget _buildReadinessCard({
+    required bool isDark,
+    required Color accent,
+    required int grantedCount,
+    required int totalCount,
+    required bool essentialGranted,
+  }) {
+    final ratio = totalCount > 0 ? (grantedCount / totalCount).clamp(0.0, 1.0) : 0.0;
+    final grantedAr = QuranTextFormatter.toArabicDigits(grantedCount.toString());
+    final totalAr = QuranTextFormatter.toArabicDigits(totalCount.toString());
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF131D28) : Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: essentialGranted
+              ? const Color(0xFF10B981).withValues(alpha: 0.55)
+              : _gold.withValues(alpha: isDark ? 0.35 : 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
               Icon(
-                Icons.lock_outline,
-                color: isDark ? Colors.orange.shade300 : Colors.orange.shade800,
-                size: 28,
+                essentialGranted
+                    ? Icons.verified_rounded
+                    : Icons.tune_rounded,
+                size: 19,
+                color: essentialGranted ? const Color(0xFF10B981) : _gold,
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      "قفل التطبيق",
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: isDark
-                            ? Colors.orange.shade200
-                            : Colors.orange.shade900,
-                      ),
-                    ),
-                    Text(
-                      "قد يساعد ذلك على تقليل إيقاف التنبيهات في الخلفية، ولا يضمن عملها على جميع الأجهزة.",
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? Colors.white70 : Colors.black87,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  essentialGranted
+                      ? 'الأساسيات مفعّلة وجاهز للبدء'
+                      : 'جاهزية الأذونات الأساسية',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (essentialGranted ? const Color(0xFF10B981) : accent)
+                      .withValues(alpha: isDark ? 0.2 : 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '$grantedAr من $totalAr',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: essentialGranted
+                        ? const Color(0xFF10B981)
+                        : (isDark ? _goldLight : accent),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 7,
+              backgroundColor: isDark
+                  ? Colors.white12
+                  : accent.withValues(alpha: 0.12),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                essentialGranted ? const Color(0xFF10B981) : _gold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle({
+    required bool isDark,
+    required Color accent,
+    required String title,
+    required String subtitle,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 4,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: _gold,
+                  borderRadius: BorderRadius.circular(4),
                 ),
               ),
               const SizedBox(width: 8),
-              button,
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  void _showLockGuideDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("كيفية قفل التطبيق في المهام"),
-        content: const SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text("1. افتح قائمة التطبيقات الأخيرة (المهام)."),
-              Text("2. اضغط مطولاً على أيقونة تطبيق 'رفيق المسلم'."),
-              Text("3. اضغط على علامة القفل (Lock) 🔒."),
-              SizedBox(height: 10),
-              Text(
-                "ملاحظة: قد يساعد قفل التطبيق على تقليل إيقاف الأذان والأذكار عند تنظيف الذاكرة، لكنه لا يضمن عملها على جميع الأجهزة.",
-                style: TextStyle(fontSize: 12, color: Colors.red),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
               ),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text("فهمت")),
+          const SizedBox(height: 2),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Text(
+              subtitle,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11.5,
+                color: isDark ? Colors.white60 : const Color(0xFF475569),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -430,171 +731,380 @@ class _PermissionsOnboardingScreenState
   Widget _buildPermissionCard({
     required String title,
     required String description,
+    required String badge,
     required IconData icon,
     required PermissionStatus status,
     required bool isDark,
+    required Color accent,
     required VoidCallback onTap,
   }) {
-    final bool isGranted = status.isGranted;
+    final isGranted = status.isGranted;
+    const grantedGreen = Color(0xFF10B981);
+    final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final descColor = isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isGranted
-            ? (isDark
-                ? Colors.teal.withValues(alpha: 0.15)
-                : const Color(0xFFE3F2FD))
-            : (isDark ? const Color(0xFF161616) : Colors.white),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
+    return InkWell(
+      onTap: isGranted ? null : onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
           color: isGranted
-              ? (isDark
-                  ? Colors.tealAccent.withValues(alpha: 0.5)
-                  : const Color(0xFF1565C0))
-              : (isDark ? Colors.white12 : Colors.grey[300]!),
-          width: isGranted ? 1.5 : 1,
+              ? grantedGreen.withValues(alpha: isDark ? 0.14 : 0.08)
+              : (isDark ? const Color(0xFF131D28) : Colors.white),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isGranted
+                ? grantedGreen.withValues(alpha: 0.6)
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.1)
+                    : _gold.withValues(alpha: 0.35)),
+            width: isGranted ? 1.4 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isNarrow = constraints.maxWidth < 300;
-          final actionWidget = !isGranted
-              ? TextButton(
-                  onPressed: onTap,
-                  style: TextButton.styleFrom(
-                    backgroundColor: Colors.teal,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Text(
-                    "تفعيل",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                )
-              : Icon(
-                  Icons.check_circle,
-                  color: isDark ? Colors.tealAccent : Colors.teal,
-                  size: 28,
-                );
-
-          if (isNarrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: isGranted
-                            ? (isDark
-                                ? Colors.teal.withValues(alpha: 0.25)
-                                : const Color(0xFFBBDEFB))
-                            : (isDark ? Colors.white10 : Colors.grey[200]),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        icon,
-                        color: isGranted
-                            ? (isDark ? Colors.tealAccent : Colors.teal)
-                            : (isDark ? Colors.white70 : Colors.grey[600]),
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: isGranted
-                              ? (isDark
-                                  ? Colors.tealAccent.shade100
-                                  : Colors.teal[800])
-                              : (isDark ? Colors.white : Colors.black87),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: (isGranted ? grantedGreen : accent)
+                    .withValues(alpha: isDark ? 0.22 : 0.12),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(
+                icon,
+                size: 22,
+                color: isGranted
+                    ? grantedGreen
+                    : (isDark ? _goldLight : accent),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: titleColor,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: (badge == 'أساسي' ? _gold : accent)
+                              .withValues(alpha: isDark ? 0.2 : 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          badge,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: badge == 'أساسي'
+                                ? (isDark
+                                    ? _goldLight
+                                    : const Color(0xFF92400E))
+                                : (isDark ? Colors.tealAccent : accent),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    description,
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 11.5,
+                      height: 1.45,
+                      color: descColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (isGranted)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: grantedGreen.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle_rounded,
+                        color: grantedGreen, size: 17),
+                    SizedBox(width: 4),
+                    Text(
+                      'مفعّل',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: grantedGreen,
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  description,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDark ? Colors.white60 : Colors.grey[600],
+              )
+            else
+              ElevatedButton(
+                onPressed: onTap,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: accent,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
                   ),
                 ),
-                const SizedBox(height: 10),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: actionWidget,
-                ),
-              ],
-            );
-          }
-
-          return Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: isGranted
-                      ? (isDark
-                          ? Colors.teal.withValues(alpha: 0.25)
-                          : const Color(0xFFBBDEFB))
-                      : (isDark ? Colors.white10 : Colors.grey[200]),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  icon,
-                  color: isGranted
-                      ? (isDark ? Colors.tealAccent : Colors.teal)
-                      : (isDark ? Colors.white70 : Colors.grey[600]),
-                  size: 24,
+                child: const Text(
+                  'تفعيل',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: isGranted
-                            ? (isDark
-                                ? Colors.tealAccent.shade100
-                                : Colors.teal[800])
-                            : (isDark ? Colors.white : Colors.black87),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      description,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? Colors.white60 : Colors.grey[600],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              actionWidget,
-            ],
-          );
-        },
+          ],
+        ),
       ),
     );
   }
+
+  Widget _buildGuideCard(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark
+            ? _gold.withValues(alpha: 0.12)
+            : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.4 : 0.55),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: _gold.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(
+              Icons.lock_outline_rounded,
+              color: isDark ? _goldLight : const Color(0xFF92400E),
+              size: 21,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'قفل التطبيق في الخلفية',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? _goldLight : const Color(0xFF78350F),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'نصيحة مفيدة لتقليل إيقاف التنبيهات في الخلفية على بعض الأجهزة.',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11.5,
+                    color: isDark
+                        ? const Color(0xFFCBD5E1)
+                        : const Color(0xFF475569),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            onPressed: _showLockGuideDialog,
+            style: OutlinedButton.styleFrom(
+              foregroundColor:
+                  isDark ? _goldLight : const Color(0xFF92400E),
+              side: BorderSide(color: _gold.withValues(alpha: 0.7)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: const Size(0, 34),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: const Text(
+              'الطريقة',
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBottomActionsBar({
+    required bool isDark,
+    required Color accent,
+    required bool essentialGranted,
+  }) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF0A141A).withValues(alpha: 0.94)
+            : Colors.white.withValues(alpha: 0.95),
+        border: Border(
+          top: BorderSide(
+            color: _gold.withValues(alpha: isDark ? 0.3 : 0.35),
+          ),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!essentialGranted) ...[
+            ElevatedButton.icon(
+              onPressed: _isRequestingBatch ? null : _requestEssentialPermissions,
+              icon: _isRequestingBatch
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.verified_user_rounded, size: 20),
+              label: const Text(
+                'تفعيل الصلاحيات الأساسية الآن',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: _finishOnboarding,
+              child: Text(
+                'تخطي الآن والدخول للتطبيق',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: isDark
+                      ? const Color(0xFFCBD5E1)
+                      : const Color(0xFF475569),
+                ),
+              ),
+            ),
+          ] else ...[
+            ElevatedButton.icon(
+              onPressed: _finishOnboarding,
+              icon: const Icon(Icons.arrow_forward_rounded, size: 20),
+              label: const Text(
+                'ابدأ رحلتك في رفيق المسلم',
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF10B981),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _OnboardingLatticePainter extends CustomPainter {
+  final Color color;
+  const _OnboardingLatticePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+
+    const step = 34.0;
+    for (double x = 0; x <= size.width + step; x += step) {
+      for (double y = 0; y <= size.height + step; y += step) {
+        final path = Path()
+          ..moveTo(x, y - 9)
+          ..lineTo(x + 9, y)
+          ..lineTo(x, y + 9)
+          ..lineTo(x - 9, y)
+          ..close();
+        canvas.drawPath(path, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OnboardingLatticePainter oldDelegate) =>
+      oldDelegate.color != color;
 }

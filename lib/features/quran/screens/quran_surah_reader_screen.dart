@@ -12,8 +12,10 @@ import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
+import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
 import 'package:religious_tasks_app/features/quran/theme/mushaf_reader_theme.dart';
 import 'package:religious_tasks_app/features/quran/widgets/ayah_tafsir_sheet.dart';
+import 'package:religious_tasks_app/features/quran/widgets/mushaf_marks_guide_sheet.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_page_side_indicator.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_paged_reader.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
@@ -22,6 +24,7 @@ class QuranSurahReaderScreen extends StatefulWidget {
   final SurahInfo surah;
   final int? initialPage;
   final bool singleSurahOnly;
+  final bool khatmahMode;
   final bool isCompleted;
   final VoidCallback? onMarkCompleted;
 
@@ -30,6 +33,7 @@ class QuranSurahReaderScreen extends StatefulWidget {
     required this.surah,
     this.initialPage,
     this.singleSurahOnly = false,
+    this.khatmahMode = false,
     this.isCompleted = false,
     this.onMarkCompleted,
   });
@@ -72,6 +76,9 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
   int? _inspectingSurahNumber;
 
   String _currentSurahName = "";
+  KhatmahPlan? _khatmahPlan;
+  bool _showKhatmahTargetBanner = false;
+  bool _khatmahBannerDismissedForToday = false;
 
   int? get _onlySurahFilter =>
       widget.singleSurahOnly ? widget.surah.number : null;
@@ -109,20 +116,25 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
 
     _currentSurahName = widget.surah.name;
     if (!widget.singleSurahOnly) {
-      final prefs = StorageService.instance.prefs;
       final range = QuranPageMapping.getPageRange(_currentPage);
       final meta = QuranData.surahs.firstWhere(
         (s) => s.number == range.startSurah,
         orElse: () => widget.surah,
       );
       _currentSurahName = meta.name;
-      prefs.setInt('last_read_page_number', _currentPage);
-      prefs.setInt('last_read_surah_number', meta.number);
-      prefs.setString('last_read_surah_name', meta.name);
+      if (!widget.khatmahMode) {
+        final prefs = StorageService.instance.prefs;
+        prefs.setInt('last_read_page_number', _currentPage);
+        prefs.setInt('last_read_surah_number', meta.number);
+        prefs.setString('last_read_surah_name', meta.name);
+      }
     }
     _currentPageNotifier.value = _currentPage;
     _currentSurahNameNotifier.value = _currentSurahName;
     _loadGlobalBookmark();
+    if (widget.khatmahMode) {
+      _loadKhatmahPlan();
+    }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
@@ -155,13 +167,17 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
   void dispose() {
     _saveLastReadDebounce?.cancel();
     if (_pendingLastReadPage != null && !widget.singleSurahOnly) {
-      final prefs = StorageService.instance.prefs;
-      prefs.setInt('last_read_page_number', _pendingLastReadPage!);
-      if (_pendingLastReadSurahNum != null) {
-        prefs.setInt('last_read_surah_number', _pendingLastReadSurahNum!);
-      }
-      if (_pendingLastReadSurahName != null) {
-        prefs.setString('last_read_surah_name', _pendingLastReadSurahName!);
+      if (widget.khatmahMode) {
+        KhatmahPlannerService.saveKhatmahLastReadPage(_pendingLastReadPage!);
+      } else {
+        final prefs = StorageService.instance.prefs;
+        prefs.setInt('last_read_page_number', _pendingLastReadPage!);
+        if (_pendingLastReadSurahNum != null) {
+          prefs.setInt('last_read_surah_number', _pendingLastReadSurahNum!);
+        }
+        if (_pendingLastReadSurahName != null) {
+          prefs.setString('last_read_surah_name', _pendingLastReadSurahName!);
+        }
       }
     }
     _showControlsNotifier.dispose();
@@ -182,6 +198,23 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
   }
 
   void _loadGlobalBookmark() {
+    if (widget.khatmahMode) {
+      KhatmahPlannerService.loadKhatmahPosition().then((pos) {
+        if (!mounted) return;
+        setState(() {
+          _savedPageBookmark = pos.savedPage;
+          _savedPageSurahName = pos.surahName;
+          _savedPageSurahNumber = pos.surahNumber;
+          _savedVerseBookmarkPage = null;
+          _savedVerseBookmarkVerse = null;
+          _savedVerseBookmarkSurahName = null;
+          _savedVerseBookmarkSurahNumber = null;
+        });
+        _evaluateKhatmahTargetArrival(_currentPage);
+      });
+      return;
+    }
+
     final prefs = StorageService.instance.prefs;
     int? pageBm = prefs.getInt('quran_page_bookmark_number');
     String? pageSurahName = prefs.getString('quran_page_bookmark_surah_name');
@@ -221,6 +254,49 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
       _savedVerseBookmarkSurahName = verseBmSurahName;
       _savedVerseBookmarkSurahNumber = verseBmSurahNum;
     });
+  }
+
+  Future<void> _loadKhatmahPlan() async {
+    final plan = await KhatmahPlannerService.loadPlan();
+    if (!mounted) return;
+    setState(() {
+      _khatmahPlan = plan;
+    });
+    _evaluateKhatmahTargetArrival(_currentPage);
+  }
+
+  void _evaluateKhatmahTargetArrival(int page) {
+    if (!widget.khatmahMode || _khatmahPlan == null) return;
+    final todayRange = _khatmahPlan!.getTodayRange();
+    if (todayRange.isCompleted) return;
+    final targetEnd = todayRange.lastPage;
+    final reachedTarget = page >= targetEnd || page >= 604;
+    final alreadySavedTodayTarget =
+        _savedPageBookmark != null && _savedPageBookmark! >= targetEnd;
+    if (reachedTarget &&
+        !_khatmahBannerDismissedForToday &&
+        !alreadySavedTodayTarget &&
+        !_showKhatmahTargetBanner) {
+      HapticFeedback.lightImpact();
+      setState(() {
+        _showKhatmahTargetBanner = true;
+      });
+    }
+  }
+
+  String? _khatmahMilestoneLabelForPage(int page) {
+    if (!widget.khatmahMode || _khatmahPlan == null) return null;
+    final todayRange = _khatmahPlan!.getTodayRange();
+    if (!todayRange.isCompleted && page == todayRange.lastPage) {
+      return 'نهاية ورد اليوم';
+    }
+    final slices = _khatmahPlan!.getPrayerSlices();
+    for (final slice in slices) {
+      if (page == slice.endPage) {
+        return 'نهاية ورد صلاة ${slice.label}';
+      }
+    }
+    return null;
   }
 
   void _showStatusToast(String message,
@@ -312,13 +388,43 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
             )
             .name;
 
-    final tasksVm = Provider.of<TasksViewModel>(context, listen: false);
     setState(() {
       _savedPageBookmark = pageNumber;
       _savedPageSurahName = surahName;
       _savedPageSurahNumber = surahNum;
     });
 
+    if (widget.khatmahMode) {
+      await KhatmahPlannerService.saveKhatmahPosition(
+        pageNumber,
+        surahNumber: surahNum,
+        surahName: surahName,
+        alsoUpdateLastRead: true,
+      );
+      if (!mounted) return;
+      final todayRange = _khatmahPlan?.getTodayRange();
+      final reachedTodayGoal = todayRange != null &&
+          !todayRange.isCompleted &&
+          pageNumber >= todayRange.lastPage;
+      if (reachedTodayGoal || pageNumber >= 604) {
+        try {
+          Provider.of<TasksViewModel>(context, listen: false)
+              .setQuranWirdCompleted(true);
+        } catch (_) {}
+        setState(() {
+          _showKhatmahTargetBanner = false;
+          _khatmahBannerDismissedForToday = true;
+        });
+      }
+      _showStatusToast(
+        reachedTodayGoal || pageNumber >= 604
+            ? "ما شاء الله! تم حفظ ص (${QuranTextFormatter.toArabicDigits(pageNumber.toString())}) وإتمام ورد اليوم"
+            : "تم حفظ موضع الختمة: ص (${QuranTextFormatter.toArabicDigits(pageNumber.toString())}) • سورة $surahName",
+      );
+      return;
+    }
+
+    final tasksVm = Provider.of<TasksViewModel>(context, listen: false);
     final prefs = StorageService.instance.prefs;
     await prefs.setInt('quran_page_bookmark_number', pageNumber);
     await prefs.setString('quran_page_bookmark_surah_name', surahName);
@@ -485,6 +591,11 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
     final hasSelectedVerse = _selectedPage == _currentPage &&
         _selectedSurahNumber != null &&
         _selectedAyahNumber != null;
+    final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final subtitleColor =
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+    final disabledTitleColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
     showModalBottomSheet<void>(
       context: context,
@@ -502,11 +613,11 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  "حفظ موضع القراءة",
+                  widget.khatmahMode ? "حفظ موضع الختمة" : "حفظ موضع القراءة",
                   style: GoogleFonts.cairo(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    color: titleColor,
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -514,56 +625,68 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                   leading: const Icon(Icons.bookmark_add_rounded,
                       color: Colors.amber),
                   title: Text(
-                    "حفظ الصفحة الحالية",
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                    widget.khatmahMode
+                        ? "حفظ هذه الصفحة لموضع الختمة"
+                        : "حفظ الصفحة الحالية",
+                    style: GoogleFonts.cairo(
+                      fontWeight: FontWeight.bold,
+                      color: titleColor,
+                    ),
                   ),
                   subtitle: Text(
                     "صفحة ${QuranTextFormatter.toArabicDigits(_currentPage.toString())}",
-                    style: GoogleFonts.cairo(fontSize: 12),
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      color: subtitleColor,
+                    ),
                   ),
                   onTap: () {
                     Navigator.pop(ctx);
                     _savePageBookmark(_currentPage);
                   },
                 ),
-                ListTile(
-                  leading: Icon(
-                    Icons.format_quote_rounded,
-                    color: hasSelectedVerse ? Colors.amber : Colors.grey,
-                  ),
-                  title: Text(
-                    "حفظ الآية المحددة",
-                    style: GoogleFonts.cairo(
-                      fontWeight: FontWeight.bold,
-                      color: hasSelectedVerse
-                          ? null
-                          : (isDark ? Colors.white54 : Colors.grey),
+                if (!widget.khatmahMode)
+                  ListTile(
+                    leading: Icon(
+                      Icons.format_quote_rounded,
+                      color: hasSelectedVerse ? Colors.amber : Colors.grey,
                     ),
+                    title: Text(
+                      "حفظ الآية المحددة",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color:
+                            hasSelectedVerse ? titleColor : disabledTitleColor,
+                      ),
+                    ),
+                    subtitle: Text(
+                      hasSelectedVerse
+                          ? "آية ${QuranTextFormatter.toArabicDigits(_selectedAyahNumber.toString())}"
+                          : "اضغط مطولاً على أي آية واختر تحديد الآية أولاً",
+                      style: GoogleFonts.cairo(
+                        fontSize: 12,
+                        color: subtitleColor,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      if (hasSelectedVerse) {
+                        _saveVerseBookmark(
+                          _selectedPage!,
+                          _selectedSurahNumber!,
+                          _selectedAyahNumber!,
+                        );
+                      } else {
+                        _showStatusToast(
+                          "اضغط مطولاً على الآية واختر تحديد الآية أولاً",
+                          icon: Icons.touch_app_rounded,
+                        );
+                      }
+                    },
                   ),
-                  subtitle: Text(
-                    hasSelectedVerse
-                        ? "آية ${QuranTextFormatter.toArabicDigits(_selectedAyahNumber.toString())}"
-                        : "اضغط مطولاً على أي آية واختر تحديد الآية أولاً",
-                    style: GoogleFonts.cairo(fontSize: 12),
-                  ),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    if (hasSelectedVerse) {
-                      _saveVerseBookmark(
-                        _selectedPage!,
-                        _selectedSurahNumber!,
-                        _selectedAyahNumber!,
-                      );
-                    } else {
-                      _showStatusToast(
-                        "اضغط مطولاً على الآية واختر تحديد الآية أولاً",
-                        icon: Icons.touch_app_rounded,
-                      );
-                    }
-                  },
-                ),
                 if (_savedPageBookmark != null ||
-                    (_savedVerseBookmarkPage != null &&
+                    (!widget.khatmahMode &&
+                        _savedVerseBookmarkPage != null &&
                         _savedVerseBookmarkVerse != null)) ...[
                   const Divider(),
                   if (_savedPageBookmark != null)
@@ -571,39 +694,56 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                       leading: const Icon(Icons.menu_book_rounded,
                           color: Colors.teal),
                       title: Text(
-                        "الانتقال للصفحة المحفوظة",
-                        style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                        widget.khatmahMode
+                            ? "الانتقال لصفحة الختمة المحفوظة"
+                            : "الانتقال للصفحة المحفوظة",
+                        style: GoogleFonts.cairo(
+                          fontWeight: FontWeight.bold,
+                          color: titleColor,
+                        ),
                       ),
                       subtitle: Text(
                         "صفحة ${QuranTextFormatter.toArabicDigits(_savedPageBookmark.toString())} • سورة ${_savedPageSurahName ?? ''}",
-                        style: GoogleFonts.cairo(fontSize: 12),
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          color: subtitleColor,
+                        ),
                       ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded,
-                            color: Colors.redAccent),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _clearPageBookmark();
-                        },
-                      ),
+                      trailing: widget.khatmahMode
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.delete_outline_rounded,
+                                  color: Colors.redAccent),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _clearPageBookmark();
+                              },
+                            ),
                       onTap: () {
                         final target = _savedPageBookmark!;
                         Navigator.pop(ctx);
                         _jumpToPage(target);
                       },
                     ),
-                  if (_savedVerseBookmarkPage != null &&
+                  if (!widget.khatmahMode &&
+                      _savedVerseBookmarkPage != null &&
                       _savedVerseBookmarkVerse != null)
                     ListTile(
                       leading: const Icon(Icons.my_location_rounded,
                           color: Colors.amber),
                       title: Text(
                         "الانتقال للآية المحفوظة",
-                        style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                        style: GoogleFonts.cairo(
+                          fontWeight: FontWeight.bold,
+                          color: titleColor,
+                        ),
                       ),
                       subtitle: Text(
                         "سورة ${_savedVerseBookmarkSurahName ?? ''} • ص ${QuranTextFormatter.toArabicDigits(_savedVerseBookmarkPage.toString())} • آية ${QuranTextFormatter.toArabicDigits(_savedVerseBookmarkVerse!)}",
-                        style: GoogleFonts.cairo(fontSize: 12),
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          color: subtitleColor,
+                        ),
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.delete_outline_rounded,
@@ -647,7 +787,8 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
             _selectedAyahNumber == ayahNumber) ||
         (_savedVerseBookmarkPage == tappedPage &&
             _savedVerseBookmarkVerse == verseNum);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark =
+        Provider.of<ThemeProvider>(context, listen: false).isQuranDark(context);
 
     setState(() {
       _inspectingVerse = verseNum;
@@ -655,6 +796,7 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
       _inspectingSurahNumber = surahNumber;
     });
 
+    final sheetTitleColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: isDark ? const Color(0xFF15202B) : Colors.white,
@@ -675,29 +817,36 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                   style: GoogleFonts.cairo(
                     fontSize: 15.5,
                     fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    color: sheetTitleColor,
                   ),
                 ),
                 const SizedBox(height: 10),
-                ListTile(
-                  leading: Icon(
-                    isAlreadySelected
-                        ? Icons.bookmark_remove_rounded
-                        : Icons.highlight_alt_rounded,
-                    color: Colors.amber,
+                if (!widget.khatmahMode)
+                  ListTile(
+                    leading: Icon(
+                      isAlreadySelected
+                          ? Icons.bookmark_remove_rounded
+                          : Icons.highlight_alt_rounded,
+                      color: Colors.amber,
+                    ),
+                    title: Text(
+                      isAlreadySelected ? "إلغاء تحديد الآية" : "تحديد الآية",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'select'),
                   ),
-                  title: Text(
-                    isAlreadySelected ? "إلغاء تحديد الآية" : "تحديد الآية",
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-                  ),
-                  onTap: () => Navigator.pop(ctx, 'select'),
-                ),
                 ListTile(
                   leading:
                       const Icon(Icons.menu_book_rounded, color: Colors.teal),
                   title: Text(
                     "تفسير الآية",
-                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                    style: GoogleFonts.cairo(
+                      fontWeight: FontWeight.bold,
+                      color: sheetTitleColor,
+                    ),
                   ),
                   onTap: () => Navigator.pop(ctx, 'tafsir'),
                 ),
@@ -862,7 +1011,8 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final themeProvider = Provider.of<ThemeProvider>(context);
+    final isDark = themeProvider.isQuranDark(context);
 
     final accent = context.primaryColor;
     final paperColor =
@@ -888,6 +1038,8 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                 bookmarkedPage: _savedPageBookmark,
                 onToggleControls: _toggleControls,
                 toastPageNotifier: _currentPageNotifier,
+                toastExtraTitleForPage:
+                    widget.khatmahMode ? _khatmahMilestoneLabelForPage : null,
                 onPageChanged: (_, newPage, cached) {
                   final range = QuranPageMapping.getPageRange(newPage);
                   final meta = QuranData.surahs.firstWhere(
@@ -908,12 +1060,19 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                     _saveLastReadDebounce?.cancel();
                     _saveLastReadDebounce =
                         Timer(const Duration(milliseconds: 500), () {
-                      final prefs = StorageService.instance.prefs;
-                      prefs.setInt('last_read_page_number', newPage);
-                      prefs.setInt('last_read_surah_number', meta.number);
-                      prefs.setString('last_read_surah_name', nextSurahName);
+                      if (widget.khatmahMode) {
+                        KhatmahPlannerService.saveKhatmahLastReadPage(newPage);
+                      } else {
+                        final prefs = StorageService.instance.prefs;
+                        prefs.setInt('last_read_page_number', newPage);
+                        prefs.setInt('last_read_surah_number', meta.number);
+                        prefs.setString('last_read_surah_name', nextSurahName);
+                      }
                       _pendingLastReadPage = null;
                     });
+                  }
+                  if (widget.khatmahMode) {
+                    _evaluateKhatmahTargetArrival(newPage);
                   }
                   if (cached == null && !widget.singleSurahOnly) {
                     QcfMushafRepository.loadPage(
@@ -972,9 +1131,22 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                         currentJuz.toString(),
                       );
                       final singleSurahIdx = _surahPages.indexOf(currentPage);
+                      final todayRange = widget.khatmahMode
+                          ? _khatmahPlan?.getTodayRange()
+                          : null;
+                      final arabicTargetPage =
+                          todayRange != null && !todayRange.isCompleted
+                              ? QuranTextFormatter.toArabicDigits(
+                                  todayRange.lastPage.toString(),
+                                )
+                              : null;
                       final subtitleText = widget.singleSurahOnly
                           ? "الجزء $arabicJuzNum • صفحة $arabicPageNum (${QuranTextFormatter.toArabicDigits(((singleSurahIdx == -1 ? 0 : singleSurahIdx) + 1).toString())} من ${QuranTextFormatter.toArabicDigits(_surahPages.length.toString())})"
-                          : "الجزء $arabicJuzNum • الصفحة $arabicPageNum من ٦٠٤";
+                          : widget.khatmahMode
+                              ? arabicTargetPage != null
+                                  ? "وضع الختمة • الجزء $arabicJuzNum • ص $arabicPageNum • هدف اليوم: ص $arabicTargetPage"
+                                  : "وضع الختمة • الجزء $arabicJuzNum • صفحة $arabicPageNum من ٦٠٤"
+                              : "الجزء $arabicJuzNum • الصفحة $arabicPageNum من ٦٠٤";
                       return Positioned(
                         top: 0,
                         left: 0,
@@ -1058,6 +1230,21 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                                         IconButton(
                                           visualDensity: VisualDensity.compact,
                                           icon: Icon(
+                                            isDark
+                                                ? Icons.wb_sunny_rounded
+                                                : Icons.dark_mode_rounded,
+                                            color: readerTheme.actionIcon,
+                                          ),
+                                          tooltip: isDark
+                                              ? "تغيير إلى الوضع الفاتح للقرآن"
+                                              : "تغيير إلى الوضع الداكن للقرآن",
+                                          onPressed: () {
+                                            themeProvider.toggleQuranTheme(context);
+                                          },
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          icon: Icon(
                                             (_savedPageBookmark != null ||
                                                     _savedVerseBookmarkPage !=
                                                         null)
@@ -1132,6 +1319,10 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                                             );
                                           },
                                         ),
+                                        MushafMarksGuideButton(
+                                          isDark: isDark,
+                                          iconColor: readerTheme.actionIcon,
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -1154,6 +1345,306 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                   );
                 },
               ),
+              if (widget.khatmahMode && _showKhatmahTargetBanner)
+                ValueListenableBuilder<bool>(
+                  valueListenable: _showControlsNotifier,
+                  builder: (_, showControls, __) {
+                    return ValueListenableBuilder<int>(
+                      valueListenable: _currentPageNotifier,
+                      builder: (_, currentPage, __) {
+                        final todayRange = _khatmahPlan?.getTodayRange();
+                        final targetPage = todayRange != null &&
+                                !todayRange.isCompleted
+                            ? todayRange.lastPage
+                            : currentPage;
+                        final arabicTarget = QuranTextFormatter.toArabicDigits(
+                          targetPage.toString(),
+                        );
+                        final isWholeQuranEnd = currentPage >= 604;
+                        return Positioned(
+                          left: 16,
+                          right: 16,
+                          bottom: showControls ? 108 : 20,
+                          child: SafeArea(
+                            top: false,
+                            child: Material(
+                              color: Colors.transparent,
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0xFF0F172A)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: const Color(0xFF10B981)
+                                        .withValues(alpha: 0.5),
+                                    width: 1.4,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.22),
+                                      blurRadius: 16,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF10B981)
+                                                .withValues(alpha: 0.14),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                          child: const Icon(
+                                            Icons.auto_awesome_rounded,
+                                            color: Color(0xFF10B981),
+                                            size: 20,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                isWholeQuranEnd
+                                                    ? 'ما شاء الله! وصلت لختام المصحف الشريف (ص ٦٠٤)'
+                                                    : 'ما شاء الله! وصلت لنهاية ورد اليوم (ص $arabicTarget)',
+                                                style: GoogleFonts.cairo(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color:
+                                                      readerTheme.primaryText,
+                                                ),
+                                              ),
+                                              Text(
+                                                'احفظ الصفحة لإتمام ورد اليوم في خطة الختمة أو واصل القراءة بحرية.',
+                                                style: GoogleFonts.cairo(
+                                                  fontSize: 11.5,
+                                                  color: readerTheme
+                                                      .secondaryText,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: () {
+                                              HapticFeedback.mediumImpact();
+                                              _savePageBookmark(currentPage);
+                                            },
+                                            icon: const Icon(
+                                              Icons.check_circle_rounded,
+                                              size: 18,
+                                            ),
+                                            label: Text(
+                                              'حفظ وإتمام ورد اليوم',
+                                              style: GoogleFonts.cairo(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor:
+                                                  const Color(0xFF10B981),
+                                              foregroundColor: Colors.white,
+                                              elevation: 0,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                vertical: 10,
+                                              ),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        TextButton(
+                                          onPressed: () {
+                                            setState(() {
+                                              _showKhatmahTargetBanner = false;
+                                              _khatmahBannerDismissedForToday =
+                                                  true;
+                                            });
+                                          },
+                                          child: Text(
+                                            'مواصلة القراءة',
+                                            style: GoogleFonts.cairo(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: readerTheme.secondaryText,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              if (widget.khatmahMode)
+                ValueListenableBuilder<bool>(
+                  valueListenable: _showControlsNotifier,
+                  builder: (_, showControls, __) {
+                    if (!showControls) return const SizedBox.shrink();
+                    return ValueListenableBuilder<int>(
+                      valueListenable: _currentPageNotifier,
+                      builder: (_, currentPage, __) {
+                        final isSavedHere = _savedPageBookmark == currentPage;
+                        final arabicPage = QuranTextFormatter.toArabicDigits(
+                          currentPage.toString(),
+                        );
+                        final todayRange = _khatmahPlan?.getTodayRange();
+                        final hasGoal =
+                            todayRange != null && !todayRange.isCompleted;
+                        final reachedGoal = hasGoal &&
+                            (currentPage >= todayRange.lastPage ||
+                                currentPage >= 604);
+                        final arabicGoalPage = hasGoal
+                            ? QuranTextFormatter.toArabicDigits(
+                                todayRange.lastPage.toString(),
+                              )
+                            : '';
+                        final remainingToGoal = hasGoal && !reachedGoal
+                            ? (todayRange.lastPage - currentPage).clamp(0, 604)
+                            : 0;
+                        final arabicRemaining =
+                            QuranTextFormatter.toArabicDigits(
+                          remainingToGoal.toString(),
+                        );
+                        return Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF0F172A)
+                                  : Colors.white,
+                              border: Border(
+                                top: BorderSide(
+                                  color: isDark
+                                      ? Colors.white12
+                                      : accent.withValues(alpha: 0.2),
+                                ),
+                              ),
+                            ),
+                            child: SafeArea(
+                              top: false,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (hasGoal)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            reachedGoal
+                                                ? Icons.verified_rounded
+                                                : Icons.flag_rounded,
+                                            size: 15,
+                                            color: reachedGoal
+                                                ? const Color(0xFF10B981)
+                                                : accent,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              reachedGoal
+                                                  ? 'وصلت لهدف اليوم (ص $arabicGoalPage) — احفظ لإتمام الورد'
+                                                  : 'هدف اليوم: ص $arabicGoalPage • متبقي $arabicRemaining صفحة',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: GoogleFonts.cairo(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: reachedGoal
+                                                    ? const Color(0xFF10B981)
+                                                    : readerTheme.secondaryText,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton.icon(
+                                      onPressed: () {
+                                        HapticFeedback.mediumImpact();
+                                        _savePageBookmark(currentPage);
+                                      },
+                                      icon: Icon(
+                                        isSavedHere
+                                            ? Icons.bookmark_added_rounded
+                                            : Icons.bookmark_add_rounded,
+                                        size: 20,
+                                      ),
+                                      label: Text(
+                                        isSavedHere
+                                            ? 'هذه هي صفحة الختمة المحفوظة (ص $arabicPage) ✓'
+                                            : reachedGoal
+                                                ? 'حفظ وإتمام ورد اليوم (ص $arabicPage) ✓'
+                                                : 'حفظ هذه الصفحة لموضع الختمة (ص $arabicPage)',
+                                        style: GoogleFonts.cairo(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor:
+                                            isSavedHere || reachedGoal
+                                                ? const Color(0xFF10B981)
+                                                : accent,
+                                        foregroundColor: Colors.white,
+                                        elevation: 0,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 13,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
               if (widget.singleSurahOnly && widget.onMarkCompleted != null)
                 ValueListenableBuilder<bool>(
                   valueListenable: _showControlsNotifier,
