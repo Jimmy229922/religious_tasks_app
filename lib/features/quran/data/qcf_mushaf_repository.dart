@@ -382,112 +382,33 @@ class QcfMushafRepository {
   static const int _prefetchAheadPages = 5;
   static const int _prefetchBehindPages = 3;
 
-  static final Set<String> _loadedFontFamilies = <String>{};
-  static final Map<String, Future<void>> _inFlightFonts =
-      <String, Future<void>>{};
   static final Map<String, Future<QcfMushafPageData>> _inFlightPages =
       <String, Future<QcfMushafPageData>>{};
   static final LinkedHashMap<String, QcfMushafPageData> _pageCache =
       LinkedHashMap<String, QcfMushafPageData>();
   static int _pagePrefetchGeneration = 0;
-  static int _fontPrefetchGeneration = 0;
+  static bool _scrollActive = false;
+
+  static bool get isScrollActive => _scrollActive;
+
+  static void setScrollActive(bool active) {
+    _scrollActive = active;
+  }
+
+  static Future<void> _waitForScrollIdle() async {
+    while (_scrollActive) {
+      await Future<void>.delayed(const Duration(milliseconds: 32));
+    }
+  }
 
   static String fontFamilyFor(int pageNumber) {
     final padded = pageNumber.clamp(1, 604).toString().padLeft(3, '0');
     return 'QCF_P$padded';
   }
 
-  static String fontAssetPathFor(int pageNumber) {
-    final padded = pageNumber.clamp(1, 604).toString().padLeft(3, '0');
-    return 'assets/mushaf_qcf/fonts/QCF_P$padded.ttf';
-  }
-
   static String layoutAssetPathFor(int pageNumber) {
     final padded = pageNumber.clamp(1, 604).toString().padLeft(3, '0');
     return 'assets/mushaf_qcf/layout/page_$padded.json';
-  }
-
-  static Future<void> _ensureFontRegistered(
-    String family,
-    String assetPath, {
-    String origin = 'ON_DEMAND',
-  }) {
-    if (_loadedFontFamilies.contains(family)) {
-      return Future<void>.value();
-    }
-    final existing = _inFlightFonts[family];
-    if (existing != null) {
-      _qcfPerfLog('fontRegister family=$family origin=ALREADY_IN_FLIGHT');
-      return existing;
-    }
-
-    final future = () async {
-      final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
-      if (!kReleaseMode) {
-        developer.Timeline.startSync('QCF.fontRegister($family)');
-      }
-      try {
-        final fontData = await rootBundle.load(assetPath);
-        final readUs = sw?.elapsedMicroseconds ?? 0;
-        final loader = FontLoader(family)
-          ..addFont(Future<ByteData>.value(fontData));
-        await loader.load();
-        _loadedFontFamilies.add(family);
-        if (sw != null) {
-          sw.stop();
-          final totalMs = (sw.elapsedMicroseconds / 1000.0).toStringAsFixed(2);
-          final readMs = (readUs / 1000.0).toStringAsFixed(2);
-          final registerMs =
-              ((sw.elapsedMicroseconds - readUs) / 1000.0).toStringAsFixed(2);
-          _qcfPerfLog(
-            'fontRegister family=$family origin=$origin total=${totalMs}ms (assetRead=${readMs}ms, fontLoader=${registerMs}ms)',
-          );
-        }
-      } finally {
-        if (!kReleaseMode) {
-          developer.Timeline.finishSync();
-        }
-      }
-    }()
-        .whenComplete(() {
-      _inFlightFonts.remove(family);
-    });
-
-    _inFlightFonts[family] = future;
-    return future;
-  }
-
-  static Future<void> ensurePageFontsLoaded(
-    int pageNumber, {
-    String origin = 'ON_DEMAND',
-  }) async {
-    final page = pageNumber.clamp(1, 604);
-    final family = fontFamilyFor(page);
-    final needPageFont = !_loadedFontFamilies.contains(family);
-    final needBasmalaFont = !_loadedFontFamilies.contains(basmalaFontFamily);
-    if (!needPageFont && !needBasmalaFont) {
-      return;
-    }
-    if (needPageFont && !needBasmalaFont) {
-      await _ensureFontRegistered(family, fontAssetPathFor(page), origin: origin);
-      return;
-    }
-    if (!needPageFont && needBasmalaFont) {
-      await _ensureFontRegistered(
-        basmalaFontFamily,
-        'assets/mushaf_qcf/fonts/QCF_BSML.ttf',
-        origin: origin,
-      );
-      return;
-    }
-    await Future.wait(<Future<void>>[
-      _ensureFontRegistered(family, fontAssetPathFor(page), origin: origin),
-      _ensureFontRegistered(
-        basmalaFontFamily,
-        'assets/mushaf_qcf/fonts/QCF_BSML.ttf',
-        origin: origin,
-      ),
-    ]);
   }
 
   static String _cacheKey(int pageNumber, int? onlySurahNumber) =>
@@ -500,8 +421,6 @@ class QcfMushafRepository {
     int? onlySurahNumber,
   }) {
     final page = pageNumber.clamp(1, 604);
-    final family = fontFamilyFor(page);
-    if (!_loadedFontFamilies.contains(family)) return null;
     final key = _cacheKey(page, onlySurahNumber);
     final hit = _pageCache.remove(key);
     if (hit != null) {
@@ -519,15 +438,7 @@ class QcfMushafRepository {
     final key = _cacheKey(page, onlySurahNumber);
     final cached = _pageCache.remove(key);
     if (cached != null) {
-      final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
-      await ensurePageFontsLoaded(page, origin: origin);
       _pageCache[key] = cached;
-      if (sw != null) {
-        sw.stop();
-        _qcfPerfLog(
-          'loadPage page=$page cache=HIT fontWait=${(sw.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms',
-        );
-      }
       return cached;
     }
 
@@ -543,48 +454,30 @@ class QcfMushafRepository {
         developer.Timeline.startSync('QCF.loadPage($page)');
       }
       try {
-        int fontUs = 0;
         int jsonReadUs = 0;
         int jsonParseUs = 0;
-        final fontFuture = () async {
-          final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
-          await ensurePageFontsLoaded(page, origin: origin);
-          if (sw != null) {
-            sw.stop();
-            fontUs = sw.elapsedMicroseconds;
-          }
-        }();
-        final parseFuture = () async {
-          final readSw = !kReleaseMode ? (Stopwatch()..start()) : null;
-          final layoutJson = await rootBundle.loadString(
-            layoutAssetPathFor(page),
-            cache: false,
-          );
-          if (readSw != null) {
-            readSw.stop();
-            jsonReadUs = readSw.elapsedMicroseconds;
-          }
-          final parseSw = !kReleaseMode ? (Stopwatch()..start()) : null;
-          final parsed = await compute(
-            _parseQcfPageData,
-            _QcfParseArgs(
-              layoutJson: layoutJson,
-              fontFamily: fontFamilyFor(page),
-              onlySurahNumber: onlySurahNumber,
-            ),
-          );
-          if (parseSw != null) {
-            parseSw.stop();
-            jsonParseUs = parseSw.elapsedMicroseconds;
-          }
-          return parsed;
-        }();
-
-        final results = await Future.wait<Object?>(<Future<Object?>>[
-          fontFuture,
-          parseFuture,
-        ]);
-        final pageData = results[1] as QcfMushafPageData;
+        final readSw = !kReleaseMode ? (Stopwatch()..start()) : null;
+        final layoutJson = await rootBundle.loadString(
+          layoutAssetPathFor(page),
+          cache: false,
+        );
+        if (readSw != null) {
+          readSw.stop();
+          jsonReadUs = readSw.elapsedMicroseconds;
+        }
+        final parseSw = !kReleaseMode ? (Stopwatch()..start()) : null;
+        final pageData = await compute(
+          _parseQcfPageData,
+          _QcfParseArgs(
+            layoutJson: layoutJson,
+            fontFamily: fontFamilyFor(page),
+            onlySurahNumber: onlySurahNumber,
+          ),
+        );
+        if (parseSw != null) {
+          parseSw.stop();
+          jsonParseUs = parseSw.elapsedMicroseconds;
+        }
 
         if (_pageCache.length >= _maxCacheSize) {
           _pageCache.remove(_pageCache.keys.first);
@@ -593,7 +486,7 @@ class QcfMushafRepository {
         if (totalSw != null) {
           totalSw.stop();
           _qcfPerfLog(
-            'loadPage page=$page cache=MISS total=${(totalSw.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms (font=${(fontUs / 1000.0).toStringAsFixed(2)}ms, jsonRead=${(jsonReadUs / 1000.0).toStringAsFixed(2)}ms, jsonParse=${(jsonParseUs / 1000.0).toStringAsFixed(2)}ms)',
+            'loadPage page=$page origin=$origin cache=MISS total=${(totalSw.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms (jsonRead=${(jsonReadUs / 1000.0).toStringAsFixed(2)}ms, jsonParse=${(jsonParseUs / 1000.0).toStringAsFixed(2)}ms)',
           );
         }
         return pageData;
@@ -646,7 +539,9 @@ class QcfMushafRepository {
             continue;
           }
 
-          final isImmediateAdjacent = i < 2;
+          final aheadSteps = (target - pageNumber) * readingDirection;
+          final isImmediateAdjacent =
+              i < 2 || (aheadSteps > 0 && aheadSteps <= 3);
           if (generation != _pagePrefetchGeneration) {
             if (!isImmediateAdjacent) {
               _qcfPerfLog(
@@ -687,55 +582,6 @@ class QcfMushafRepository {
       },
       Priority.idle,
       debugLabel: 'QCF adjacent page prefetch',
-    );
-  }
-
-  static void prefetchReadingPageFonts(
-    int pageNumber, {
-    int direction = 1,
-    List<int>? allowedPages,
-  }) {
-    final generation = ++_fontPrefetchGeneration;
-    final readingDirection = direction < 0 ? -1 : 1;
-    final targets = <int>[
-      pageNumber + readingDirection,
-      pageNumber + (readingDirection * 2),
-    ];
-
-    SchedulerBinding.instance.scheduleTask<void>(
-      () async {
-        final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
-        int loadedCount = 0;
-        for (final target in targets) {
-          if (generation != _fontPrefetchGeneration) return;
-          if (target < 1 || target > 604) continue;
-          if (allowedPages != null && !allowedPages.contains(target)) continue;
-          final family = fontFamilyFor(target);
-          if (_loadedFontFamilies.contains(family) ||
-              _inFlightFonts.containsKey(family)) {
-            continue;
-          }
-          await _waitForSettledFrames();
-          if (generation != _fontPrefetchGeneration) return;
-          try {
-            await ensurePageFontsLoaded(
-              target,
-              origin: 'SPECULATIVE_PREFETCH',
-            );
-            loadedCount++;
-          } catch (_) {
-            // The visible page will retry normally if prefetching fails.
-          }
-        }
-        if (sw != null && loadedCount > 0) {
-          sw.stop();
-          _qcfPerfLog(
-            'prefetchFonts completed center=$pageNumber gen=$generation loaded=$loadedCount total=${(sw.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms',
-          );
-        }
-      },
-      Priority.idle,
-      debugLabel: 'QCF page font prefetch',
     );
   }
 
@@ -784,8 +630,11 @@ class QcfMushafRepository {
             ? _prefetchSettleDelay
             : _prefetchQuietCheckDelay,
       );
-      if (!SchedulerBinding.instance.hasScheduledFrame) return;
+      if (!SchedulerBinding.instance.hasScheduledFrame && !_scrollActive) {
+        return;
+      }
     }
+    await _waitForScrollIdle();
   }
 }
 

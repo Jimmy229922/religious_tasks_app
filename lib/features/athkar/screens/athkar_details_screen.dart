@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 
 import '../data/athkar_data.dart';
 import '../models/dhikr_item.dart';
+import '../providers/athkar_view_model.dart';
+import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/services/athkar_tracking_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
@@ -14,6 +16,7 @@ import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.da
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
+import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import '../widgets/dhikr_card.dart';
 import '../widgets/details/athkar_header.dart';
 import '../widgets/details/athkar_controls.dart';
@@ -434,7 +437,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
           ? 'ذكر عظيم من أذكار الصباح'
           : 'ذكر عظيم من أذكار المساء';
 
-  Future<void> _exitScreen() async {
+  Future<void> _syncCurrentAthkarCompletion() async {
     if (_allDone) {
       final streakType =
           _isSleepAthkar ? 'sleep' : (widget.isMorning ? 'morning' : 'evening');
@@ -442,7 +445,50 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
       if (!_isSleepAthkar) {
         await AthkarTrackingService.markCompleted(isMorning: widget.isMorning);
       }
+      if (mounted && !_isSleepAthkar) {
+        try {
+          final tasksVm = Provider.of<TasksViewModel>(context, listen: false);
+          final taskTitle = widget.isMorning ? kAthkarMorning : kAthkarEvening;
+          final idx = tasksVm.tasks.indexWhere((t) => t.name == taskTitle);
+          if (idx != -1) {
+            tasksVm.toggleTask(idx, completionValue: true);
+          }
+        } catch (_) {}
+      }
     }
+    if (!mounted) return;
+    try {
+      await Provider.of<AthkarViewModel>(context, listen: false)
+          .loadDailyData();
+    } catch (_) {}
+  }
+
+  Future<void> _switchAthkarPeriod() async {
+    if (_isSleepAthkar) return;
+    HapticFeedback.selectionClick();
+    await _syncCurrentAthkarCompletion();
+    if (!mounted) return;
+    final nextIsMorning = !widget.isMorning;
+    final nextTitle = nextIsMorning ? kAthkarMorning : kAthkarEvening;
+    Navigator.pushReplacement(
+      context,
+      PageRouteBuilder<bool>(
+        pageBuilder: (_, __, ___) => AthkarDetailsScreen(
+          title: nextTitle,
+          isMorning: nextIsMorning,
+        ),
+        transitionDuration: const Duration(milliseconds: 240),
+        transitionsBuilder: (_, animation, __, child) => FadeTransition(
+          opacity:
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exitScreen() async {
+    await _syncCurrentAthkarCompletion();
     if (!mounted) return;
     Navigator.of(context).pop(_allDone);
   }
@@ -625,6 +671,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
             totalCurrent: _totalCurrent,
             progress: _overallProgress,
             allDone: _allDone,
+            onSwitchPeriod: _isSleepAthkar ? null : _switchAthkarPeriod,
           ),
           AthkarControls(
             isMorning: widget.isMorning,
@@ -658,6 +705,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
             totalCurrent: _totalCurrent,
             progress: _overallProgress,
             allDone: _allDone,
+            onSwitchPeriod: _isSleepAthkar ? null : _switchAthkarPeriod,
           ),
           AthkarControls(
             isMorning: widget.isMorning,
@@ -693,10 +741,12 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
           return AthkarHeader(
             title: widget.title,
             isMorning: widget.isMorning,
+            isSleep: _isSleepAthkar,
             totalTarget: _totalTarget,
             totalCurrent: _totalCurrent,
             progress: _overallProgress,
             allDone: _allDone,
+            onSwitchPeriod: _isSleepAthkar ? null : _switchAthkarPeriod,
           );
         }
         if (index == 1) {

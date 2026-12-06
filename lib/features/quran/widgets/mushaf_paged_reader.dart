@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -57,16 +58,48 @@ class MushafPagedReader extends StatefulWidget {
 }
 
 class _MushafPagedReaderState extends State<MushafPagedReader> {
+  final ValueNotifier<List<int>> _warmUpPages =
+      ValueNotifier<List<int>>(const <int>[]);
+  Timer? _warmUpTimer;
+  int _currentIndex = 0;
+  int _readingDirection = 1;
+  int _warmUpGeneration = 0;
+  bool _isScrolling = false;
+  TextScaler _textScaler = TextScaler.noScaling;
+  List<int> _prepareQueue = const <int>[];
+  bool _prepareScheduled = false;
+
   @override
   void initState() {
     super.initState();
+    _currentIndex = widget.controller.initialPage;
     if (!kReleaseMode) {
       SchedulerBinding.instance.addTimingsCallback(_onFrameTimings);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _queueProgressivePreparation();
+        _scheduleWarmUp();
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant MushafPagedReader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isDark != widget.isDark ||
+        oldWidget.onlySurahNumber != widget.onlySurahNumber ||
+        oldWidget.pages?.length != widget.pages?.length) {
+      _queueProgressivePreparation();
     }
   }
 
   @override
   void dispose() {
+    _warmUpTimer?.cancel();
+    _warmUpGeneration++;
+    _warmUpPages.dispose();
+    QcfMushafRepository.setScrollActive(false);
     if (!kReleaseMode) {
       SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
     }
@@ -80,15 +113,142 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
       final rasterMs = timing.rasterDuration.inMicroseconds / 1000.0;
       final totalMs = timing.totalSpan.inMicroseconds / 1000.0;
       final isSlow = buildMs > 16.67 || rasterMs > 16.67 || totalMs > 16.67;
-      debugPrint(
-        '[QCF_FRAME] ui=${buildMs.toStringAsFixed(2)}ms raster=${rasterMs.toStringAsFixed(2)}ms total=${totalMs.toStringAsFixed(2)}ms isSlow=$isSlow',
-      );
       if (isSlow) {
         debugPrint(
           '[QCF_PERF] slowFrame ui=${buildMs.toStringAsFixed(2)}ms raster=${rasterMs.toStringAsFixed(2)}ms total=${totalMs.toStringAsFixed(2)}ms',
         );
       }
     }
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification) {
+      _isScrolling = true;
+      _warmUpTimer?.cancel();
+      _warmUpGeneration++;
+      QcfMushafRepository.setScrollActive(true);
+      if (_warmUpPages.value.isNotEmpty) {
+        _warmUpPages.value = const <int>[];
+      }
+    } else if (notification is ScrollEndNotification) {
+      _isScrolling = false;
+      QcfMushafRepository.setScrollActive(false);
+      _scheduleWarmUp();
+    }
+    return false;
+  }
+
+  void _queueProgressivePreparation() {
+    final pageList = widget.pages;
+    final itemCount = pageList != null ? pageList.length : 604;
+    final queue = <int>[];
+    for (final step in const <int>[1, 2, 3, 4, -1]) {
+      final idx = _currentIndex + (_readingDirection * step);
+      if (idx < 0 || idx >= itemCount) continue;
+      queue.add(_pageAt(idx));
+    }
+    _prepareQueue = queue;
+    _ensurePrepareTask();
+  }
+
+  void _ensurePrepareTask() {
+    if (_prepareScheduled || !mounted) return;
+    _prepareScheduled = true;
+    SchedulerBinding.instance.scheduleTask<void>(
+      _runPrepareSlice,
+      Priority.animation,
+      debugLabel: 'QCF progressive page preparation',
+    );
+  }
+
+  void _runPrepareSlice() {
+    _prepareScheduled = false;
+    if (!mounted) return;
+    for (final page in _prepareQueue) {
+      final pageData = QcfMushafRepository.getCachedPage(
+        page,
+        onlySurahNumber: widget.onlySurahNumber,
+      );
+      if (pageData == null) {
+        QcfMushafRepository.loadPage(
+          page,
+          onlySurahNumber: widget.onlySurahNumber,
+          origin: 'PROGRESSIVE',
+        ).then((_) {
+          if (mounted) _ensurePrepareTask();
+        }, onError: (_) {});
+        continue;
+      }
+      final done = QcfMushafPageWidget.prepareInBackground(
+        pageData: pageData,
+        isDark: widget.isDark,
+        textScaler: _textScaler,
+      );
+      if (!done) {
+        _ensurePrepareTask();
+        return;
+      }
+    }
+  }
+
+  void _scheduleWarmUp() {
+    _warmUpTimer?.cancel();
+    final generation = ++_warmUpGeneration;
+    _warmUpTimer = Timer(
+      const Duration(milliseconds: 450),
+      () => _runWarmUp(generation),
+    );
+  }
+
+  Future<void> _runWarmUp(int generation) async {
+    if (!mounted || generation != _warmUpGeneration || _isScrolling) return;
+    final pageList = widget.pages;
+    final itemCount = pageList != null ? pageList.length : 604;
+    final targets = <int>[];
+    for (int step = 1; step <= 2; step++) {
+      final idx = _currentIndex + (_readingDirection * step);
+      if (idx < 0 || idx >= itemCount) continue;
+      final page = _pageAt(idx);
+      final pageData = QcfMushafRepository.getCachedPage(
+        page,
+        onlySurahNumber: widget.onlySurahNumber,
+      );
+      if (pageData == null) continue;
+      if (!QcfMushafPageWidget.isPrepared(
+        pageData: pageData,
+        isDark: widget.isDark,
+        textScaler: _textScaler,
+      )) {
+        continue;
+      }
+      targets.add(page);
+    }
+    if (targets.isEmpty) return;
+    _warmUpPages.value = List<int>.unmodifiable(targets);
+    await SchedulerBinding.instance.endOfFrame;
+    await SchedulerBinding.instance.endOfFrame;
+    if (!mounted || generation != _warmUpGeneration) return;
+    _warmUpPages.value = const <int>[];
+  }
+
+  Widget _buildWarmUpPage(int pageNumber, double topInset) {
+    final pageData = QcfMushafRepository.getCachedPage(
+      pageNumber,
+      onlySurahNumber: widget.onlySurahNumber,
+    );
+    if (pageData == null) return const SizedBox.shrink();
+    return QcfMushafPageWidget(
+      key: ValueKey<String>(
+        'qcf_warm_${widget.onlySurahNumber ?? 'all'}_$pageNumber',
+      ),
+      pageData: pageData,
+      highlightedVerseKey: null,
+      isPageBookmarked: false,
+      topInset: topInset,
+      isDark: widget.isDark,
+      accentColor: widget.accentColor,
+    );
   }
 
   int _pageAt(int index) {
@@ -98,6 +258,7 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
 
   @override
   Widget build(BuildContext context) {
+    _textScaler = MediaQuery.textScalerOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final pageList = widget.pages;
     final itemCount = pageList != null ? pageList.length : 604;
@@ -105,12 +266,37 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
     return Stack(
       fit: StackFit.expand,
       children: [
+        ValueListenableBuilder<List<int>>(
+          valueListenable: _warmUpPages,
+          builder: (context, warmPages, _) {
+            if (warmPages.isEmpty) return const SizedBox.shrink();
+            return IgnorePointer(
+              child: ExcludeSemantics(
+                child: TickerMode(
+                  enabled: false,
+                  child: SafeArea(
+                    top: false,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        for (final page in warmPages)
+                          _buildWarmUpPage(page, topInset),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
         GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTap: widget.onToggleControls,
           child: SafeArea(
             top: false,
-            child: PageView.builder(
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _handleScrollNotification,
+              child: PageView.builder(
                 controller: widget.controller,
                 allowImplicitScrolling: true,
                 physics: const MushafPageScrollPhysics(
@@ -118,6 +304,10 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
                 ),
                 itemCount: itemCount,
                 onPageChanged: (pageIndex) {
+                  _readingDirection = pageIndex >= _currentIndex ? 1 : -1;
+                  _currentIndex = pageIndex;
+                  _warmUpGeneration++;
+                  _queueProgressivePreparation();
                   final newPage = _pageAt(pageIndex);
                   final prevToastValue =
                       widget.toastPageNotifier.value + widget.toastPageIndexOffset;
@@ -169,6 +359,7 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
               ),
             ),
           ),
+        ),
         MushafSectionStartToast(
           pageNotifier: widget.toastPageNotifier,
           isDark: widget.isDark,

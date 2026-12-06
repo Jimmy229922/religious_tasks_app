@@ -533,4 +533,63 @@ void main() {
     expect(File('assets/images/makkah_icon.png').existsSync(), isTrue);
     expect(File('assets/images/madinah_icon.png').existsSync(), isTrue);
   });
+
+  testWidgets('QcfMushafPageWidget prepares page lines progressively within a frame budget',
+      (tester) async {
+    final map = jsonDecode(
+      File('assets/mushaf_qcf/layout/page_050.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final pageData = QcfMushafPageData.fromJson(map, fontFamily: 'Roboto');
+
+    expect(
+      QcfMushafPageWidget.isPrepared(
+        pageData: pageData,
+        isDark: false,
+        textScaler: TextScaler.noScaling,
+      ),
+      isFalse,
+    );
+
+    var done = false;
+    var slices = 0;
+    while (!done && slices < 100) {
+      done = QcfMushafPageWidget.prepareInBackground(
+        pageData: pageData,
+        isDark: false,
+        textScaler: TextScaler.noScaling,
+        budget: Duration.zero,
+      );
+      slices++;
+    }
+
+    expect(done, isTrue);
+    expect(slices, greaterThan(1));
+    expect(
+      QcfMushafPageWidget.isPrepared(
+        pageData: pageData,
+        isDark: false,
+        textScaler: TextScaler.noScaling,
+      ),
+      isTrue,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            height: 760,
+            child: QcfMushafPageWidget(
+              pageData: pageData,
+              highlightedVerseKey: null,
+              isDark: false,
+              accentColor: const Color(0xFF0F766E),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(QcfMushafPageWidget), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

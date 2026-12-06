@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:developer' as developer;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -32,6 +33,46 @@ class QcfMushafPageWidget extends StatefulWidget {
     this.onLongPressVerse,
   });
 
+  static bool prepareInBackground({
+    required QcfMushafPageData pageData,
+    required bool isDark,
+    required TextScaler textScaler,
+    Duration budget = const Duration(milliseconds: 3),
+  }) {
+    return _PreparedPageCache.prepareIncrementally(
+      pageData: pageData,
+      isDark: isDark,
+      textScaler: textScaler,
+      budget: budget,
+    );
+  }
+
+  static bool isPrepared({
+    required QcfMushafPageData pageData,
+    required bool isDark,
+    required TextScaler textScaler,
+  }) {
+    return _PreparedPageCache.contains(
+      _PreparedPageCache.keyFor(pageData, isDark, textScaler),
+    );
+  }
+
+  static List<QcfMushafLine> _renderableLines(QcfMushafPageData pageData) {
+    final pageNumber = pageData.pageNumber;
+    if (pageNumber == 1 || pageNumber == 2) {
+      return pageData.lines
+          .where((l) => l.type != 'surah-header')
+          .toList(growable: false);
+    }
+    return pageData.lines;
+  }
+
+  static Color _inkColorFor(bool isDark) =>
+      isDark ? const Color(0xFFF3EFE4) : const Color(0xFF1A1610);
+
+  static Color _divineColorFor(bool isDark) =>
+      isDark ? const Color(0xFFE05252) : const Color(0xFFA82020);
+
   @override
   State<QcfMushafPageWidget> createState() => _QcfMushafPageWidgetState();
 }
@@ -39,10 +80,7 @@ class QcfMushafPageWidget extends StatefulWidget {
 class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
     with SingleTickerProviderStateMixin {
   late final AnimationController _highlightFadeController;
-  List<_PreparedQcfLine>? _preparedLines;
-  QcfMushafPageData? _preparedPageData;
-  bool? _preparedIsDark;
-  TextScaler? _preparedTextScaler;
+  _PreparedPageEntry? _preparedEntry;
 
   @override
   void initState() {
@@ -63,17 +101,12 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
     }
   }
 
-  void _disposePreparedLines() {
-    final existing = _preparedLines;
+  void _releasePreparedEntry() {
+    final existing = _preparedEntry;
     if (existing != null) {
-      for (final line in existing) {
-        line.dispose();
-      }
+      _PreparedPageCache.release(existing);
     }
-    _preparedLines = null;
-    _preparedPageData = null;
-    _preparedIsDark = null;
-    _preparedTextScaler = null;
+    _preparedEntry = null;
   }
 
   List<_PreparedQcfLine> _ensureLinesPrepared({
@@ -83,59 +116,60 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
     required bool isDark,
     required TextScaler textScaler,
   }) {
-    if (_preparedLines != null &&
-        identical(_preparedPageData, widget.pageData) &&
-        _preparedIsDark == isDark &&
-        _preparedTextScaler == textScaler) {
-      return _preparedLines!;
+    final key = _PreparedPageCache.keyFor(widget.pageData, isDark, textScaler);
+    final current = _preparedEntry;
+    if (current != null && current.key == key) {
+      return current.lines;
     }
-    _disposePreparedLines();
-    final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
-    if (!kReleaseMode) {
-      developer.Timeline.startSync(
-        'QCF.ensureLinesPrepared(p${widget.pageData.pageNumber})',
-      );
-    }
-    int totalTextLayoutUs = 0;
-    try {
-      final built = List<_PreparedQcfLine>.generate(
-        lines.length,
-        (i) => _PreparedQcfLine.prepare(
-          line: lines[i],
-          fontFamily: widget.pageData.fontFamily,
-          inkColor: inkColor,
-          divineNameColor: divineNameColor,
-          isDark: isDark,
-          textScaler: textScaler,
-          onLayoutUs: !kReleaseMode
-              ? (layoutUs) {
-                  totalTextLayoutUs += layoutUs;
-                }
-              : null,
-        ),
-        growable: false,
-      );
-      _preparedLines = built;
-      _preparedPageData = widget.pageData;
-      _preparedIsDark = isDark;
-      _preparedTextScaler = textScaler;
-      if (sw != null) {
-        sw.stop();
-        debugPrint(
-          '[QCF_PERF] ensureLinesPrepared page=${widget.pageData.pageNumber} lines=${lines.length} total=${(sw.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms (textLayout=${(totalTextLayoutUs / 1000.0).toStringAsFixed(2)}ms)',
+    _releasePreparedEntry();
+    final entry = _PreparedPageCache.acquire(key, () {
+      final finished = _PreparedPageCache.takePartialAndFinish(key);
+      if (finished != null) return finished;
+      final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
+      if (!kReleaseMode) {
+        developer.Timeline.startSync(
+          'QCF.ensureLinesPrepared(p${widget.pageData.pageNumber})',
         );
       }
-      return built;
-    } finally {
-      if (!kReleaseMode) {
-        developer.Timeline.finishSync();
+      int totalTextLayoutUs = 0;
+      try {
+        final built = List<_PreparedQcfLine>.generate(
+          lines.length,
+          (i) => _PreparedQcfLine.prepare(
+            line: lines[i],
+            fontFamily: widget.pageData.fontFamily,
+            inkColor: inkColor,
+            divineNameColor: divineNameColor,
+            isDark: isDark,
+            textScaler: textScaler,
+            onLayoutUs: !kReleaseMode
+                ? (layoutUs) {
+                    totalTextLayoutUs += layoutUs;
+                  }
+                : null,
+          ),
+          growable: false,
+        );
+        if (sw != null) {
+          sw.stop();
+          debugPrint(
+            '[QCF_PERF] ensureLinesPrepared page=${widget.pageData.pageNumber} lines=${lines.length} total=${(sw.elapsedMicroseconds / 1000.0).toStringAsFixed(2)}ms (textLayout=${(totalTextLayoutUs / 1000.0).toStringAsFixed(2)}ms)',
+          );
+        }
+        return built;
+      } finally {
+        if (!kReleaseMode) {
+          developer.Timeline.finishSync();
+        }
       }
-    }
+    });
+    _preparedEntry = entry;
+    return entry.lines;
   }
 
   @override
   void dispose() {
-    _disposePreparedLines();
+    _releasePreparedEntry();
     _highlightFadeController.dispose();
     super.dispose();
   }
@@ -149,10 +183,8 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
       final isDark = widget.isDark;
       final paperColor =
           isDark ? const Color(0xFF121820) : const Color(0xFFFBF7EE);
-    final inkColor =
-        isDark ? const Color(0xFFF3EFE4) : const Color(0xFF1A1610);
-    final divineNameColor =
-        isDark ? const Color(0xFFE05252) : const Color(0xFFA82020);
+    final inkColor = QcfMushafPageWidget._inkColorFor(isDark);
+    final divineNameColor = QcfMushafPageWidget._divineColorFor(isDark);
     final metaColor =
         isDark ? const Color(0xFFD4AF37) : const Color(0xFF78552B);
     final dividerColor =
@@ -178,11 +210,7 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
     );
 
     final isOpeningPage = pageNumber == 1 || pageNumber == 2;
-    final lines = isOpeningPage
-        ? widget.pageData.lines
-            .where((l) => l.type != 'surah-header')
-            .toList(growable: false)
-        : widget.pageData.lines;
+    final lines = QcfMushafPageWidget._renderableLines(widget.pageData);
     final isCompactPage = lines.length < 13;
 
     final textScaler = MediaQuery.textScalerOf(context);
@@ -372,6 +400,148 @@ class _AyahRef {
   final int ayah;
 
   const _AyahRef(this.surah, this.ayah);
+}
+
+class _PreparedPageEntry {
+  final String key;
+  final List<_PreparedQcfLine> lines;
+  int refCount = 0;
+
+  _PreparedPageEntry({required this.key, required this.lines});
+
+  void disposeLines() {
+    for (final line in lines) {
+      line.dispose();
+    }
+  }
+}
+
+class _PreparedPageCache {
+  static const int _capacity = 14;
+  static const int _maxPartials = 4;
+  static final LinkedHashMap<String, _PreparedPageEntry> _entries =
+      LinkedHashMap<String, _PreparedPageEntry>();
+  static final LinkedHashMap<String, _PartialPagePreparation> _partials =
+      LinkedHashMap<String, _PartialPagePreparation>();
+
+  static String keyFor(
+    QcfMushafPageData pageData,
+    bool isDark,
+    TextScaler textScaler,
+  ) =>
+      '${pageData.pageNumber}_${identityHashCode(pageData)}_${isDark}_${textScaler.scale(100).toStringAsFixed(2)}';
+
+  static bool contains(String key) => _entries.containsKey(key);
+
+  static bool prepareIncrementally({
+    required QcfMushafPageData pageData,
+    required bool isDark,
+    required TextScaler textScaler,
+    required Duration budget,
+  }) {
+    final key = keyFor(pageData, isDark, textScaler);
+    if (_entries.containsKey(key)) return true;
+    final partial = _partials.remove(key) ??
+        _PartialPagePreparation(
+          lines: QcfMushafPageWidget._renderableLines(pageData),
+          fontFamily: pageData.fontFamily,
+          isDark: isDark,
+          textScaler: textScaler,
+        );
+    final sw = Stopwatch()..start();
+    do {
+      partial.prepareNext();
+    } while (!partial.isComplete && sw.elapsed < budget);
+    if (partial.isComplete) {
+      _entries[key] = _PreparedPageEntry(key: key, lines: partial.takeLines());
+      _trim();
+      return true;
+    }
+    _partials[key] = partial;
+    while (_partials.length > _maxPartials) {
+      final oldestKey = _partials.keys.first;
+      _partials.remove(oldestKey)?.dispose();
+    }
+    return false;
+  }
+
+  static List<_PreparedQcfLine>? takePartialAndFinish(String key) {
+    final partial = _partials.remove(key);
+    if (partial == null) return null;
+    while (!partial.isComplete) {
+      partial.prepareNext();
+    }
+    return partial.takeLines();
+  }
+
+  static _PreparedPageEntry acquire(
+    String key,
+    List<_PreparedQcfLine> Function() build,
+  ) {
+    final entry =
+        _entries.remove(key) ?? _PreparedPageEntry(key: key, lines: build());
+    _entries[key] = entry;
+    entry.refCount++;
+    _trim();
+    return entry;
+  }
+
+  static void release(_PreparedPageEntry entry) {
+    entry.refCount--;
+    _trim();
+  }
+
+  static void _trim() {
+    if (_entries.length <= _capacity) return;
+    final removable =
+        _entries.values.where((e) => e.refCount <= 0).toList(growable: false);
+    for (final e in removable) {
+      if (_entries.length <= _capacity) break;
+      _entries.remove(e.key);
+      e.disposeLines();
+    }
+  }
+}
+
+class _PartialPagePreparation {
+  final List<QcfMushafLine> lines;
+  final String fontFamily;
+  final bool isDark;
+  final TextScaler textScaler;
+  final List<_PreparedQcfLine> _built = <_PreparedQcfLine>[];
+
+  _PartialPagePreparation({
+    required this.lines,
+    required this.fontFamily,
+    required this.isDark,
+    required this.textScaler,
+  });
+
+  bool get isComplete => _built.length >= lines.length;
+
+  void prepareNext() {
+    if (isComplete) return;
+    _built.add(
+      _PreparedQcfLine.prepare(
+        line: lines[_built.length],
+        fontFamily: fontFamily,
+        inkColor: QcfMushafPageWidget._inkColorFor(isDark),
+        divineNameColor: QcfMushafPageWidget._divineColorFor(isDark),
+        isDark: isDark,
+        textScaler: textScaler,
+      ),
+    );
+  }
+
+  List<_PreparedQcfLine> takeLines() =>
+      List<_PreparedQcfLine>.of(_built, growable: false);
+
+  void dispose() {
+    for (final line in _built) {
+      line.dispose();
+    }
+    _built.clear();
+  }
 }
 
 class _PreparedQcfLine {

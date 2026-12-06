@@ -316,10 +316,6 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
       onlySurahNumber: 18,
       allowedPages: _kahfAllowedPages,
     );
-    QcfMushafRepository.prefetchReadingPageFonts(
-      _kahfStartPage + initialIdx,
-      allowedPages: _kahfAllowedPages,
-    );
     QcfMushafRepository.prefetchPages(
       <int>[
         for (int i = initialIdx; i < _kahfTotalPages; i++) _kahfStartPage + i,

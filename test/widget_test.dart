@@ -5,10 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/data/athkar_data.dart';
+import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
+import 'package:religious_tasks_app/features/athkar/screens/athkar_details_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/duaa_safar_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/qiyam_layl_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
@@ -17,11 +20,13 @@ import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar
 import 'package:religious_tasks_app/features/names_of_allah/screens/names_of_allah_screen.dart';
 import 'package:religious_tasks_app/features/prayers/screens/prayer_details_screen.dart';
 import 'package:religious_tasks_app/features/qibla/screens/qibla_screen.dart';
+import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
 import 'package:religious_tasks_app/features/quran/screens/khatmah_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_marks_guide_sheet.dart';
+import 'package:religious_tasks_app/features/quran/widgets/mushaf_paged_reader.dart';
 import 'package:religious_tasks_app/features/radio/providers/radio_view_model.dart';
 import 'package:religious_tasks_app/features/radio/screens/radio_screen.dart';
 import 'package:religious_tasks_app/features/ruqyah/screens/ruqyah_screen.dart';
@@ -1184,6 +1189,199 @@ void main() {
       final savedPlan = await KhatmahPlannerService.loadPlan();
       expect(savedPlan, isNotNull);
       expect(savedPlan!.targetDays, 15);
+    } finally {
+      FlutterError.onError = originalOnError;
+    }
+    expect(recordedErrors, isEmpty,
+        reason: recordedErrors.map((e) => e.exceptionAsString()).join('\n'));
+  });
+
+  testWidgets(
+      'MushafPagedReader marks scroll activity during swipes so heavy prefetch waits for idle',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final controller = PageController(initialPage: 9);
+    final pageNotifier = ValueNotifier<int>(10);
+    addTearDown(() {
+      controller.dispose();
+      pageNotifier.dispose();
+    });
+    final changedPages = <int>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: MushafPagedReader(
+            controller: controller,
+            isDark: false,
+            accentColor: Colors.teal,
+            loadingSourceName: 'المصحف',
+            bookmarkedPage: null,
+            onToggleControls: () {},
+            onPageChanged: (_, page, __) => changedPages.add(page),
+            highlightedVerseKeyBuilder: (_, __) => null,
+            toastPageNotifier: pageNotifier,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(QcfMushafRepository.isScrollActive, isFalse);
+
+    final gesture = await tester.startGesture(const Offset(200, 300));
+    await gesture.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    expect(QcfMushafRepository.isScrollActive, isTrue);
+
+    await gesture.moveBy(const Offset(-260, 0));
+    await gesture.up();
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(QcfMushafRepository.isScrollActive, isFalse);
+    expect(changedPages, isNotEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MushafPagedReader stays stable during rapid consecutive page flips',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final controller = PageController(initialPage: 300);
+    final pageNotifier = ValueNotifier<int>(301);
+    addTearDown(() {
+      controller.dispose();
+      pageNotifier.dispose();
+    });
+    final changedPages = <int>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: MushafPagedReader(
+            controller: controller,
+            isDark: false,
+            accentColor: Colors.teal,
+            loadingSourceName: 'المصحف',
+            bookmarkedPage: null,
+            onToggleControls: () {},
+            onPageChanged: (_, page, __) => changedPages.add(page),
+            highlightedVerseKeyBuilder: (_, __) => null,
+            toastPageNotifier: pageNotifier,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    for (int i = 0; i < 5; i++) {
+      await tester.fling(find.byType(PageView), const Offset(-300, 0), 1500);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(changedPages.length, greaterThanOrEqualTo(3));
+    expect(QcfMushafRepository.isScrollActive, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'AthkarDetailsScreen switches smoothly between Morning and Evening via header pill and hides pill for Sleep Athkar',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final themeProvider = ThemeProvider();
+    final tasksVm = TasksViewModel();
+    final athkarVm = AthkarViewModel();
+    addTearDown(() {
+      themeProvider.dispose();
+      tasksVm.dispose();
+      athkarVm.dispose();
+    });
+
+    final originalOnError = FlutterError.onError;
+    final recordedErrors = <FlutterErrorDetails>[];
+    FlutterError.onError = (details) {
+      recordedErrors.add(details);
+    };
+
+    try {
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+            ChangeNotifierProvider<TasksViewModel>.value(value: tasksVm),
+            ChangeNotifierProvider<AthkarViewModel>.value(value: athkarVm),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar')],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            builder: (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(textScaler: const TextScaler.linear(1.15)),
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
+            home: const SizedBox(
+              width: 320,
+              child: AthkarDetailsScreen(
+                title: kAthkarMorning,
+                isMorning: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.text(kAthkarMorning), findsWidgets);
+      expect(find.text(kAthkarEvening), findsOneWidget);
+      expect(find.byIcon(Icons.swap_horiz_rounded), findsOneWidget);
+
+      await tester.tap(find.text(kAthkarEvening));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.text(kAthkarEvening), findsWidgets);
+      expect(find.text(kAthkarMorning), findsOneWidget);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+            ChangeNotifierProvider<TasksViewModel>.value(value: tasksVm),
+            ChangeNotifierProvider<AthkarViewModel>.value(value: athkarVm),
+          ],
+          child: const MaterialApp(
+            locale: Locale('ar'),
+            supportedLocales: [Locale('ar')],
+            localizationsDelegates: [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: AthkarDetailsScreen(
+              title: kAthkarSleep,
+              isMorning: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.byIcon(Icons.swap_horiz_rounded), findsNothing);
     } finally {
       FlutterError.onError = originalOnError;
     }

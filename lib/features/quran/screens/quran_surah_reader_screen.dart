@@ -111,7 +111,6 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
       _surahPages = const [];
       _pageController = PageController(initialPage: _currentPage - 1);
       QcfMushafRepository.prefetchAdjacentPages(_currentPage);
-      QcfMushafRepository.prefetchReadingPageFonts(_currentPage);
     }
 
     _currentSurahName = widget.surah.name;
@@ -155,10 +154,6 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
     QcfMushafRepository.prefetchAdjacentPages(
       _currentPage,
       onlySurahNumber: widget.surah.number,
-      allowedPages: _surahPages,
-    );
-    QcfMushafRepository.prefetchReadingPageFonts(
-      _currentPage,
       allowedPages: _surahPages,
     );
   }
