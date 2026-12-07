@@ -8,9 +8,17 @@ class GlobalChallengeService {
   factory GlobalChallengeService() => _instance;
   GlobalChallengeService._internal();
 
-  final _supabase = Supabase.instance.client;
-  bool get hasAuthenticatedSession => _supabase.auth.currentSession != null;
-  Stream<AuthState> get authStateChanges => _supabase.auth.onAuthStateChange;
+  SupabaseClient? get _supabase {
+    try {
+      return Supabase.instance.client;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool get hasAuthenticatedSession => _supabase?.auth.currentSession != null;
+  Stream<AuthState> get authStateChanges =>
+      _supabase?.auth.onAuthStateChange ?? const Stream<AuthState>.empty();
 
   // Stream controller for real-time updates
   final _countController = StreamController<Map<String, dynamic>>.broadcast();
@@ -20,8 +28,10 @@ class GlobalChallengeService {
 
   /// Start listening to real-time changes on the global_challenges table
   void subscribeToChallenge() {
+    final client = _supabase;
+    if (client == null) return;
     _channel?.unsubscribe();
-    _channel = _supabase
+    _channel = client
         .channel('public:global_challenges')
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
@@ -41,8 +51,10 @@ class GlobalChallengeService {
 
   /// Fetch initial data from Supabase
   Future<void> fetchCurrentStatus() async {
+    final client = _supabase;
+    if (client == null) return;
     try {
-      final data = await _supabase
+      final data = await client
           .from('global_challenges')
           .select()
           .eq('id', 'tasbih_challenge')
@@ -59,10 +71,11 @@ class GlobalChallengeService {
   /// Increment the global counter through the reviewed, atomic server RPC.
   Future<bool> incrementGlobalCounter(int amount) async {
     if (amount <= 0 || amount > 100) return false;
-    if (!hasAuthenticatedSession) return false;
+    final client = _supabase;
+    if (client == null || !hasAuthenticatedSession) return false;
 
     try {
-      await _supabase
+      await client
           .rpc('increment_challenge', params: {'amount': amount})
           .timeout(const Duration(seconds: 12));
       await fetchCurrentStatus();

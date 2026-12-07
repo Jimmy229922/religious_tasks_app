@@ -1,0 +1,258 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../models/community_post.dart';
+import '../models/community_quota.dart';
+
+class CommunityException implements Exception {
+  final String message;
+  const CommunityException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+class CommunityService {
+  static final CommunityService _instance = CommunityService._internal();
+  factory CommunityService() => _instance;
+  CommunityService._internal();
+
+  SupabaseClient? get _client {
+    try {
+      return Supabase.instance.client;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool get isReady => _client != null;
+
+  bool get hasAuthenticatedSession => _client?.auth.currentSession != null;
+
+  String? get currentUserId => _client?.auth.currentUser?.id;
+
+  String? get currentUserEmail => _client?.auth.currentUser?.email;
+
+  Stream<AuthState> get authStateChanges =>
+      _client?.auth.onAuthStateChange ?? const Stream<AuthState>.empty();
+
+  Future<List<CommunityPost>> fetchApprovedFeed() async {
+    final client = _client;
+    if (client == null) return const [];
+
+    final uid = client.auth.currentUser?.id;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    final Future<dynamic> postsFuture = client
+        .from('community_posts')
+        .select(
+          'id, author_id, author_name, content, status, likes_count, created_at, approved_at, expires_at',
+        )
+        .eq('status', 'approved')
+        .gt('expires_at', nowIso)
+        .order('approved_at', ascending: false)
+        .limit(100)
+        .timeout(const Duration(seconds: 12));
+
+    final Future<Set<String>> likesFuture = uid == null
+        ? Future<Set<String>>.value(<String>{})
+        : _fetchMyLikedPostIds(client, uid);
+
+    final results = await Future.wait<dynamic>([postsFuture, likesFuture]);
+    final rows = results[0] as List<dynamic>;
+    final likedIds = results[1] as Set<String>;
+
+    return rows
+        .whereType<Map>()
+        .map(
+          (row) => CommunityPost.fromMap(
+            Map<String, dynamic>.from(row),
+            currentUserId: uid,
+            likedPostIds: likedIds,
+          ),
+        )
+        .where((post) => !post.isExpired)
+        .toList();
+  }
+
+  Future<Set<String>> _fetchMyLikedPostIds(
+    SupabaseClient client,
+    String uid,
+  ) async {
+    try {
+      final rows = await client
+          .from('community_post_likes')
+          .select('post_id')
+          .eq('user_id', uid)
+          .timeout(const Duration(seconds: 10));
+      return (rows as List<dynamic>)
+          .whereType<Map>()
+          .map((r) => r['post_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+    } catch (e) {
+      debugPrint('Failed loading user post likes: $e');
+      return <String>{};
+    }
+  }
+
+  Future<List<CommunityPost>> fetchMyPosts() async {
+    final client = _client;
+    final uid = client?.auth.currentUser?.id;
+    if (client == null || uid == null) return const [];
+
+    final rows = await client
+        .from('community_posts')
+        .select(
+          'id, author_id, author_name, content, status, likes_count, rejection_reason, created_at, approved_at, expires_at',
+        )
+        .eq('author_id', uid)
+        .order('created_at', ascending: false)
+        .limit(50)
+        .timeout(const Duration(seconds: 12));
+
+    return (rows as List<dynamic>)
+        .whereType<Map>()
+        .map(
+          (row) => CommunityPost.fromMap(
+            Map<String, dynamic>.from(row),
+            currentUserId: uid,
+          ),
+        )
+        .toList();
+  }
+
+  Future<CommunityQuota?> fetchMyQuota() async {
+    final client = _client;
+    if (client == null || !hasAuthenticatedSession) return null;
+
+    final res = await client
+        .rpc('get_my_community_quota')
+        .timeout(const Duration(seconds: 10));
+    if (res is Map) {
+      return CommunityQuota.fromMap(Map<String, dynamic>.from(res));
+    }
+    return null;
+  }
+
+  Future<String> setDisplayName(String name) async {
+    final client = _client;
+    if (client == null || !hasAuthenticatedSession) {
+      throw const CommunityException('يرجى ربط حساب Google أولاً للمتابعة.');
+    }
+    try {
+      final res = await client
+          .rpc('upsert_community_display_name', params: {'p_name': name})
+          .timeout(const Duration(seconds: 10));
+      return res?.toString() ?? name.trim();
+    } catch (e) {
+      throw CommunityException(_mapError(e));
+    }
+  }
+
+  Future<CommunityPost> createPost(String content) async {
+    final client = _client;
+    if (client == null || !hasAuthenticatedSession) {
+      throw const CommunityException('يرجى ربط حساب Google أولاً للنشر.');
+    }
+    try {
+      final res = await client
+          .rpc('create_community_post', params: {'p_content': content})
+          .timeout(const Duration(seconds: 12));
+      if (res is Map) {
+        return CommunityPost.fromMap(
+          Map<String, dynamic>.from(res),
+          currentUserId: currentUserId,
+        );
+      }
+      throw const CommunityException('تعذر إرسال المنشور، حاول مرة أخرى.');
+    } catch (e) {
+      if (e is CommunityException) rethrow;
+      throw CommunityException(_mapError(e));
+    }
+  }
+
+  Future<({bool liked, int likesCount})> toggleLike(String postId) async {
+    final client = _client;
+    if (client == null || !hasAuthenticatedSession) {
+      throw const CommunityException('يرجى ربط حساب Google أولاً للإعجاب.');
+    }
+    try {
+      final res = await client
+          .rpc('toggle_community_post_like', params: {'p_post_id': postId})
+          .timeout(const Duration(seconds: 10));
+      if (res is Map) {
+        return (
+          liked: res['liked'] == true,
+          likesCount: (res['likes_count'] as num?)?.toInt() ?? 0,
+        );
+      }
+      throw const CommunityException('تعذر تحديث الإعجاب الآن.');
+    } catch (e) {
+      if (e is CommunityException) rethrow;
+      throw CommunityException(_mapError(e));
+    }
+  }
+
+  Future<bool> deleteMyPost(String postId) async {
+    final client = _client;
+    if (client == null || !hasAuthenticatedSession) {
+      throw const CommunityException('يرجى ربط حساب Google أولاً.');
+    }
+    try {
+      final res = await client
+          .rpc('delete_own_community_post', params: {'p_post_id': postId})
+          .timeout(const Duration(seconds: 10));
+      return res == true;
+    } catch (e) {
+      throw CommunityException(_mapError(e));
+    }
+  }
+
+  Future<bool> reportPost(String postId, String reason) async {
+    final client = _client;
+    if (client == null || !hasAuthenticatedSession) {
+      throw const CommunityException('يرجى ربط حساب Google أولاً للإبلاغ.');
+    }
+    try {
+      final res = await client
+          .rpc(
+            'report_community_post',
+            params: {'p_post_id': postId, 'p_reason': reason},
+          )
+          .timeout(const Duration(seconds: 10));
+      return res == true;
+    } catch (e) {
+      throw CommunityException(_mapError(e));
+    }
+  }
+
+  String _mapError(Object error) {
+    final raw = error.toString();
+    if (raw.contains('MONTHLY_LIMIT_REACHED')) {
+      return 'وصلت للحد الأقصى (٥ منشورات كل ٣٠ يوماً).';
+    }
+    if (raw.contains('POST_COOLDOWN')) {
+      return 'انتظر ٢٠ ثانية قبل إرسال منشور جديد.';
+    }
+    if (raw.contains('INVALID_POST_CONTENT')) {
+      return 'يجب أن يكون نص المنشور بين ٥ و ٦٠٠ حرف.';
+    }
+    if (raw.contains('INVALID_DISPLAY_NAME')) {
+      return 'يجب أن يكون الاسم الظاهر بين حرفين و ٣٥ حرفاً.';
+    }
+    if (raw.contains('DISPLAY_NAME_REQUIRED')) {
+      return 'يرجى اختيار اسم العرض أولاً قبل النشر.';
+    }
+    if (raw.contains('AUTH_REQUIRED') ||
+        raw.contains('GOOGLE_IDENTITY_REQUIRED')) {
+      return 'يرجى ربط حساب Google الموثق أولاً من الإعدادات.';
+    }
+    if (raw.contains('POST_UNAVAILABLE')) {
+      return 'هذا المنشور لم يعد متاحاً أو انتهت مدة صلاحيته.';
+    }
+    return 'تعذر الاتصال بالخادم، تأكد من الإنترنت وحاول مرة أخرى.';
+  }
+}

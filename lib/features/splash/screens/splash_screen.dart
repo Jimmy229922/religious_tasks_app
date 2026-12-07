@@ -5,9 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:flutter_native_splash/flutter_native_splash.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import '../../tasks/screens/tasks_screen.dart';
@@ -41,10 +41,6 @@ class _SplashScreenState extends State<SplashScreen> {
     debugPrint("🚀 Splash Screen Init Started");
     _dailyQuote = _quotes[Random().nextInt(_quotes.length)];
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      FlutterNativeSplash.remove();
-    });
-
     _loadVersion();
     _checkOnboardingAndNavigate();
   }
@@ -62,16 +58,9 @@ class _SplashScreenState extends State<SplashScreen> {
 
   Future<void> _checkOnboardingAndNavigate() async {
     try {
-      final prefsFuture = SharedPreferences.getInstance();
-      final minDelayFuture = Future.delayed(const Duration(milliseconds: 350));
-
-      await Future.wait([
-        prefsFuture,
-        minDelayFuture,
-      ]);
-
-      if (!mounted) return;
-
+      final prefsFuture = StorageService.isInitialized
+          ? Future<SharedPreferences>.value(StorageService.instance.prefs)
+          : SharedPreferences.getInstance();
       final prefs = await prefsFuture;
       final bool onboardingCompleted =
           prefs.getBool('onboarding_completed') ?? false;

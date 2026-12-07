@@ -8,13 +8,18 @@ import 'package:provider/provider.dart';
 
 import '../core/constants/app_constants.dart';
 import '../features/splash/screens/splash_screen.dart';
+import '../features/tasks/screens/tasks_screen.dart';
 import '../core/theme/theme_provider.dart';
 import '../features/radio/screens/radio_screen.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 class ReligiousApp extends StatefulWidget {
-  const ReligiousApp({super.key});
+  final bool initialOnboardingCompleted;
+  const ReligiousApp({
+    super.key,
+    this.initialOnboardingCompleted = false,
+  });
 
   @override
   State<ReligiousApp> createState() => _ReligiousAppState();
@@ -24,6 +29,22 @@ class _ReligiousAppState extends State<ReligiousApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<dynamic>? _overlaySubscription;
+  late final TextTheme _lightTextTheme =
+      GoogleFonts.cairoTextTheme(ThemeData.light().textTheme);
+  late final TextTheme _darkTextTheme =
+      GoogleFonts.cairoTextTheme(ThemeData.dark().textTheme);
+  late final TextStyle _chipLabelStyle = GoogleFonts.cairo(
+    color: const Color(0xFF0F172A),
+    fontWeight: FontWeight.w600,
+  );
+  late final TextStyle _chipSecondaryLabelStyle = GoogleFonts.cairo(
+    color: Colors.white,
+    fontWeight: FontWeight.bold,
+  );
+  late final TextStyle _snackBarTextStyle = GoogleFonts.cairo(
+    color: Colors.white,
+    fontWeight: FontWeight.w600,
+  );
 
   @override
   void initState() {
@@ -130,22 +151,13 @@ class _ReligiousAppState extends State<ReligiousApp>
         chipTheme: ChipThemeData(
           backgroundColor: const Color(0xFFF1F5F9),
           selectedColor: lightSeed,
-          labelStyle: GoogleFonts.cairo(
-            color: const Color(0xFF0F172A),
-            fontWeight: FontWeight.w600,
-          ),
-          secondaryLabelStyle: GoogleFonts.cairo(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-          ),
+          labelStyle: _chipLabelStyle,
+          secondaryLabelStyle: _chipSecondaryLabelStyle,
           side: const BorderSide(color: Color(0xFFE2E8F0)),
         ),
         snackBarTheme: SnackBarThemeData(
           backgroundColor: const Color(0xFF0F172A),
-          contentTextStyle: GoogleFonts.cairo(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
+          contentTextStyle: _snackBarTextStyle,
         ),
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.transparent,
@@ -154,7 +166,7 @@ class _ReligiousAppState extends State<ReligiousApp>
           foregroundColor: Colors.black87,
           systemOverlayStyle: SystemUiOverlayStyle.dark,
         ),
-        textTheme: GoogleFonts.cairoTextTheme(ThemeData.light().textTheme),
+        textTheme: _lightTextTheme,
       ),
       darkTheme: ThemeData(
         useMaterial3: true,
@@ -191,7 +203,7 @@ class _ReligiousAppState extends State<ReligiousApp>
           foregroundColor: Colors.white,
           systemOverlayStyle: SystemUiOverlayStyle.light,
         ),
-        textTheme: GoogleFonts.cairoTextTheme(ThemeData.dark().textTheme),
+        textTheme: _darkTextTheme,
       ),
       themeMode: themeProvider.themeMode,
       themeAnimationDuration: const Duration(milliseconds: 800),
@@ -205,7 +217,9 @@ class _ReligiousAppState extends State<ReligiousApp>
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: SplashScreen(themeProvider: themeProvider),
+      home: widget.initialOnboardingCompleted
+          ? TasksScreen(themeProvider: themeProvider)
+          : SplashScreen(themeProvider: themeProvider),
     );
   }
 }

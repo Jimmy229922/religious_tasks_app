@@ -36,6 +36,11 @@ class _PermissionsOnboardingScreenState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      const MethodChannel('religious_tasks_app/native_adhan')
+          .invokeMethod<void>('hideNativeSplash')
+          .catchError((_) {});
+    });
     _checkPermissions();
   }
 

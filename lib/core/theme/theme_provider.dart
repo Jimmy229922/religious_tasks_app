@@ -113,6 +113,10 @@ class ThemeProvider extends ChangeNotifier {
     return PrayerThemePhase.isha;
   }
 
+  Future<void> reloadPreferences() async {
+    await _loadThemeModeAsync();
+  }
+
   Future<void> refreshPrayerPhase() async {
     _phaseTimer?.cancel();
     _phaseTimer = null;

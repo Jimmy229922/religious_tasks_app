@@ -1,0 +1,412 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+
+import '../models/community_post.dart';
+
+class CommunityPostCard extends StatelessWidget {
+  static const Color _gold = Color(0xFFD4AF37);
+  static const Color _goldLight = Color(0xFFFDE68A);
+
+  final CommunityPost post;
+  final bool showStatusBadge;
+  final bool isLiking;
+  final VoidCallback onToggleLike;
+  final VoidCallback? onDelete;
+  final VoidCallback? onReport;
+
+  const CommunityPostCard({
+    super.key,
+    required this.post,
+    required this.showStatusBadge,
+    required this.isLiking,
+    required this.onToggleLike,
+    this.onDelete,
+    this.onReport,
+  });
+
+  String _formatRelativeTime(DateTime dt) {
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1) return 'الآن';
+    if (diff.inMinutes < 60) {
+      return 'منذ ${QuranTextFormatter.toArabicDigits(diff.inMinutes.toString())} د';
+    }
+    if (diff.inHours < 24) {
+      return 'منذ ${QuranTextFormatter.toArabicDigits(diff.inHours.toString())} س';
+    }
+    if (diff.inDays < 30) {
+      return 'منذ ${QuranTextFormatter.toArabicDigits(diff.inDays.toString())} ي';
+    }
+    final d = QuranTextFormatter.toArabicDigits(dt.day.toString());
+    final m = QuranTextFormatter.toArabicDigits(dt.month.toString());
+    final y = QuranTextFormatter.toArabicDigits(dt.year.toString());
+    return '$d/$m/$y';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = context.primaryColor;
+    final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
+    final textMuted = isDark ? Colors.white60 : const Color(0xFF64748B);
+    final trimmedAuthor = post.authorName.trim();
+    final initial = trimmedAuthor.isNotEmpty
+        ? String.fromCharCode(trimmedAuthor.runes.first)
+        : 'م';
+    final displayTime = post.approvedAt ?? post.createdAt;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: context.appCardGradient,
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.35 : 0.48),
+          width: 1.15,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (isDark ? Colors.black : _gold)
+                .withValues(alpha: isDark ? 0.25 : 0.08),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: isDark
+                        ? const [Color(0xFF0E2B22), Color(0xFF081A15)]
+                        : [accent, context.primaryDarkColor],
+                    begin: Alignment.topRight,
+                    end: Alignment.bottomLeft,
+                  ),
+                  border: Border.all(
+                    color: _gold.withValues(alpha: 0.75),
+                    width: 1.3,
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    initial,
+                    style: GoogleFonts.cairo(
+                      color: isDark ? _goldLight : Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            post.authorName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.cairo(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (post.isMine) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'أنت',
+                              style: GoogleFonts.cairo(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: isDark ? _goldLight : accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      _formatRelativeTime(displayTime),
+                      style: GoogleFonts.cairo(
+                        fontSize: 11,
+                        color: textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (showStatusBadge)
+                _buildStatusBadge(isDark)
+              else if (post.daysRemaining > 0)
+                _buildExpiryChip(isDark, textMuted),
+              if (onDelete != null || onReport != null)
+                PopupMenuButton<String>(
+                  icon: Icon(
+                    Icons.more_vert_rounded,
+                    size: 20,
+                    color: textMuted,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onSelected: (value) {
+                    if (value == 'delete') {
+                      onDelete?.call();
+                    } else if (value == 'report') {
+                      onReport?.call();
+                    }
+                  },
+                  itemBuilder: (ctx) => [
+                    if (onDelete != null)
+                      PopupMenuItem<String>(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(Icons.delete_outline_rounded,
+                                size: 18, color: Colors.red.shade400),
+                            const SizedBox(width: 8),
+                            Text(
+                              'حذف المنشور',
+                              style: GoogleFonts.cairo(
+                                fontSize: 13,
+                                color: Colors.red.shade400,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (onReport != null)
+                      PopupMenuItem<String>(
+                        value: 'report',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.flag_outlined,
+                                size: 18, color: Colors.amber),
+                            const SizedBox(width: 8),
+                            Text(
+                              'إبلاغ عن محتوى',
+                              style: GoogleFonts.cairo(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            post.content,
+            style: GoogleFonts.cairo(
+              fontSize: 14.5,
+              height: 1.75,
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.93)
+                  : const Color(0xFF1E293B),
+            ),
+          ),
+          if (showStatusBadge &&
+              post.status == CommunityPostStatus.rejected &&
+              (post.rejectionReason ?? '').trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: isDark ? 0.14 : 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Colors.red.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                'سبب الرفض: ${post.rejectionReason}',
+                style: GoogleFonts.cairo(
+                  fontSize: 11.5,
+                  color: isDark ? Colors.red.shade200 : Colors.red.shade800,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Divider(
+            height: 1,
+            color: _gold.withValues(alpha: isDark ? 0.18 : 0.25),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              InkWell(
+                onTap: post.status == CommunityPostStatus.approved
+                    ? () {
+                        HapticFeedback.selectionClick();
+                        onToggleLike();
+                      }
+                    : null,
+                borderRadius: BorderRadius.circular(14),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: post.isLikedByMe
+                        ? const Color(0xFFE11D48).withValues(alpha: 0.14)
+                        : (isDark
+                            ? Colors.white.withValues(alpha: 0.05)
+                            : const Color(0xFFF1F5F9)),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: post.isLikedByMe
+                          ? const Color(0xFFE11D48).withValues(alpha: 0.5)
+                          : Colors.transparent,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AnimatedScale(
+                        scale: post.isLikedByMe ? 1.15 : 1.0,
+                        duration: const Duration(milliseconds: 180),
+                        child: Icon(
+                          post.isLikedByMe
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          size: 18,
+                          color: post.isLikedByMe
+                              ? const Color(0xFFE11D48)
+                              : textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        QuranTextFormatter.toArabicDigits(
+                          post.likesCount.toString(),
+                        ),
+                        style: GoogleFonts.cairo(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: post.isLikedByMe
+                              ? const Color(0xFFE11D48)
+                              : textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'إعجاب',
+                        style: GoogleFonts.cairo(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: post.isLikedByMe
+                              ? const Color(0xFFE11D48)
+                              : textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Spacer(),
+              if (showStatusBadge && post.status == CommunityPostStatus.pending)
+                Text(
+                  'بانتظار الموافقة',
+                  style: GoogleFonts.cairo(
+                    fontSize: 11,
+                    color: isDark ? Colors.amber.shade200 : Colors.amber.shade800,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExpiryChip(bool isDark, Color textMuted) {
+    final daysAr =
+        QuranTextFormatter.toArabicDigits(post.daysRemaining.toString());
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: _gold.withValues(alpha: isDark ? 0.12 : 0.12),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        'متبقي $daysAr ي',
+        style: GoogleFonts.cairo(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: isDark ? _goldLight : const Color(0xFF92400E),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBadge(bool isDark) {
+    final (label, color) = switch (post.status) {
+      CommunityPostStatus.approved => (
+          'منشور • متبقي ${QuranTextFormatter.toArabicDigits(post.daysRemaining.toString())} ي',
+          const Color(0xFF10B981),
+        ),
+      CommunityPostStatus.rejected => (
+          'مرفوض',
+          Colors.red.shade400,
+        ),
+      CommunityPostStatus.pending => (
+          'قيد المراجعة',
+          Colors.amber.shade700,
+        ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.2 : 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Text(
+        label,
+        style: GoogleFonts.cairo(
+          fontSize: 10.5,
+          fontWeight: FontWeight.bold,
+          color: color,
+        ),
+      ),
+    );
+  }
+}

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -5,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
+import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
 import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
@@ -22,6 +25,7 @@ import '../../athkar/screens/athkar_details_screen.dart';
 import '../../athkar/screens/prophet_prayers_screen.dart';
 import '../../athkar/screens/qiyam_layl_screen.dart';
 import '../../athkar/screens/surah_kahf_screen.dart';
+import '../../community/screens/community_posts_screen.dart';
 import '../../happiness_jar/screens/happiness_jar_screen.dart';
 import '../../prayers/screens/prayer_details_screen.dart';
 import '../../quran/data/quran_data.dart';
@@ -71,6 +75,9 @@ class _TasksScreenState extends State<TasksScreen>
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      const MethodChannel('religious_tasks_app/native_adhan')
+          .invokeMethod<void>('hideNativeSplash')
+          .catchError((_) {});
       SystemNavigator.setFrameworkHandlesBack(true);
       _runStartupChecks();
     });
@@ -222,8 +229,10 @@ class _TasksScreenState extends State<TasksScreen>
           SystemNavigator.setFrameworkHandlesBack(true);
         }
       });
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+    } else if (state == AppLifecycleState.paused) {
+      _lastBackPressTime = null;
+      unawaited(BackupService.syncIfAutoEnabled());
+    } else if (state == AppLifecycleState.inactive) {
       _lastBackPressTime = null;
     }
   }
@@ -687,7 +696,7 @@ class _TasksScreenState extends State<TasksScreen>
                   _currentTabIndexNotifier.value = index;
                 },
                 children: [
-                  for (int tabIdx = 0; tabIdx < 4; tabIdx++)
+                  for (int tabIdx = 0; tabIdx < 5; tabIdx++)
                     _KeepAliveTabPage(
                       key: ValueKey<int>(tabIdx),
                       child: RepaintBoundary(
@@ -734,6 +743,9 @@ class _TasksScreenState extends State<TasksScreen>
       );
     }
     if (tabIndex == 3) {
+      return const CommunityPostsScreen(embedded: true);
+    }
+    if (tabIndex == 4) {
       return StatisticsScreen(
         morningStreak: vm.morningStreak,
         eveningStreak: vm.eveningStreak,
@@ -911,6 +923,7 @@ class _TasksScreenState extends State<TasksScreen>
       (label: 'الرئيسية', icon: Icons.home_rounded),
       (label: 'العبادات', icon: Icons.task_alt_rounded),
       (label: 'الخدمات', icon: Icons.grid_view_rounded),
+      (label: 'خواطر الخير', icon: Icons.volunteer_activism_rounded),
       (label: 'إحصائياتي', icon: Icons.bar_chart_rounded),
     ];
 
@@ -938,7 +951,7 @@ class _TasksScreenState extends State<TasksScreen>
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           child: ValueListenableBuilder<int>(
             valueListenable: _currentTabIndexNotifier,
             builder: (context, currentTab, _) {
@@ -958,9 +971,9 @@ class _TasksScreenState extends State<TasksScreen>
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 240),
                         curve: Curves.easeOutCubic,
-                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
                         padding: const EdgeInsets.symmetric(
-                            vertical: 8, horizontal: 6),
+                            vertical: 8, horizontal: 3),
                         decoration: BoxDecoration(
                           gradient: selected
                               ? const LinearGradient(

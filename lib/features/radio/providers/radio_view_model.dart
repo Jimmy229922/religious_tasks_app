@@ -36,7 +36,13 @@ class RadioViewModel extends ChangeNotifier {
 
   RadioViewModel() {
     _loadPrefs();
+    unawaited(_initPlayerListeners());
+  }
+
+  Future<void> _initPlayerListeners() async {
     try {
+      await RadioService.ensureBackgroundConfigured();
+      if (_isDisposed) return;
       _playerStateSubscription =
           _radioService.player.playerStateStream.listen((state) {
         final generation = ++_overlayGeneration;

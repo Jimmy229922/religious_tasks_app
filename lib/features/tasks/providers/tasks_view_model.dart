@@ -368,7 +368,7 @@ class TasksViewModel extends ChangeNotifier {
 
   TasksViewModel() {
     _initTasks();
-    _initLocationAndPrayers();
+    _initLocationAndPrayers(deferNotificationSchedule: true);
     _loadQuranProgress();
     _loadBadges();
     _loadTotalDhikr();
@@ -771,7 +771,10 @@ class TasksViewModel extends ChangeNotifier {
     await _storage.setString(_tasksKey, jsonEncode(tasksJson));
   }
 
-  Future<void> _initLocationAndPrayers({bool requestPermission = false}) async {
+  Future<void> _initLocationAndPrayers({
+    bool requestPermission = false,
+    bool deferNotificationSchedule = false,
+  }) async {
     // 1. Try to load cached location first for instant UI
     final savedLat = _storage.getString(_latKey);
     final savedLng = _storage.getString(_lngKey);
@@ -827,6 +830,7 @@ class TasksViewModel extends ChangeNotifier {
         useSavedMetadataOnly:
             !movedSignificantly && hasSavedMethod && hasSavedLocName,
         scheduleNotifications: true,
+        deferNotificationSchedule: deferNotificationSchedule,
       );
     } else if (!hasCachedCoords) {
       _locationName = result.message.isNotEmpty
@@ -845,12 +849,12 @@ class TasksViewModel extends ChangeNotifier {
           ),
           params,
         );
-        unawaited(
-          _notificationService.schedulePrayerNotifications(
-            today: _prayerTimes!,
-            tomorrow: _tomorrowPrayerTimes!,
-            afterTomorrow: afterTomorrowTimes,
-          ),
+        await _dispatchPrayerNotificationSchedule(
+          today: _prayerTimes!,
+          tomorrow: _tomorrowPrayerTimes!,
+          afterTomorrow: afterTomorrowTimes,
+          defer: deferNotificationSchedule,
+          awaitImmediate: false,
         );
       }
     }
@@ -933,6 +937,7 @@ class TasksViewModel extends ChangeNotifier {
     Position position, {
     bool useSavedMetadataOnly = false,
     bool scheduleNotifications = true,
+    bool deferNotificationSchedule = false,
   }) async {
     final coordinates = Coordinates(position.latitude, position.longitude);
 
@@ -1037,12 +1042,45 @@ class TasksViewModel extends ChangeNotifier {
     }
 
     if (scheduleNotifications) {
-      await _notificationService.schedulePrayerNotifications(
+      await _dispatchPrayerNotificationSchedule(
         today: todayTimes,
         tomorrow: tomorrowTimes,
         afterTomorrow: afterTomorrowTimes,
+        defer: deferNotificationSchedule,
+        awaitImmediate: true,
       );
-      await _updatePrayerWidget();
+    }
+  }
+
+  Future<void> _dispatchPrayerNotificationSchedule({
+    required PrayerTimes today,
+    required PrayerTimes tomorrow,
+    required PrayerTimes afterTomorrow,
+    required bool defer,
+    required bool awaitImmediate,
+  }) async {
+    if (defer) {
+      Future<void>.delayed(const Duration(seconds: 2), () {
+        if (_isDisposed) return;
+        unawaited(
+          _notificationService.schedulePrayerNotifications(
+            today: today,
+            tomorrow: tomorrow,
+            afterTomorrow: afterTomorrow,
+          ),
+        );
+      });
+      return;
+    }
+    final future = _notificationService.schedulePrayerNotifications(
+      today: today,
+      tomorrow: tomorrow,
+      afterTomorrow: afterTomorrow,
+    );
+    if (awaitImmediate) {
+      await future;
+    } else {
+      unawaited(future);
     }
   }
 

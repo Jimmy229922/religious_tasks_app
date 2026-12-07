@@ -14,12 +14,16 @@ class BackupService {
   static const String _lastBackupTimeKey = 'last_cloud_backup_time';
   static const String _autoSyncEnabledKey = 'auto_cloud_sync_enabled';
   static const int _maxBackupBytes = 512 * 1024;
-  static const String _googleWebClientId =
-      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
+  static const String _googleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+    defaultValue:
+        '84728157458-of471dh59h2922nlcltndchoniqfvvr8.apps.googleusercontent.com',
+  );
 
   static const Set<String> _allowedBackupKeys = {
     'app_theme_mode_v1',
     'app_theme_mode',
+    'quran_theme_mode_v1',
     'app_accent_color_v1',
     'app_text_scale_v1',
     'app_oled_black_v1',
@@ -27,6 +31,15 @@ class BackupService {
     'khatmah_target_days',
     'khatmah_start_page',
     'khatmah_start_date',
+    'khatmah_daily_pages_v1',
+    'khatmah_completed_history_v1',
+    'khatmah_reminder_enabled_v1',
+    'khatmah_reminder_hour_v1',
+    'khatmah_reminder_minute_v1',
+    'khatmah_saved_page_v1',
+    'khatmah_last_read_page_v1',
+    'khatmah_saved_surah_number_v1',
+    'khatmah_saved_surah_name_v1',
     'athkar_morning_done_dates',
     'athkar_evening_done_dates',
     'athkar_morning_date',
@@ -36,17 +49,49 @@ class BackupService {
     'athkar_sleep_date',
     'athkar_sleep_progress',
     'athkar_font_scale',
+    'custom_user_athkar_v1',
     'last_opened_date_v2',
     'saved_tasks_v2',
     'athkar_streaks_v1',
     'earned_badges_v1',
     'total_dhikr_count_v1',
+    'gratitude_count_v1',
     'quran_last_surah',
     'quran_last_ayah',
+    'quran_last_surah_number',
+    'quran_last_page',
+    'quran_last_verse_text',
+    'last_read_page_number',
+    'last_read_surah_number',
+    'last_read_surah_name',
+    'quran_page_bookmark_number',
+    'quran_page_bookmark_surah_name',
+    'quran_page_bookmark_surah_number',
+    'quran_verse_bookmark_page',
+    'quran_verse_bookmark_verse',
+    'quran_verse_bookmark_surah_name',
+    'quran_verse_bookmark_surah_number',
+    'quran_global_bookmark_page',
+    'quran_global_bookmark_verse',
+    'quran_global_bookmark_surah_name',
+    'quran_global_bookmark_surah_number',
+    'quran_global_bookmark_snippet',
+    'quran_global_bookmark_full_text',
+    'quran_global_bookmark_type',
+    'kahf_page_bookmark_number',
+    'kahf_verse_bookmark_page',
+    'kahf_verse_bookmark_verse',
+    'kahf_bookmark_page',
+    'kahf_bookmark_verse',
+    'kahf_bookmark_snippet',
+    'kahf_bookmark_type',
+    'friday_kahf_dismissed_date_v1',
     'prophet_prayer_counter',
     'custom_tasbeeh_athkar',
     'total_tasbeeh_count_v1',
     'favorite_radio_stations',
+    'recent_radio_stations_v1',
+    'radio_volume_v1',
     'calculation_method',
     'adhan_sound_type_v1',
     'hourly_dhikr_enabled_v1',
@@ -59,17 +104,24 @@ class BackupService {
     'salawat_interval_minutes_v1',
     'stop_adhan_on_volume_btn_v1',
     'stop_salawat_on_volume_btn_v1',
+    'pre_adhan_reminder_minutes_v1',
+    'post_adhan_reminder_enabled_v1',
+    'post_adhan_reminder_minutes_v1',
     'happiness_jar_enabled_v1',
     'happiness_jar_hour_v1',
     'happiness_jar_minute_v1',
     'happiness_jar_favorites_v1',
     'user_custom_dhikrs_v1',
+    'dhikr_cycle_start_time',
+    'salawat_cycle_start_time',
+    'moazzen_setup_banner_dismissed',
   };
 
   static const Set<String> _allowedBackupKeyPrefixes = {
     'adhan_enabled_',
     'prayer_offset_',
     'saved_tasks_v2_last_date_',
+    'khatmah_prayer_checks_',
   };
 
   static final GoogleSignIn _googleSignIn = GoogleSignIn(
@@ -88,14 +140,18 @@ class BackupService {
   static Future<String?> getSavedGoogleAccount() async {
     final prefs = await SharedPreferences.getInstance();
     final savedEmail = prefs.getString(_googleAccountKey);
-    final user = Supabase.instance.client.auth.currentUser;
-    if (savedEmail == null ||
-        user == null ||
-        user.email == null ||
-        _normalizedEmail(savedEmail) != _normalizedEmail(user.email!)) {
+    if (savedEmail == null) return null;
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user == null ||
+          user.email == null ||
+          _normalizedEmail(savedEmail) != _normalizedEmail(user.email!)) {
+        return null;
+      }
+      return savedEmail;
+    } catch (_) {
       return null;
     }
-    return savedEmail;
   }
 
   // Save Gmail / Google account email
@@ -199,6 +255,25 @@ class BackupService {
   static Future<void> setAutoSyncEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_autoSyncEnabledKey, enabled);
+  }
+
+  static Future<void> syncIfAutoEnabled({
+    Duration minInterval = const Duration(minutes: 15),
+  }) async {
+    try {
+      if (!await isAutoSyncEnabled()) return;
+      final email = await getSavedGoogleAccount();
+      if (email == null) return;
+
+      final prefs = await SharedPreferences.getInstance();
+      final lastMillis = prefs.getInt(_lastBackupTimeKey) ?? 0;
+      if (lastMillis > 0 &&
+          DateTime.now().millisecondsSinceEpoch - lastMillis <
+              minInterval.inMilliseconds) {
+        return;
+      }
+      await uploadToCloud(email);
+    } catch (_) {}
   }
 
   // Generate complete JSON string of all app preferences and progress

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' as ui;
 import 'package:adhan/adhan.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +16,7 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/widgets/full_adhan_overlay_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/notifications/presentation/screens/notification_settings_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
@@ -119,6 +119,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String? _linkedGoogleEmail;
   String? _lastSyncTime;
+  bool _autoSyncEnabled = true;
+  bool _isCloudBusy = false;
 
   @override
   void initState() {
@@ -171,6 +173,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final packageInfo = await PackageInfo.fromPlatform();
     final email = await BackupService.getSavedGoogleAccount();
     final syncTime = await BackupService.getLastBackupFormattedTime();
+    final autoSync = await BackupService.isAutoSyncEnabled();
 
     if (!mounted) return;
 
@@ -189,6 +192,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _appVersion = packageInfo.version;
       _linkedGoogleEmail = email;
       _lastSyncTime = syncTime;
+      _autoSyncEnabled = autoSync;
       _isLoading = false;
     });
     if (widget.highlightMoazzen) {
@@ -702,34 +706,114 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _showGoogleCloudBackupDialog() async {
-    final email = await BackupService.selectGoogleAccount();
+  Future<void> _reloadAppAfterRestore() async {
+    try {
+      await Provider.of<ThemeProvider>(context, listen: false)
+          .reloadPreferences();
+    } catch (_) {}
     if (!mounted) return;
+    try {
+      await Future.wait([
+        Provider.of<TasksViewModel>(context, listen: false).refreshAll(),
+        Provider.of<AthkarViewModel>(context, listen: false).loadDailyData(),
+      ]);
+    } catch (_) {}
+    unawaited(AppNotificationService().syncRecurringSchedules());
+    if (mounted) {
+      await _loadSettings();
+    }
+  }
 
-    if (email == null) {
+  Future<void> _showGoogleCloudBackupDialog() async {
+    if (_isCloudBusy) return;
+    setState(() => _isCloudBusy = true);
+    try {
+      final email = await BackupService.selectGoogleAccount();
+      if (!mounted) return;
+
+      if (email == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'تعذر توثيق حساب Google. تحقق من الاتصال ثم حاول مجدداً.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final existingCloud = await BackupService.getCloudBackupMetadata(email);
+      if (!mounted) return;
+
+      if (existingCloud != null) {
+        final action = await showDialog<String>(
+          context: context,
+          builder: (ctx) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: const Text('تم العثور على نسخة احتياطية سابقة'),
+              content: Text(
+                'تم ربط حسابك ($email) ووجدنا نسخة محفوظة بتاريخ (${existingCloud['formattedDate']}).\n\nهل تريد استعادة جميع بياناتك وإعداداتك السابقة إلى هذا الهاتف؟',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'upload'),
+                  child: const Text('الاحتفاظ ببيانات هذا الجهاز'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, 'restore'),
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.teal),
+                  child: const Text(
+                    'استعادة بياناتي الآن',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        if (!mounted) return;
+        if (action == 'restore') {
+          final restored = await BackupService.restoreFromCloud(email);
+          if (restored && mounted) {
+            await _reloadAppAfterRestore();
+          } else {
+            await _loadSettings();
+          }
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  restored
+                      ? 'تم ربط الحساب واستعادة كل بياناتك بنجاح ☁️🎉'
+                      : 'تم ربط الحساب، لكن تعذر استعادة النسخة السحابية.',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+
+      final success = await BackupService.uploadToCloud(email);
+      await _loadSettings();
+      if (!mounted) return;
+
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'تعذر توثيق حساب Google. تحقق من إعداد تسجيل الدخول ثم حاول مجددًا.',
+            success
+                ? 'تم توثيق الحساب ورفع نسختك الاحتياطية بأمان ☁️✓'
+                : 'تم توثيق الحساب، لكن تعذر رفع النسخة الاحتياطية.',
           ),
         ),
       );
-      return;
+    } finally {
+      if (mounted) {
+        setState(() => _isCloudBusy = false);
+      }
     }
-
-    final success = await BackupService.uploadToCloud(email);
-    await _loadSettings();
-    if (!mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          success
-              ? 'تم توثيق الحساب ورفع النسخة الاحتياطية بأمان.'
-              : 'تم توثيق الحساب، لكن تعذر رفع النسخة الاحتياطية.',
-        ),
-      ),
-    );
   }
 
   Future<void> _deleteAuthenticatedCloudData() async {
@@ -3661,6 +3745,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // TAB 4: Account, Sync, Support & Updates
   Widget _buildAccountTab(bool isDark) {
+    final isLinked =
+        _linkedGoogleEmail != null && _linkedGoogleEmail!.isNotEmpty;
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.all(16.0),
@@ -3668,9 +3754,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _buildSectionHeader(
           Icons.cloud_sync_rounded,
           "النسخ الاحتياطي والمزامنة السحابية ☁️",
-          badgeText: "قريباً ⏳",
+          badgeText: isLinked ? "مفعّل ✓" : null,
         ),
-        _buildGlassmorphicCloudSection(isDark),
+        _buildGoogleAccountCard(isDark),
         const SizedBox(height: 20),
         _buildSectionHeader(Icons.support_agent_rounded, "تواصل معنا والدعم"),
         Card(
@@ -3780,417 +3866,610 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildGlassmorphicCloudSection(bool isDark) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: Stack(
-        children: [
-          IgnorePointer(
-            child: _buildGoogleAccountCard(isDark),
-          ),
-          Positioned.fill(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 4.5, sigmaY: 4.5),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? Colors.black.withValues(alpha: 0.45)
-                      : Colors.white.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: isDark
-                        ? Colors.white.withValues(alpha: 0.15)
-                        : Colors.teal.withValues(alpha: 0.25),
-                    width: 1.5,
-                  ),
-                ),
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 14),
-                    margin: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF1E293B).withValues(alpha: 0.9)
-                          : Colors.white.withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: Colors.teal.withValues(alpha: 0.5),
-                        width: 1.5,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.2),
-                          blurRadius: 15,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.amber.withValues(alpha: 0.2),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.lock_clock_rounded,
-                            color: Colors.amber,
-                            size: 24,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Flexible(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    "قريباً",
-                                    style: GoogleFonts.cairo(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
-                                      color: isDark
-                                          ? Colors.tealAccent
-                                          : Colors.teal.shade800,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.amber.shade700,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      "مغلق حالياً",
-                                      style: GoogleFonts.cairo(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                "خدمة المزامنة السحابية والنسخ الاحتياطي ستتوفر قريباً إن شاء الله",
-                                style: GoogleFonts.cairo(
-                                  fontSize: 11,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : Colors.grey.shade700,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildGoogleAccountCard(bool isDark) {
     final bool isLinked =
         _linkedGoogleEmail != null && _linkedGoogleEmail!.isNotEmpty;
+    const goldLight = Color(0xFFFDE68A);
+    final accentColor = isDark ? goldLight : _emerald;
+    final coveredSections = <(IconData, String)>[
+      (Icons.task_alt_rounded, 'المهام والصلوات'),
+      (Icons.auto_awesome_rounded, 'الأذكار والأوسمة'),
+      (Icons.menu_book_rounded, 'المصحف والختمة'),
+      (Icons.notifications_active_rounded, 'المؤذن والإعدادات'),
+      (Icons.volunteer_activism_rounded, 'خواطر الخير'),
+    ];
 
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F1D19) : Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.5 : 0.65),
+          width: 1.3,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (isDark ? Colors.black : _emerald)
+                .withValues(alpha: isDark ? 0.28 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(21),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: isLinked
-                        ? Colors.green.withValues(alpha: 0.15)
-                        : Colors.teal.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    isLinked
-                        ? Icons.check_circle_rounded
-                        : Icons.mark_email_read_rounded,
-                    color: isLinked ? Colors.green.shade700 : Colors.teal,
-                    size: 26,
-                  ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: isLinked
+                      ? (isDark
+                          ? const [Color(0xFF0B2920), Color(0xFF061712)]
+                          : [_emerald, _emeraldDark])
+                      : (isDark
+                          ? const [Color(0xFF1A2232), Color(0xFF101622)]
+                          : const [Color(0xFF1E293B), Color(0xFF0F172A)]),
+                  begin: Alignment.topRight,
+                  end: Alignment.bottomLeft,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              isLinked
-                                  ? "مرتبط بحساب Google"
-                                  : "غير مرتبط بحساب",
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isLinked
-                                    ? (isDark
-                                        ? Colors.greenAccent
-                                        : Colors.green.shade900)
-                                    : (isDark ? Colors.white : Colors.black87),
-                              ),
-                            ),
+                      Container(
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: _gold.withValues(alpha: 0.18),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _gold.withValues(alpha: 0.75),
                           ),
-                          if (isLinked) ...[
-                            const SizedBox(width: 6),
-                            const Icon(Icons.check_circle,
-                                size: 18, color: Colors.green),
-                          ],
-                        ],
+                        ),
+                        child: Icon(
+                          isLinked
+                              ? Icons.cloud_done_rounded
+                              : Icons.cloud_off_rounded,
+                          color: goldLight,
+                          size: 24,
+                        ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        isLinked
-                            ? _linkedGoogleEmail!
-                            : "ربط حسابك لمزامنة الأوسمة والختمة محلياً وسحابياً",
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? Colors.white60 : Colors.grey[700],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    isLinked
+                                        ? 'الحفظ السحابي مفعّل'
+                                        : 'المزامنة السحابية غير مفعّلة',
+                                    style: GoogleFonts.cairo(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isLinked
+                                        ? const Color(0xFF10B981)
+                                            .withValues(alpha: 0.24)
+                                        : Colors.white.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: isLinked
+                                          ? const Color(0xFF6EE7B7)
+                                              .withValues(alpha: 0.7)
+                                          : Colors.white24,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    isLinked ? 'متصل ✓' : 'غير مرتبط',
+                                    style: GoogleFonts.cairo(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: isLinked
+                                          ? const Color(0xFFA7F3D0)
+                                          : Colors.white70,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              isLinked
+                                  ? _linkedGoogleEmail!
+                                  : 'اربط حساب Google لحفظ بياناتك واستعادتها على أي جهاز',
+                              style: GoogleFonts.cairo(
+                                fontSize: 12,
+                                color: Colors.white.withValues(alpha: 0.85),
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
-            if (isLinked && _lastSyncTime != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: isDark ? Colors.white10 : Colors.teal.shade50,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.access_time_filled_rounded,
-                        size: 14, color: Colors.teal),
-                    const SizedBox(width: 6),
-                    Text(
-                      "آخر مزامنة ناجحة: $_lastSyncTime",
-                      style: const TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.bold),
+                  if (isLinked) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _gold.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.schedule_rounded,
+                            size: 15,
+                            color: goldLight,
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              _lastSyncTime != null
+                                  ? 'آخر مزامنة ناجحة: $_lastSyncTime'
+                                  : 'جاهز للمزامنة — اضغط حفظ لرفع نسختك الأولى',
+                              style: GoogleFonts.cairo(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white.withValues(alpha: 0.92),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      if (!isLinked) {
-                        _showGoogleCloudBackupDialog();
-                        return;
-                      }
-                      final success = await BackupService.uploadToCloud(
-                          _linkedGoogleEmail!);
-                      await _loadSettings();
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(success
-                                ? "تمت المزامنة ورفع البيانات بنجاح ☁️🎉"
-                                : "حدث خطأ أثناء المزامنة السحابية"),
-                          ),
-                        );
-                      }
-                    },
-                    icon: Icon(
-                      isLinked
-                          ? Icons.cloud_upload_rounded
-                          : Icons.add_link_rounded,
-                      color: Colors.white,
-                      size: 18,
-                    ),
-                    label: Text(
-                      isLinked ? "رفع ومزامنة الآن" : "ربط حساب Google",
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.teal,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-                if (isLinked) ...[
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final metadata =
-                          await BackupService.getCloudBackupMetadata(
-                              _linkedGoogleEmail!);
-                      if (!mounted) return;
-
-                      if (metadata == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                              content: Text(
-                                  "لم نجد أي نسخة احتياطية سحابية لهذا الحساب")),
-                        );
-                        return;
-                      }
-
-                      final confirm = await showDialog<bool>(
-                        context: context,
-                        builder: (c) => AlertDialog(
-                          title: const Text("تأكيد استعادة النسخة السحابية"),
-                          content: Text(
-                            "وجدت نسخة احتياطية سحابية بتاريخ (${metadata['formattedDate']}).\nهل تريد دمج مفاتيحها المعتمدة مع بيانات التطبيق الحالية؟",
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(c, false),
-                              child: const Text("إلغاء"),
-                            ),
-                            ElevatedButton(
-                              onPressed: () => Navigator.pop(c, true),
-                              style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.teal),
-                              child: const Text("تأكيد الاستعادة"),
-                            ),
-                          ],
-                        ),
-                      );
-
-                      if (confirm == true && mounted) {
-                        final success = await BackupService.restoreFromCloud(
-                            _linkedGoogleEmail!);
-                        await _loadSettings();
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(success
-                                  ? "تم دمج النسخة السحابية. أعد فتح التطبيق لتحديث جميع الشاشات."
-                                  : "حدث خطأ أثناء استعادة النسخة"),
-                            ),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.cloud_download_rounded, size: 18),
-                    label:
-                        const Text("استعادة", style: TextStyle(fontSize: 13)),
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                      padding: const EdgeInsets.symmetric(
-                          vertical: 12, horizontal: 12),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    icon: Icon(Icons.no_accounts_rounded,
-                        color: Colors.red.shade600),
-                    tooltip: "إلغاء ربط الحساب",
-                    onPressed: () async {
-                      final confirm = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text("تأكيد إلغاء ربط الحساب"),
-                          content: Text(
-                            "هل أنت متأكد من إلغاء ربط حساب Google ($_linkedGoogleEmail)؟\n\nتنبيه: لن تُحذف بياناتك المحلية، لكن ستتوقف المزامنة السحابية لهذا الحساب.",
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text("تراجع"),
-                            ),
-                            ElevatedButton(
-                              onPressed: () => Navigator.pop(ctx, true),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.red.shade600,
-                              ),
-                              child: const Text("إلغاء الربط",
-                                  style: TextStyle(color: Colors.white)),
-                            ),
-                          ],
-                        ),
-                      );
-
-                      if (confirm == true && mounted) {
-                        await BackupService.unlinkGoogleAccount();
-                        await _loadSettings();
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text("تم إلغاء ربط الحساب بنجاح")),
-                          );
-                        }
-                      }
-                    },
-                  ),
                 ],
-              ],
-            ),
-            if (isLinked) ...[
-              const SizedBox(height: 8),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: TextButton.icon(
-                  onPressed: _deleteAuthenticatedCloudData,
-                  icon: const Icon(Icons.delete_forever_rounded),
-                  label: const Text('حذف بياناتي السحابية'),
-                  style: TextButton.styleFrom(foregroundColor: Colors.red),
-                ),
               ),
-            ],
-            const Divider(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: TextButton.icon(
-                    onPressed: () async {
-                      await BackupService.shareBackupFile();
-                    },
-                    icon: const Icon(Icons.folder_zip_rounded,
-                        size: 18, color: Colors.blue),
-                    label: const Text("تصدير ملف (جوجل درايف / الملفات 📁)",
-                        style: TextStyle(fontSize: 12)),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'البيانات المشمولة في النسخ الاحتياطي:',
+                    style: GoogleFonts.cairo(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? goldLight : _emeraldDark,
+                    ),
                   ),
-                ),
-                TextButton.icon(
-                  onPressed: _showRestoreDialog,
-                  icon: const Icon(Icons.text_snippet_rounded,
-                      size: 18, color: Colors.amber),
-                  label: const Text("نص 📝", style: TextStyle(fontSize: 12)),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: coveredSections.map((item) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : _emerald.withValues(alpha: 0.07),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: _gold.withValues(alpha: isDark ? 0.25 : 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(item.$1, size: 13.5, color: accentColor),
+                            const SizedBox(width: 5),
+                            Text(
+                              item.$2,
+                              style: GoogleFonts.cairo(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.88)
+                                    : const Color(0xFF1E293B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _isCloudBusy
+                              ? null
+                              : () async {
+                                  if (!isLinked) {
+                                    await _showGoogleCloudBackupDialog();
+                                    return;
+                                  }
+                                  setState(() => _isCloudBusy = true);
+                                  try {
+                                    final success =
+                                        await BackupService.uploadToCloud(
+                                            _linkedGoogleEmail!);
+                                    await _loadSettings();
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(success
+                                              ? "تمت مزامنة ورفع كل بياناتك بنجاح ☁️🎉"
+                                              : "حدث خطأ أثناء المزامنة السحابية"),
+                                        ),
+                                      );
+                                    }
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() => _isCloudBusy = false);
+                                    }
+                                  }
+                                },
+                          icon: _isCloudBusy
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  isLinked
+                                      ? Icons.cloud_upload_rounded
+                                      : Icons.login_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                          label: Text(
+                            _isCloudBusy
+                                ? "جاري التنفيذ..."
+                                : (isLinked
+                                    ? "حفظ ومزامنة الآن"
+                                    : "ربط حساب Google"),
+                            style: GoogleFonts.cairo(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _emerald,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                        ),
+                      ),
+                      if (isLinked) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _isCloudBusy
+                              ? null
+                              : () async {
+                                  final metadata = await BackupService
+                                      .getCloudBackupMetadata(
+                                          _linkedGoogleEmail!);
+                                  if (!mounted) return;
+
+                                  if (metadata == null) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                          content: Text(
+                                              "لم نجد أي نسخة احتياطية سحابية لهذا الحساب")),
+                                    );
+                                    return;
+                                  }
+
+                                  final confirm = await showDialog<bool>(
+                                    context: context,
+                                    builder: (c) => AlertDialog(
+                                      title: const Text(
+                                          "تأكيد استعادة النسخة السحابية"),
+                                      content: Text(
+                                        "وجدت نسخة احتياطية سحابية بتاريخ (${metadata['formattedDate']}).\nهل تريد استعادة جميع بياناتك وإعداداتك الآن؟",
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(c, false),
+                                          child: const Text("إلغاء"),
+                                        ),
+                                        ElevatedButton(
+                                          onPressed: () =>
+                                              Navigator.pop(c, true),
+                                          style: ElevatedButton.styleFrom(
+                                              backgroundColor: _emerald),
+                                          child: const Text("تأكيد الاستعادة",
+                                              style: TextStyle(
+                                                  color: Colors.white)),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+
+                                  if (confirm == true && mounted) {
+                                    setState(() => _isCloudBusy = true);
+                                    try {
+                                      final success = await BackupService
+                                          .restoreFromCloud(
+                                              _linkedGoogleEmail!);
+                                      if (success && mounted) {
+                                        await _reloadAppAfterRestore();
+                                      } else {
+                                        await _loadSettings();
+                                      }
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(success
+                                                ? "تم استعادة جميع بياناتك وإعداداتك بنجاح ✓"
+                                                : "حدث خطأ أثناء استعادة النسخة"),
+                                          ),
+                                        );
+                                      }
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() => _isCloudBusy = false);
+                                      }
+                                    }
+                                  }
+                                },
+                          icon: Icon(
+                            Icons.cloud_download_rounded,
+                            size: 18,
+                            color: accentColor,
+                          ),
+                          label: Text(
+                            "استعادة",
+                            style: GoogleFonts.cairo(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: accentColor,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: BorderSide(
+                              color: _gold.withValues(alpha: 0.65),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 12,
+                              horizontal: 14,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (isLinked) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.04)
+                            : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _gold.withValues(alpha: isDark ? 0.22 : 0.3),
+                        ),
+                      ),
+                      child: SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _autoSyncEnabled,
+                        activeTrackColor: _emerald,
+                        title: Text(
+                          'مزامنة تلقائية لحفظ التقدم',
+                          style: GoogleFonts.cairo(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'يحفظ مهامك وختمتك وأذكارك وإعداداتك سحابياً عند الخروج من التطبيق لتستعيدها على أي هاتف',
+                          style: GoogleFonts.cairo(
+                            fontSize: 11,
+                            height: 1.45,
+                            color: isDark ? Colors.white60 : Colors.grey[700],
+                          ),
+                        ),
+                        onChanged: (val) async {
+                          setState(() => _autoSyncEnabled = val);
+                          await BackupService.setAutoSyncEnabled(val);
+                          if (val) {
+                            unawaited(BackupService.syncIfAutoEnabled(
+                                minInterval: Duration.zero));
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Divider(
+                    height: 1,
+                    color: _gold.withValues(alpha: isDark ? 0.2 : 0.28),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await BackupService.shareBackupFile();
+                          },
+                          icon: Icon(
+                            Icons.folder_zip_rounded,
+                            size: 17,
+                            color: isDark
+                                ? const Color(0xFF93C5FD)
+                                : Colors.blue.shade700,
+                          ),
+                          label: Text(
+                            "تصدير ملف",
+                            style: GoogleFonts.cairo(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            side: BorderSide(
+                              color: Colors.grey.withValues(alpha: 0.3),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _showRestoreDialog,
+                          icon: Icon(
+                            Icons.text_snippet_rounded,
+                            size: 17,
+                            color: isDark ? goldLight : Colors.amber.shade800,
+                          ),
+                          label: Text(
+                            "استعادة بنص",
+                            style: GoogleFonts.cairo(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            side: BorderSide(
+                              color: Colors.grey.withValues(alpha: 0.3),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (isLinked) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () async {
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text("تأكيد إلغاء ربط الحساب"),
+                                content: Text(
+                                  "هل أنت متأكد من إلغاء ربط حساب Google ($_linkedGoogleEmail)؟\n\nتنبيه: لن تُحذف بياناتك المحلية، لكن ستتوقف المزامنة السحابية لهذا الحساب.",
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text("تراجع"),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.red.shade600,
+                                    ),
+                                    child: const Text("إلغاء الربط",
+                                        style: TextStyle(color: Colors.white)),
+                                  ),
+                                ],
+                              ),
+                            );
+
+                            if (confirm == true && mounted) {
+                              await BackupService.unlinkGoogleAccount();
+                              await _loadSettings();
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content:
+                                          Text("تم إلغاء ربط الحساب بنجاح")),
+                                );
+                              }
+                            }
+                          },
+                          icon: Icon(
+                            Icons.no_accounts_rounded,
+                            size: 17,
+                            color: Colors.red.shade400,
+                          ),
+                          label: Text(
+                            'إلغاء ربط الحساب',
+                            style: GoogleFonts.cairo(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.red.shade400,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _deleteAuthenticatedCloudData,
+                          icon: Icon(
+                            Icons.delete_forever_rounded,
+                            size: 17,
+                            color: Colors.red.shade400,
+                          ),
+                          label: Text(
+                            'حذف بياناتي السحابية',
+                            style: GoogleFonts.cairo(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.red.shade400,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),
