@@ -1,22 +1,74 @@
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:in_app_update/in_app_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppUpdateService {
   static const String githubUser = "jimmy229922";
   static const String githubRepo = "religious_tasks_app";
-  static const String? githubToken =
-      null; // Add your token here if repo is private
+  static const String? githubToken = null;
+  static const String snoozedDateKey = 'update_notice_snoozed_date_v1';
+
+  static String todayDateKey([DateTime? now]) {
+    final dt = now ?? DateTime.now();
+    final month = dt.month.toString().padLeft(2, '0');
+    final day = dt.day.toString().padLeft(2, '0');
+    return '${dt.year}-$month-$day';
+  }
+
+  static bool shouldShowUpdateDialog(
+    SharedPreferences prefs, {
+    DateTime? now,
+  }) {
+    final snoozedDate = prefs.getString(snoozedDateKey);
+    return snoozedDate != todayDateKey(now);
+  }
+
+  static Future<void> snoozeUntilTomorrow(
+    SharedPreferences prefs, {
+    DateTime? now,
+  }) async {
+    await prefs.setString(snoozedDateKey, todayDateKey(now));
+  }
+
+  static Future<void> clearSnooze(SharedPreferences prefs) async {
+    await prefs.remove(snoozedDateKey);
+  }
 
   static Future<Map<String, dynamic>?> checkForUpdate() async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final info = await InAppUpdate.checkForUpdate();
+        if (info.updateAvailability == UpdateAvailability.updateAvailable) {
+          final packageInfo = await PackageInfo.fromPlatform();
+          final currentBuild = int.tryParse(packageInfo.buildNumber) ?? 0;
+          final availableCode = info.availableVersionCode ?? (currentBuild + 1);
+          if (availableCode > currentBuild) {
+            return <String, dynamic>{
+              'version': '',
+              'buildNumber': availableCode,
+              'releaseNotes': null,
+              'source': 'play_store',
+            };
+          }
+        }
+      } catch (e) {
+        debugPrint('Play Store InAppUpdate check skipped: $e');
+      }
+    }
+
     try {
       final packageInfo = await PackageInfo.fromPlatform();
       final currentVersion = packageInfo.version;
       final currentBuildNumber = int.tryParse(packageInfo.buildNumber) ?? 0;
 
       final url = Uri.parse(
-          'https://api.github.com/repos/$githubUser/$githubRepo/releases/latest');
+        'https://api.github.com/repos/$githubUser/$githubRepo/releases/latest',
+      );
       final headers = {
         'Accept': 'application/vnd.github.v3+json',
         if (githubToken != null) 'Authorization': 'token $githubToken',
@@ -31,17 +83,10 @@ class AppUpdateService {
         if (data is! Map || data['tag_name'] is! String) return null;
         final latestTag = data['tag_name'] as String;
 
-        debugPrint(
-            'Checking update: Current Build $currentBuildNumber, Current Version $currentVersion');
-        debugPrint('Checking update: Latest Tag from GitHub: $latestTag');
-
         final parts = latestTag.replaceAll('v', '').split('+');
         final latestVersion = parts[0];
         final latestBuildNumber =
             parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
-
-        debugPrint(
-            'Checking update: Parsed Latest Version: $latestVersion, Build: $latestBuildNumber');
 
         if (isUpdateAvailable(
           latestVersion: latestVersion,
@@ -49,11 +94,11 @@ class AppUpdateService {
           currentVersion: currentVersion,
           currentBuildNumber: currentBuildNumber,
         )) {
-          debugPrint('Checking update: Update FOUND!');
-          return {
+          return <String, dynamic>{
             'version': latestVersion,
             'buildNumber': latestBuildNumber,
             'releaseNotes': data['body'],
+            'source': 'github',
           };
         }
       }

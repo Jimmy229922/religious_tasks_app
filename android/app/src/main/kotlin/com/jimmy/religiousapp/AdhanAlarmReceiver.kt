@@ -8,6 +8,7 @@ import android.util.Log
 
 class AdhanAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        requestWidgetUpdate(context, PrayerWidgetProvider::class.java)
         val prayerKey = intent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_KEY) ?: "fajr"
         val prayerName = intent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME) ?: "الصلاة"
         val soundType = intent.getIntExtra(AdhanPlaybackService.EXTRA_SOUND_TYPE, 0)

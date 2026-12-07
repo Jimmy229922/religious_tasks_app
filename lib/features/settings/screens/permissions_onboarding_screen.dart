@@ -401,6 +401,11 @@ class _PermissionsOnboardingScreenState
                                 totalCount: totalCount,
                                 essentialGranted: essentialGranted,
                               ),
+                              const SizedBox(height: 12),
+                              _buildMoazzenTipCard(
+                                isDark: isDark,
+                                accent: accent,
+                              ),
                               const SizedBox(height: 18),
                               _buildSectionTitle(
                                 isDark: isDark,
@@ -669,6 +674,69 @@ class _PermissionsOnboardingScreenState
               valueColor: AlwaysStoppedAnimation<Color>(
                 essentialGranted ? const Color(0xFF10B981) : _gold,
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMoazzenTipCard({
+    required bool isDark,
+    required Color accent,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1A2228) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.55 : 0.7),
+          width: 1.2,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: _gold.withValues(alpha: isDark ? 0.2 : 0.18),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.record_voice_over_rounded,
+              size: 20,
+              color: isDark ? _goldLight : const Color(0xFF92400E),
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ملاحظة هامة: اختر صوت الشيخ للأذان',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? _goldLight : const Color(0xFF78350F),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'الوضع الافتراضي للأذان الآن هو صوت الجهاز العادي؛ لتفعيل الأذان بصوت الشيخ المفضل لك، افتح «الإعدادات ← صوت الأذان واختيار الشيخ» أول ما تدخل التطبيق.',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 11.8,
+                    height: 1.5,
+                    color: isDark
+                        ? const Color(0xFFE2E8F0)
+                        : const Color(0xFF78350F),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

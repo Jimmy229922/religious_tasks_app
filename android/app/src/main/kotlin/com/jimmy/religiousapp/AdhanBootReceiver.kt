@@ -15,6 +15,7 @@ class AdhanBootReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             NativeAdhanScheduler.reschedulePersistedAlarms(context)
+            refreshAllHomeWidgets(context)
         }
     }
 }

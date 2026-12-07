@@ -8,6 +8,10 @@ import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
 import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
+import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
+import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
+import 'package:religious_tasks_app/shared/services/updates/update_view_model.dart';
+import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
 import '../models/task_item.dart';
 import '../providers/tasks_view_model.dart';
 import '../widgets/daily_inspiration_card.dart';
@@ -20,7 +24,11 @@ import '../../athkar/screens/qiyam_layl_screen.dart';
 import '../../athkar/screens/surah_kahf_screen.dart';
 import '../../happiness_jar/screens/happiness_jar_screen.dart';
 import '../../prayers/screens/prayer_details_screen.dart';
+import '../../quran/data/quran_data.dart';
+import '../../quran/data/quran_page_mapping.dart';
 import '../../quran/screens/khatmah_screen.dart';
+import '../../quran/screens/quran_surah_reader_screen.dart';
+import '../../quran/services/khatmah_planner_service.dart';
 import '../../settings/screens/settings_screen.dart';
 import '../../statistics/screens/statistics_screen.dart';
 import '../../tasbeeh/screens/custom_tasbeeh_screen.dart';
@@ -37,8 +45,10 @@ class TasksScreen extends StatefulWidget {
 class _TasksScreenState extends State<TasksScreen>
     with WidgetsBindingObserver {
   static const double _maxContentWidth = 1040.0;
+  static const String _moazzenTipDismissedKey = 'moazzen_setup_banner_dismissed';
 
   bool _showRemainingSunnahOnly = false;
+  bool _showMoazzenSetupBanner = false;
   final ValueNotifier<int> _currentTabIndexNotifier = ValueNotifier<int>(0);
   int? _programmaticTargetTab;
   late final PageController _tabPageController;
@@ -51,10 +61,145 @@ class _TasksScreenState extends State<TasksScreen>
     _tabPageController =
         PageController(initialPage: _currentTabIndexNotifier.value);
     WidgetsBinding.instance.addObserver(this);
+    const MethodChannel('religious_tasks_app/native_adhan')
+        .setMethodCallHandler((call) async {
+      if (call.method == 'openWidgetTarget') {
+        final target = call.arguments as String?;
+        if (target != null && mounted) {
+          _handleWidgetLaunchTarget(target);
+        }
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemNavigator.setFrameworkHandlesBack(true);
-      _checkFridaySurahKahfReminder();
+      _runStartupChecks();
     });
+  }
+
+  Future<void> _runStartupChecks() async {
+    await _checkFridaySurahKahfReminder();
+    if (!mounted) return;
+    await _checkInitialWidgetTarget();
+    if (!mounted) return;
+    await _refreshMoazzenSetupBanner();
+    if (!mounted) return;
+    await _checkAndShowAppUpdateNotice();
+  }
+
+  Future<void> _checkAndShowAppUpdateNotice() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final updateInfo = await AppUpdateService.checkForUpdate();
+      if (!mounted) return;
+      if (updateInfo == null) {
+        await AppUpdateService.clearSnooze(prefs);
+        return;
+      }
+      try {
+        Provider.of<UpdateViewModel>(context, listen: false)
+            .setUpdateInfo(updateInfo);
+      } catch (_) {}
+      if (!AppUpdateService.shouldShowUpdateDialog(prefs)) return;
+      if (!mounted) return;
+      await showAppUpdateNoticeDialog(
+        context,
+        updateInfo: updateInfo,
+        prefs: prefs,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _refreshMoazzenSetupBanner() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final dismissed = prefs.getBool(_moazzenTipDismissedKey) ?? false;
+      if (dismissed) {
+        if (mounted && _showMoazzenSetupBanner) {
+          setState(() => _showMoazzenSetupBanner = false);
+        }
+        return;
+      }
+      final notifPrefs = await NotificationPreferencesService().load();
+      final shouldShow = notifPrefs.selectedMoazzenId == 'system';
+      if (mounted && shouldShow != _showMoazzenSetupBanner) {
+        setState(() => _showMoazzenSetupBanner = shouldShow);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _dismissMoazzenSetupBanner() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_moazzenTipDismissedKey, true);
+    } catch (_) {}
+    if (mounted) {
+      setState(() => _showMoazzenSetupBanner = false);
+    }
+  }
+
+  Future<void> _openSettingsForMoazzen({bool highlightMoazzen = true}) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(highlightMoazzen: highlightMoazzen),
+      ),
+    );
+    if (mounted) {
+      await _refreshMoazzenSetupBanner();
+    }
+  }
+
+  Future<void> _checkInitialWidgetTarget() async {
+    try {
+      const channel = MethodChannel('religious_tasks_app/native_adhan');
+      final target =
+          await channel.invokeMethod<String>('getInitialWidgetTarget');
+      if (target != null && target.isNotEmpty && mounted) {
+        await _handleWidgetLaunchTarget(target);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _handleWidgetLaunchTarget(String target) async {
+    if (!mounted) return;
+    final vm = Provider.of<TasksViewModel>(context, listen: false);
+    if (target == 'quran_wird') {
+      final plan = await KhatmahPlannerService.loadPlan();
+      final khatmahPos = await KhatmahPlannerService.loadKhatmahPosition(
+        fallbackStartPage: plan?.startPage ?? 1,
+      );
+      if (!mounted) return;
+      final isKhatmah = plan != null;
+      final targetPage = isKhatmah
+          ? khatmahPos.lastReadPage.clamp(1, 604)
+          : vm.lastPage.clamp(1, 604);
+      final range = QuranPageMapping.getPageRange(targetPage);
+      final surah = QuranData.surahs.firstWhere(
+        (s) => s.number == range.startSurah,
+        orElse: () => QuranData.surahs.first,
+      );
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QuranSurahReaderScreen(
+            surah: surah,
+            initialPage: targetPage,
+            khatmahMode: isKhatmah,
+          ),
+        ),
+      );
+      if (mounted) {
+        await vm.syncHomeWidgetsNow();
+      }
+    } else if (target == 'athkar') {
+      final isMorning = AthkarTimeHelper.isMorningWindow(DateTime.now());
+      final title = isMorning ? kAthkarMorning : kAthkarEvening;
+      _openAthkarDetailsAndSync(context, vm, title, isMorning, false);
+    } else if (target == 'prayer' || target == 'verse') {
+      if (_currentTabIndexNotifier.value != 0 && _tabPageController.hasClients) {
+        _tabPageController.jumpToPage(0);
+      }
+    }
   }
 
   @override
@@ -70,6 +215,8 @@ class _TasksScreenState extends State<TasksScreen>
     if (state == AppLifecycleState.resumed) {
       _lastBackPressTime = null;
       SystemNavigator.setFrameworkHandlesBack(true);
+      Provider.of<TasksViewModel>(context, listen: false)
+          .syncWidgetTasbeehDelta();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           SystemNavigator.setFrameworkHandlesBack(true);
@@ -623,6 +770,16 @@ class _TasksScreenState extends State<TasksScreen>
                   ),
                 ),
               if (tabIndex == 0) ...[
+                if (_showMoazzenSetupBanner)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 6),
+                      child: _buildMoazzenSetupBanner(
+                        isDark: isDark,
+                        accent: context.primaryColor,
+                      ),
+                    ),
+                  ),
                 SliverToBoxAdapter(
                   child: RepaintBoundary(
                     child: Padding(
@@ -869,6 +1026,115 @@ class _TasksScreenState extends State<TasksScreen>
     );
   }
 
+  Widget _buildMoazzenSetupBanner({
+    required bool isDark,
+    required Color accent,
+  }) {
+    const gold = Color(0xFFD4AF37);
+    const goldLight = Color(0xFFFDE68A);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF172231) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: gold.withValues(alpha: isDark ? 0.55 : 0.7),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (isDark ? Colors.black : gold).withValues(alpha: 0.1),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: gold.withValues(alpha: isDark ? 0.2 : 0.18),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.record_voice_over_rounded,
+                  size: 18,
+                  color: isDark ? goldLight : const Color(0xFF92400E),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'اختر صوت الشيخ لوقت الأذان',
+                      style: GoogleFonts.cairo(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? goldLight : const Color(0xFF78350F),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'الوضع الافتراضي للأذان الآن هو صوت الجهاز العادي. افتح الإعدادات لاختيار صوت الشيخ المفضل لك.',
+                      style: GoogleFonts.cairo(
+                        fontSize: 11.5,
+                        height: 1.45,
+                        color: isDark
+                            ? const Color(0xFFCBD5E1)
+                            : const Color(0xFF78350F),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: _dismissMoazzenSetupBanner,
+                tooltip: 'إغلاق',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: isDark ? Colors.white54 : const Color(0xFF92400E),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _openSettingsForMoazzen,
+              icon: const Icon(Icons.settings_rounded, size: 17),
+              label: Text(
+                'الانتقال للإعدادات واختيار الشيخ',
+                style: GoogleFonts.cairo(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildWorshipDomeHeader({
     required BuildContext context,
     required TasksViewModel vm,
@@ -925,10 +1191,7 @@ class _TasksScreenState extends State<TasksScreen>
                   tooltip: 'الإعدادات',
                   isDark: isDark,
                   accent: accent,
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                  ),
+                  onTap: () => _openSettingsForMoazzen(highlightMoazzen: false),
                 ),
                 Expanded(
                   child: Column(

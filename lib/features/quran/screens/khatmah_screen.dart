@@ -184,6 +184,8 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
     await _loadKhatmahState();
     if (!mounted) return;
     _checkAutoCompleteDailyWird(vm, updatedPos.savedPage);
+    await vm.syncHomeWidgetsNow();
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -296,6 +298,7 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
     await _loadKhatmahState();
     if (!mounted) return;
     _checkAutoCompleteDailyWird(vm, _position.savedPage);
+    await vm.syncHomeWidgetsNow();
   }
 
   Future<void> _syncReminderSchedule([KhatmahReminderSettings? settings]) async {
@@ -781,6 +784,9 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
         await _syncReminderSchedule();
         await _loadKhatmahState();
         if (!mounted) return;
+        await Provider.of<TasksViewModel>(context, listen: false)
+            .syncHomeWidgetsNow();
+        if (!mounted) return;
         messenger.showSnackBar(
           const SnackBar(
             behavior: SnackBarBehavior.floating,
@@ -799,6 +805,9 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
         await _syncReminderSchedule();
         await _loadKhatmahState();
         if (!mounted) return;
+        await Provider.of<TasksViewModel>(context, listen: false)
+            .syncHomeWidgetsNow();
+        if (!mounted) return;
         messenger.showSnackBar(
           const SnackBar(
             behavior: SnackBarBehavior.floating,
@@ -814,9 +823,11 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
 
   Future<void> _activateQuickPlan(int days) async {
     final messenger = ScaffoldMessenger.of(context);
+    final vm = Provider.of<TasksViewModel>(context, listen: false);
     await KhatmahPlannerService.savePlan(days, startPage: 1);
     await _syncReminderSchedule();
     await _loadKhatmahState();
+    await vm.syncHomeWidgetsNow();
     if (!mounted) return;
     messenger.showSnackBar(
       SnackBar(

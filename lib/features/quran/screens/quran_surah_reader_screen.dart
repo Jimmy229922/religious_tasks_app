@@ -411,6 +411,10 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
           _khatmahBannerDismissedForToday = true;
         });
       }
+      try {
+        await Provider.of<TasksViewModel>(context, listen: false)
+            .syncHomeWidgetsNow();
+      } catch (_) {}
       _showStatusToast(
         reachedTodayGoal || pageNumber >= 604
             ? "ما شاء الله! تم حفظ ص (${QuranTextFormatter.toArabicDigits(pageNumber.toString())}) وإتمام ورد اليوم"

@@ -25,7 +25,9 @@ import 'package:religious_tasks_app/shared/services/notifications/notification_p
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final bool highlightMoazzen;
+
+  const SettingsScreen({super.key, this.highlightMoazzen = false});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -111,6 +113,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isLoading = true;
   bool _isRefreshingLocation = false;
   String _appVersion = "";
+  final GlobalKey _moazzenSectionKey = GlobalKey();
+  bool _moazzenSpotlightActive = false;
+  Timer? _moazzenSpotlightTimer;
 
   String? _linkedGoogleEmail;
   String? _lastSyncTime;
@@ -124,10 +129,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    _moazzenSpotlightTimer?.cancel();
     _dhikrCountdownTimer?.cancel();
     _remainingDhikrNotifier.dispose();
     _customDhikrController.dispose();
     super.dispose();
+  }
+
+  void _triggerMoazzenSpotlight() {
+    _moazzenSpotlightTimer?.cancel();
+    setState(() => _moazzenSpotlightActive = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _moazzenSectionKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 450),
+          curve: Curves.easeOutCubic,
+          alignment: 0.35,
+        );
+      }
+    });
+    _moazzenSpotlightTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) {
+        setState(() => _moazzenSpotlightActive = false);
+      }
+    });
   }
 
   Future<void> _loadSettings() async {
@@ -163,6 +191,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _lastSyncTime = syncTime;
       _isLoading = false;
     });
+    if (widget.highlightMoazzen) {
+      _triggerMoazzenSpotlight();
+    }
   }
 
   void _startDhikrCountdownTimer() {
@@ -1174,158 +1205,212 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 color: isDark ? Colors.white10 : Colors.grey.shade200,
               ),
               const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    "صوت الشيخ لوقت الأذان",
-                    style: GoogleFonts.cairo(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  if (_soundType != AdhanSoundType.full)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        "يعمل مع الأذان الكامل",
-                        style: GoogleFonts.cairo(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: isDark
-                              ? Colors.amberAccent
-                              : Colors.amber.shade900,
+              AnimatedContainer(
+                key: _moazzenSectionKey,
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOutCubic,
+                padding: _moazzenSpotlightActive
+                    ? const EdgeInsets.all(12)
+                    : EdgeInsets.zero,
+                decoration: _moazzenSpotlightActive
+                    ? BoxDecoration(
+                        color: _gold.withValues(alpha: isDark ? 0.14 : 0.12),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: _gold, width: 2.0),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _gold.withValues(alpha: 0.28),
+                            blurRadius: 16,
+                            spreadRadius: 1,
+                          ),
+                        ],
+                      )
+                    : const BoxDecoration(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            "صوت الشيخ لوقت الأذان",
+                            style: GoogleFonts.cairo(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              InkWell(
-                onTap: () => _showMoazzenPickerSheet(isDark),
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF1E2B3C)
-                        : const Color(0xFFF6FAF9),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: _gold.withValues(alpha: 0.5),
-                      width: 1.2,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: _emerald.withValues(alpha: 0.14),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.mic_rounded,
-                          color: _emerald,
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              currentMoazzen['name']!,
+                        if (_moazzenSpotlightActive)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _gold,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              "اختر من هنا ✨",
                               style: GoogleFonts.cairo(
-                                fontSize: 14,
+                                fontSize: 10.5,
                                 fontWeight: FontWeight.bold,
+                                color: const Color(0xFF0F172A),
                               ),
                             ),
-                            Text(
-                              currentMoazzen['desc']!,
+                          )
+                        else if (_soundType != AdhanSoundType.full)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              "يعمل مع الأذان الكامل",
                               style: GoogleFonts.cairo(
-                                fontSize: 11,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
                                 color: isDark
-                                    ? Colors.white60
-                                    : Colors.grey.shade600,
+                                    ? Colors.amberAccent
+                                    : Colors.amber.shade900,
                               ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    InkWell(
+                      onTap: () => _showMoazzenPickerSheet(isDark),
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF1E2B3C)
+                              : const Color(0xFFF6FAF9),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: _gold.withValues(alpha: 0.5),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: _emerald.withValues(alpha: 0.14),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.mic_rounded,
+                                color: _emerald,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    currentMoazzen['name']!,
+                                    style: GoogleFonts.cairo(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    currentMoazzen['desc']!,
+                                    style: GoogleFonts.cairo(
+                                      fontSize: 11,
+                                      color: isDark
+                                          ? Colors.white60
+                                          : Colors.grey.shade600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              color: _emerald,
                             ),
                           ],
                         ),
                       ),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: _emerald,
-                      ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _showMoazzenPickerSheet(isDark),
+                            icon:
+                                const Icon(Icons.swap_horiz_rounded, size: 18),
+                            label: Text(
+                              "اختيار صوت الشيخ",
+                              style: GoogleFonts.cairo(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor:
+                                  isDark ? Colors.tealAccent : _emerald,
+                              side: BorderSide(
+                                color: _emerald.withValues(alpha: 0.4),
+                              ),
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _isPreviewPlaying
+                                ? _stopPreviewSound
+                                : () => _previewMoazzen(_selectedMoazzenId),
+                            icon: Icon(
+                              _isPreviewPlaying
+                                  ? Icons.stop_rounded
+                                  : Icons.volume_up_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              _isPreviewPlaying
+                                  ? "إيقاف الصوت"
+                                  : "معاينة الصوت",
+                              style: GoogleFonts.cairo(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _isPreviewPlaying
+                                  ? Colors.redAccent
+                                  : _emerald,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _showMoazzenPickerSheet(isDark),
-                      icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                      label: Text(
-                        "اختيار صوت الشيخ",
-                        style: GoogleFonts.cairo(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor:
-                            isDark ? Colors.tealAccent : _emerald,
-                        side: BorderSide(
-                          color: _emerald.withValues(alpha: 0.4),
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: _isPreviewPlaying
-                          ? _stopPreviewSound
-                          : () => _previewMoazzen(_selectedMoazzenId),
-                      icon: Icon(
-                        _isPreviewPlaying
-                            ? Icons.stop_rounded
-                            : Icons.volume_up_rounded,
-                        size: 18,
-                      ),
-                      label: Text(
-                        _isPreviewPlaying ? "إيقاف الصوت" : "معاينة الصوت",
-                        style: GoogleFonts.cairo(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor:
-                            _isPreviewPlaying ? Colors.redAccent : _emerald,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
@@ -1597,6 +1682,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showMoazzenPickerSheet(bool isDark) {
+    _moazzenSpotlightTimer?.cancel();
+    if (_moazzenSpotlightActive) {
+      setState(() => _moazzenSpotlightActive = false);
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,

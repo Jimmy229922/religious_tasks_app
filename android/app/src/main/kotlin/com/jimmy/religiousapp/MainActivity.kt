@@ -2,6 +2,7 @@ package com.jimmy.religiousapp
 
 import android.accounts.AccountManager
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     private var pendingAccountResult: MethodChannel.Result? = null
     private var qiblaSensorHandler: QiblaSensorHandler? = null
+    private var methodChannel: MethodChannel? = null
+    private var pendingWidgetTarget: String? = null
 
     companion object {
         private const val REQUEST_CODE_PICK_ACCOUNT = 1009
@@ -22,6 +25,24 @@ class MainActivity : AudioServiceActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.decorView.isForceDarkAllowed = false
+        }
+        extractWidgetTarget(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val target = intent.getStringExtra("widget_target")
+        if (!target.isNullOrBlank()) {
+            pendingWidgetTarget = target
+            methodChannel?.invokeMethod("openWidgetTarget", target)
+        }
+    }
+
+    private fun extractWidgetTarget(intent: Intent?) {
+        val target = intent?.getStringExtra("widget_target")
+        if (!target.isNullOrBlank()) {
+            pendingWidgetTarget = target
         }
     }
 
@@ -59,9 +80,24 @@ class MainActivity : AudioServiceActivity() {
         super.configureFlutterEngine(flutterEngine)
         qiblaSensorHandler = QiblaSensorHandler(this, flutterEngine.dartExecutor.binaryMessenger)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "religious_tasks_app/native_adhan")
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "religious_tasks_app/native_adhan")
+        methodChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getInitialWidgetTarget" -> {
+                        val target = pendingWidgetTarget
+                        pendingWidgetTarget = null
+                        result.success(target)
+                    }
+                    "consumeWidgetTasbeehDelta" -> {
+                        val prefs = getSharedPreferences(WIDGET_STATE_PREFS, Context.MODE_PRIVATE)
+                        val delta = prefs.safeInt(DhikrWidgetProvider.KEY_PENDING_TASBEEH, 0)
+                        val todayCount = prefs.safeInt(DhikrWidgetProvider.KEY_TODAY_TASBEEH, 0)
+                        if (delta != 0) {
+                            prefs.edit().putInt(DhikrWidgetProvider.KEY_PENDING_TASBEEH, 0).apply()
+                        }
+                        result.success(mapOf("delta" to delta, "todayCount" to todayCount))
+                    }
                     "pickGoogleAccount" -> {
                         try {
                             val intent = AccountManager.newChooseAccountIntent(

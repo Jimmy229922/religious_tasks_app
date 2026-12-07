@@ -1,7 +1,7 @@
 name: religious_tasks_app
 description: A religious daily tasks tracking application.
 publish_to: 'none'
-version: 3.10.0+53
+version: 3.11.0+54
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -46,6 +46,7 @@ dependencies:
   flutter_map: ^7.0.2
   latlong2: ^0.9.1
   flutter_displaymode: ^0.6.0
+  in_app_update: ^4.2.5
 
 dev_dependencies:
   flutter_test:

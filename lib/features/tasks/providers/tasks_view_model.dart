@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:adhan/adhan.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:hijri/hijri_calendar.dart' as hijri;
 import 'package:home_widget/home_widget.dart';
@@ -440,7 +441,25 @@ class TasksViewModel extends ChangeNotifier {
     _totalDhikrCount += amount;
     await _storage.setString(_totalDhikrCountKey, _totalDhikrCount.toString());
     await _checkMilestones();
+    unawaited(_updateOtherWidgets());
     notifyListeners();
+  }
+
+  Future<void> syncWidgetTasbeehDelta() async {
+    try {
+      const channel = MethodChannel('religious_tasks_app/native_adhan');
+      final res = await channel.invokeMapMethod<String, dynamic>(
+        'consumeWidgetTasbeehDelta',
+      );
+      final delta = (res?['delta'] as num?)?.toInt() ?? 0;
+      if (delta > 0) {
+        await addToTotalDhikr(delta);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> syncHomeWidgetsNow() async {
+    await _updatePrayerWidget();
   }
 
   void _initRandomContent() {
@@ -540,6 +559,7 @@ class TasksViewModel extends ChangeNotifier {
     _loadQuranProgress();
     refreshRandomContent();
     await refreshLocation(userInitiated: false);
+    await syncWidgetTasbeehDelta();
     await _updateOtherWidgets();
     notifyListeners();
   }
@@ -1000,6 +1020,7 @@ class TasksViewModel extends ChangeNotifier {
     _tomorrowPrayerTimes = tomorrowTimes;
     _isLoadingLocation = false;
     _updateTaskDescriptions();
+    unawaited(_updatePrayerWidget());
     notifyListeners();
 
     if (!useSavedMetadataOnly) {
@@ -1025,19 +1046,33 @@ class TasksViewModel extends ChangeNotifier {
     }
   }
 
+  String _formatWidgetTime(DateTime dt) {
+    final h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final m = dt.minute.toString().padLeft(2, '0');
+    final suffix = dt.hour < 12 ? 'ص' : 'م';
+    return '${QuranTextFormatter.toArabicDigits('$h12:$m')} $suffix';
+  }
+
   Future<void> _updatePrayerWidget() async {
-    if (_prayerTimes == null) return;
+    if (_prayerTimes == null) {
+      await _updateOtherWidgets();
+      return;
+    }
 
     try {
+      final now = DateTime.now();
       final next = _prayerTimes!.nextPrayer();
       final nextPrayer = next == Prayer.none ? Prayer.fajr : next;
       final nextTime = next == Prayer.none
           ? _tomorrowPrayerTimes?.fajr
           : _prayerTimes!.timeForPrayer(nextPrayer);
 
-      if (nextTime == null) return;
+      if (nextTime == null) {
+        await _updateOtherWidgets();
+        return;
+      }
 
-      final duration = nextTime.difference(DateTime.now());
+      final duration = nextTime.difference(now);
       final safeDuration = duration.isNegative ? Duration.zero : duration;
       final hours = safeDuration.inHours;
       final minutes = safeDuration.inMinutes % 60;
@@ -1046,36 +1081,52 @@ class TasksViewModel extends ChangeNotifier {
 
       await HomeWidget.saveWidgetData<int>(
           'next_prayer_timestamp', nextTime.millisecondsSinceEpoch);
+      await HomeWidget.saveWidgetData<int>(
+          'fajr_ts', _prayerTimes!.fajr.millisecondsSinceEpoch);
+      await HomeWidget.saveWidgetData<int>(
+          'dhuhr_ts', _prayerTimes!.dhuhr.millisecondsSinceEpoch);
+      await HomeWidget.saveWidgetData<int>(
+          'asr_ts', _prayerTimes!.asr.millisecondsSinceEpoch);
+      await HomeWidget.saveWidgetData<int>(
+          'maghrib_ts', _prayerTimes!.maghrib.millisecondsSinceEpoch);
+      await HomeWidget.saveWidgetData<int>(
+          'isha_ts', _prayerTimes!.isha.millisecondsSinceEpoch);
+      await HomeWidget.saveWidgetData<int>(
+          'tomorrow_fajr_ts',
+          _tomorrowPrayerTimes?.fajr.millisecondsSinceEpoch ?? 0);
+
       await HomeWidget.saveWidgetData<String>(
           'prayer_name', _getPrayerNameForWidget(nextPrayer));
       await HomeWidget.saveWidgetData<String>(
-          'prayer_time', intl.DateFormat.jm('ar').format(nextTime));
+          'prayer_time', _formatWidgetTime(nextTime));
       await HomeWidget.saveWidgetData<String>('remaining_time', remaining);
 
-      // Additional interactive data
       final nowHijri = hijri.HijriCalendar.now();
-      await HomeWidget.saveWidgetData<String>('hijri_date',
-          "${nowHijri.hDay} ${nowHijri.longMonthName} ${nowHijri.hYear}");
+      await HomeWidget.saveWidgetData<String>(
+          'hijri_date',
+          '${QuranTextFormatter.toArabicDigits(nowHijri.hDay.toString())} ${nowHijri.longMonthName}');
       await HomeWidget.saveWidgetData<String>('location_name', _locationName);
 
-      // Send all prayer times to widget
-      final formatter = intl.DateFormat.jm('ar');
       await HomeWidget.saveWidgetData<String>(
-          'fajr_time', formatter.format(_prayerTimes!.fajr));
+          'fajr_time', _formatWidgetTime(_prayerTimes!.fajr));
       await HomeWidget.saveWidgetData<String>(
-          'dhuhr_time', formatter.format(_prayerTimes!.dhuhr));
+          'dhuhr_time', _formatWidgetTime(_prayerTimes!.dhuhr));
       await HomeWidget.saveWidgetData<String>(
-          'asr_time', formatter.format(_prayerTimes!.asr));
+          'asr_time', _formatWidgetTime(_prayerTimes!.asr));
       await HomeWidget.saveWidgetData<String>(
-          'maghrib_time', formatter.format(_prayerTimes!.maghrib));
+          'maghrib_time', _formatWidgetTime(_prayerTimes!.maghrib));
       await HomeWidget.saveWidgetData<String>(
-          'isha_time', formatter.format(_prayerTimes!.isha));
+          'isha_time', _formatWidgetTime(_prayerTimes!.isha));
+      await HomeWidget.saveWidgetData<String>(
+          'tomorrow_fajr_time',
+          _tomorrowPrayerTimes != null
+              ? _formatWidgetTime(_tomorrowPrayerTimes!.fajr)
+              : _formatWidgetTime(_prayerTimes!.fajr));
       await HomeWidget.saveWidgetData<String>(
           'next_prayer_id', nextPrayer.name);
 
       await HomeWidget.updateWidget(androidName: _prayerWidgetName);
 
-      // Update Other Widgets
       await _updateOtherWidgets();
     } catch (e) {
       debugPrint("Prayer widget update failed: $e");
@@ -1084,12 +1135,16 @@ class TasksViewModel extends ChangeNotifier {
 
   Future<void> _updateOtherWidgets() async {
     try {
-      // 1. Dhikr Widget
+      await HomeWidget.saveWidgetData<String>('tasks_date_key', _activeDate);
       await HomeWidget.saveWidgetData<int>('completed_tasks', completedCount);
       await HomeWidget.saveWidgetData<int>('total_tasks', totalCount);
+      await HomeWidget.saveWidgetData<bool>(
+          'morning_athkar_done', _isTaskDone(kAthkarMorning));
+      await HomeWidget.saveWidgetData<bool>(
+          'evening_athkar_done', _isTaskDone(kAthkarEvening));
+      await HomeWidget.saveWidgetData<int>('app_total_dhikr', _totalDhikrCount);
       await HomeWidget.updateWidget(androidName: 'DhikrWidgetProvider');
 
-      // 2. Verse Widget
       await HomeWidget.saveWidgetData<String>(
           'verse_text', _currentInspiration);
       await HomeWidget.saveWidgetData<String>(
@@ -1099,10 +1154,28 @@ class TasksViewModel extends ChangeNotifier {
               : _currentInspirationSource);
       await HomeWidget.updateWidget(androidName: 'VerseWidgetProvider');
 
-      // 3. Quran Widget
-      await HomeWidget.saveWidgetData<String>('last_surah', _lastSurah);
+      final plan = await KhatmahPlannerService.loadPlan();
+      final khatmahPos = await KhatmahPlannerService.loadKhatmahPosition(
+        fallbackStartPage: plan?.startPage ?? 1,
+      );
+      final isKhatmah = plan != null;
+      final todayRange = plan?.getTodayRange();
+      final quranPage = isKhatmah ? khatmahPos.savedPage : _lastPage;
+      final quranSurah = isKhatmah ? khatmahPos.surahName : _lastSurah;
+      final quranAyah = isKhatmah ? 0 : (_hasQuranBookmark ? _lastAyah : 0);
+      final khatmahGoal = (todayRange != null && !todayRange.isCompleted)
+          ? todayRange.lastPage
+          : 0;
+
+      await HomeWidget.saveWidgetData<String>('quran_surah_name', quranSurah);
+      await HomeWidget.saveWidgetData<int>('quran_page', quranPage);
+      await HomeWidget.saveWidgetData<int>('quran_ayah', quranAyah);
+      await HomeWidget.saveWidgetData<bool>('quran_is_khatmah', isKhatmah);
+      await HomeWidget.saveWidgetData<int>(
+          'quran_khatmah_goal_page', khatmahGoal);
+      await HomeWidget.saveWidgetData<String>('last_surah', quranSurah);
       await HomeWidget.saveWidgetData<String>(
-          'last_ayah', _lastAyah.toString());
+          'last_ayah', quranAyah.toString());
       await HomeWidget.updateWidget(androidName: 'QuranWidgetProvider');
     } catch (e) {
       debugPrint("Other widgets update failed: $e");

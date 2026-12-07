@@ -1,5 +1,6 @@
 import 'package:adhan/adhan.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -31,6 +32,7 @@ import 'package:religious_tasks_app/features/radio/providers/radio_view_model.da
 import 'package:religious_tasks_app/features/radio/screens/radio_screen.dart';
 import 'package:religious_tasks_app/features/ruqyah/screens/ruqyah_screen.dart';
 import 'package:religious_tasks_app/features/settings/screens/permissions_onboarding_screen.dart';
+import 'package:religious_tasks_app/features/settings/screens/settings_screen.dart';
 import 'package:religious_tasks_app/features/tasbeeh/screens/guided_tasbeeh_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import 'package:religious_tasks_app/features/tasks/screens/tasks_screen.dart';
@@ -39,6 +41,7 @@ import 'package:religious_tasks_app/features/tasks/widgets/quick_access_section.
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
+import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
 import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
 
 void main() {
@@ -1100,6 +1103,7 @@ void main() {
         await tester.pump();
 
         expect(find.text('أهلاً بك في رفيق المسلم'), findsOneWidget);
+        expect(find.text('ملاحظة هامة: اختر صوت الشيخ للأذان'), findsOneWidget);
         expect(find.text('الصلاحيات الأساسية'), findsOneWidget);
         expect(find.text('الإشعارات والتنبيهات'), findsOneWidget);
         expect(find.text('الموقع الجغرافي'), findsOneWidget);
@@ -1387,6 +1391,292 @@ void main() {
     }
     expect(recordedErrors, isEmpty,
         reason: recordedErrors.map((e) => e.exceptionAsString()).join('\n'));
+  });
+
+  test(
+      'TasksViewModel syncs Khatmah/Quran/Athkar widget payloads and reconciles offline widget Tasbeeh delta',
+      () async {
+    await StorageService.init();
+    await KhatmahPlannerService.savePlan(30, startPage: 1);
+    await KhatmahPlannerService.saveKhatmahPosition(45, recordProgress: false);
+
+    final savedWidgetData = <String, dynamic>{};
+    final updatedWidgets = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('home_widget'),
+      (call) async {
+        if (call.method == 'saveWidgetData') {
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          savedWidgetData[args['id'] as String] = args['data'];
+          return true;
+        }
+        if (call.method == 'updateWidget') {
+          final args = Map<String, dynamic>.from(call.arguments as Map);
+          updatedWidgets.add(
+            (args['android'] ?? args['name'] ?? '').toString(),
+          );
+          return true;
+        }
+        return null;
+      },
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('religious_tasks_app/native_adhan'),
+      (call) async {
+        if (call.method == 'consumeWidgetTasbeehDelta') {
+          return <String, dynamic>{'delta': 5, 'todayCount': 5};
+        }
+        return null;
+      },
+    );
+
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(
+          const MethodChannel('home_widget'), null);
+      messenger.setMockMethodCallHandler(
+          const MethodChannel('religious_tasks_app/native_adhan'), null);
+    });
+
+    final vm = _FakePrayersTasksViewModel();
+    addTearDown(vm.dispose);
+
+    await vm.syncWidgetTasbeehDelta();
+    expect(vm.totalDhikrCount, 5);
+
+    await vm.syncHomeWidgetsNow();
+
+    expect(savedWidgetData['fajr_ts'], isA<int>());
+    expect(savedWidgetData['dhuhr_ts'], isA<int>());
+    expect(savedWidgetData['asr_ts'], isA<int>());
+    expect(savedWidgetData['maghrib_ts'], isA<int>());
+    expect(savedWidgetData['isha_ts'], isA<int>());
+    expect(savedWidgetData['tasks_date_key'], isNotEmpty);
+    expect(savedWidgetData['app_total_dhikr'], 5);
+    expect(savedWidgetData['quran_is_khatmah'], isTrue);
+    expect(savedWidgetData['quran_page'], 45);
+    expect(savedWidgetData['quran_khatmah_goal_page'], 21);
+    expect(
+      updatedWidgets,
+      containsAll([
+        'PrayerWidgetProvider',
+        'DhikrWidgetProvider',
+        'VerseWidgetProvider',
+        'QuranWidgetProvider',
+      ]),
+    );
+  });
+
+  testWidgets(
+      'TasksScreen displays Moazzen selection banner when default system sound is active and hides it on dismiss',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final themeProvider = ThemeProvider();
+    final tasksVm = TasksViewModel();
+    addTearDown(() {
+      themeProvider.dispose();
+      tasksVm.dispose();
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+          ChangeNotifierProvider<TasksViewModel>.value(value: tasksVm),
+        ],
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: TasksScreen(themeProvider: themeProvider),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('اختر صوت الشيخ لوقت الأذان'), findsOneWidget);
+    expect(find.text('الانتقال للإعدادات واختيار الشيخ'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('إغلاق'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('اختر صوت الشيخ لوقت الأذان'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('moazzen_setup_banner_dismissed'), isTrue);
+  });
+
+  testWidgets(
+      'SettingsScreen highlights and scrolls to Moazzen picker section when highlightMoazzen is true',
+      (WidgetTester tester) async {
+    await StorageService.init();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/package_info'),
+      (call) async => <String, dynamic>{
+        'appName': 'رفيق المسلم',
+        'packageName': 'com.jimmy.religiousapp',
+        'version': '3.10.0',
+        'buildNumber': '53',
+      },
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('dev.fluttercommunity.plus/package_info'),
+        null,
+      );
+    });
+
+    final themeProvider = ThemeProvider();
+    final tasksVm = TasksViewModel();
+    addTearDown(() {
+      themeProvider.dispose();
+      tasksVm.dispose();
+    });
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+          ChangeNotifierProvider<TasksViewModel>.value(value: tasksVm),
+        ],
+        child: const MaterialApp(
+          locale: Locale('ar'),
+          supportedLocales: [Locale('ar')],
+          localizationsDelegates: [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: SettingsScreen(highlightMoazzen: true),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.text('صوت الشيخ لوقت الأذان'), findsOneWidget);
+    expect(find.text('اختر من هنا ✨'), findsOneWidget);
+
+    await tester.tap(find.text('اختيار صوت الشيخ'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('اختر صوت الشيخ لوقت الأذان'), findsOneWidget);
+    expect(find.text('اختر من هنا ✨'), findsNothing);
+  });
+
+  test('AppUpdateService snoozes for current day and re-shows next day', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final day1 = DateTime(2026, 12, 7, 10, 0);
+    final day1Later = DateTime(2026, 12, 7, 23, 55);
+    final day2 = DateTime(2026, 12, 8, 0, 5);
+
+    expect(AppUpdateService.shouldShowUpdateDialog(prefs, now: day1), isTrue);
+
+    await AppUpdateService.snoozeUntilTomorrow(prefs, now: day1);
+    expect(
+      AppUpdateService.shouldShowUpdateDialog(prefs, now: day1Later),
+      isFalse,
+    );
+    expect(AppUpdateService.shouldShowUpdateDialog(prefs, now: day2), isTrue);
+
+    await AppUpdateService.clearSnooze(prefs);
+    expect(
+      prefs.getString(AppUpdateService.snoozedDateKey),
+      isNull,
+    );
+  });
+
+  testWidgets('AppUpdateNoticeDialog renders cleanly without update button and snoozes only when checked', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final prefs = await SharedPreferences.getInstance();
+    final themeProvider = ThemeProvider();
+    addTearDown(themeProvider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ThemeProvider>.value(
+        value: themeProvider,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          builder: (context, child) {
+            return MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(1.15),
+              ),
+              child: child!,
+            );
+          },
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    showAppUpdateNoticeDialog(
+                      ctx,
+                      updateInfo: {
+                        'version': '3.11.0',
+                        'buildNumber': 54,
+                        'releaseNotes': 'تحسينات في الأداء والودجت',
+                      },
+                      prefs: prefs,
+                    );
+                  },
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('يتوفر إصدار جديد من رفيق المسلم'), findsOneWidget);
+    expect(find.text('الإصدار ٣.١١.٠'), findsOneWidget);
+    expect(find.text('عدم الإظهار مرة أخرى اليوم'), findsOneWidget);
+    expect(find.text('حسناً، فهمت'), findsOneWidget);
+    expect(find.textContaining('تحديث الآن'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('حسناً، فهمت'));
+    await tester.pumpAndSettle();
+    expect(AppUpdateService.shouldShowUpdateDialog(prefs), isTrue);
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('عدم الإظهار مرة أخرى اليوم'));
+    await tester.pump();
+    await tester.tap(find.text('حسناً، فهمت'));
+    await tester.pumpAndSettle();
+
+    expect(AppUpdateService.shouldShowUpdateDialog(prefs), isFalse);
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    expect(
+      AppUpdateService.shouldShowUpdateDialog(prefs, now: tomorrow),
+      isTrue,
+    );
   });
 }
 
