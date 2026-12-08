@@ -67,6 +67,15 @@ class QcfMushafPageWidget extends StatefulWidget {
     return pageData.lines;
   }
 
+  static final TextStyle _headerMetaBaseStyle = GoogleFonts.cairo(
+    fontSize: 11.5,
+    fontWeight: FontWeight.w700,
+  );
+  static final TextStyle _pageFooterBaseStyle = GoogleFonts.cairo(
+    fontSize: 12,
+    fontWeight: FontWeight.w700,
+  );
+
   static Color _inkColorFor(bool isDark) =>
       isDark ? const Color(0xFFF3EFE4) : const Color(0xFF1A1610);
 
@@ -187,6 +196,10 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
     final divineNameColor = QcfMushafPageWidget._divineColorFor(isDark);
     final metaColor =
         isDark ? const Color(0xFFD4AF37) : const Color(0xFF78552B);
+    final headerMetaStyle =
+        QcfMushafPageWidget._headerMetaBaseStyle.copyWith(color: metaColor);
+    final footerPageStyle =
+        QcfMushafPageWidget._pageFooterBaseStyle.copyWith(color: metaColor);
     final dividerColor =
         (isDark ? const Color(0xFFD4AF37) : const Color(0xFFB5945B))
             .withValues(alpha: 0.32);
@@ -294,22 +307,14 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
                         child: Text(
                           'سورة ${widget.pageData.surahName}',
                           overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.cairo(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: metaColor,
-                          ),
+                          style: headerMetaStyle,
                         ),
                       ),
                       Flexible(
                         child: Text(
                           'الجزء $arabicJuz | الحزب $arabicHizb',
                           overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.cairo(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: metaColor,
-                          ),
+                          style: headerMetaStyle,
                         ),
                       ),
                     ],
@@ -344,11 +349,7 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
                     child: Text(
                       arabicPage,
                       textAlign: TextAlign.center,
-                      style: GoogleFonts.cairo(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: metaColor,
-                      ),
+                      style: footerPageStyle,
                     ),
                   ),
                 ],
@@ -417,7 +418,7 @@ class _PreparedPageEntry {
 }
 
 class _PreparedPageCache {
-  static const int _capacity = 14;
+  static const int _capacity = 22;
   static const int _maxPartials = 4;
   static final LinkedHashMap<String, _PreparedPageEntry> _entries =
       LinkedHashMap<String, _PreparedPageEntry>();

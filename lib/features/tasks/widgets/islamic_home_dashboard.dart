@@ -513,39 +513,39 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
       if (hour >= 4 && hour < 6) {
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_fajr.png'
-              : 'assets/images/prayer_hero_fajr_light.png',
+              ? 'assets/images/prayer_hero_fajr.webp'
+              : 'assets/images/prayer_hero_fajr_light.webp',
           isDarkScene: isDark,
         );
       }
       if (hour >= 6 && hour < 15) {
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_dhuhr_dark.png'
-              : 'assets/images/prayer_hero_light.png',
+              ? 'assets/images/prayer_hero_dhuhr_dark.webp'
+              : 'assets/images/prayer_hero_light.webp',
           isDarkScene: isDark,
         );
       }
       if (hour >= 15 && hour < 17) {
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_asr_dark.png'
-              : 'assets/images/prayer_hero_asr.png',
+              ? 'assets/images/prayer_hero_asr_dark.webp'
+              : 'assets/images/prayer_hero_asr.webp',
           isDarkScene: isDark,
         );
       }
       if (hour >= 17 && hour < 19) {
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_maghrib.png'
-              : 'assets/images/prayer_hero_maghrib_light.png',
+              ? 'assets/images/prayer_hero_maghrib.webp'
+              : 'assets/images/prayer_hero_maghrib_light.webp',
           isDarkScene: isDark,
         );
       }
       return (
         assetPath: isDark
-            ? 'assets/images/prayer_hero_dark.png'
-            : 'assets/images/prayer_hero_isha_light.png',
+            ? 'assets/images/prayer_hero_dark.webp'
+            : 'assets/images/prayer_hero_isha_light.webp',
         isDarkScene: isDark,
       );
     }
@@ -554,30 +554,30 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
       case Prayer.fajr:
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_fajr.png'
-              : 'assets/images/prayer_hero_fajr_light.png',
+              ? 'assets/images/prayer_hero_fajr.webp'
+              : 'assets/images/prayer_hero_fajr_light.webp',
           isDarkScene: isDark,
         );
       case Prayer.sunrise:
       case Prayer.dhuhr:
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_dhuhr_dark.png'
-              : 'assets/images/prayer_hero_light.png',
+              ? 'assets/images/prayer_hero_dhuhr_dark.webp'
+              : 'assets/images/prayer_hero_light.webp',
           isDarkScene: isDark,
         );
       case Prayer.asr:
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_asr_dark.png'
-              : 'assets/images/prayer_hero_asr.png',
+              ? 'assets/images/prayer_hero_asr_dark.webp'
+              : 'assets/images/prayer_hero_asr.webp',
           isDarkScene: isDark,
         );
       case Prayer.maghrib:
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_maghrib.png'
-              : 'assets/images/prayer_hero_maghrib_light.png',
+              ? 'assets/images/prayer_hero_maghrib.webp'
+              : 'assets/images/prayer_hero_maghrib_light.webp',
           isDarkScene: isDark,
         );
       case Prayer.isha:
@@ -589,15 +589,15 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
         if (isPreDawnWindow) {
           return (
             assetPath: isDark
-                ? 'assets/images/prayer_hero_fajr.png'
-                : 'assets/images/prayer_hero_fajr_light.png',
+                ? 'assets/images/prayer_hero_fajr.webp'
+                : 'assets/images/prayer_hero_fajr_light.webp',
             isDarkScene: isDark,
           );
         }
         return (
           assetPath: isDark
-              ? 'assets/images/prayer_hero_dark.png'
-              : 'assets/images/prayer_hero_isha_light.png',
+              ? 'assets/images/prayer_hero_dark.webp'
+              : 'assets/images/prayer_hero_isha_light.webp',
           isDarkScene: isDark,
         );
     }

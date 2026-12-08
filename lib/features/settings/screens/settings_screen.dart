@@ -23,6 +23,9 @@ import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.da
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
+import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
+import 'package:religious_tasks_app/shared/services/updates/update_view_model.dart';
+import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   final bool highlightMoazzen;
@@ -37,6 +40,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Color get _emerald => context.primaryColor;
   Color get _emeraldDark => context.primaryDarkColor;
   static const Color _gold = Color(0xFFD4AF37);
+  static const String _officialWebsiteUrl =
+      'https://sites.google.com/view/rafiq-al-muslim-app';
+  static const String _privacyDeletionUrl =
+      'https://sites.google.com/view/rafiq-al-muslim-app/account-deletion';
 
   static const List<Map<String, String>> _availableMoazzens = [
     {
@@ -121,6 +128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _lastSyncTime;
   bool _autoSyncEnabled = true;
   bool _isCloudBusy = false;
+  bool _isCheckingUpdate = false;
 
   @override
   void initState() {
@@ -823,10 +831,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('حذف البيانات السحابية'),
+        title: const Text('حذف الحساب والبيانات السحابية'),
         content: const Text(
-          'سيتم حذف النسخة الاحتياطية المرتبطة بحسابك الحالي نهائيًا، '
-          'ثم تسجيل الخروج من المزامنة السحابية. لن تُحذف بيانات الجهاز.',
+          'سيتم حذف حسابك السحابي ونسختك الاحتياطية ومنشوراتك في «خواطر الخير» '
+          'المرتبطة بحسابك الحالي نهائيًا، ثم تسجيل الخروج. لن تُحذف بيانات الجهاز المحلية.',
         ),
         actions: [
           TextButton(
@@ -855,7 +863,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       SnackBar(
         content: Text(
           deleted
-              ? 'تم حذف بياناتك السحابية وتسجيل الخروج.'
+              ? 'تم حذف حسابك وبياناتك السحابية وتسجيل الخروج.'
               : 'تعذر حذف البيانات السحابية. لم يتم اعتبار الطلب مكتملًا.',
         ),
       ),
@@ -3820,27 +3828,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading:
                     const Icon(Icons.share_rounded, color: Colors.blueAccent),
                 title: const Text("مشاركة التطبيق"),
-                subtitle: const Text("الدال على الخير كفاعله"),
+                subtitle: const Text("شارك رابط المتجر • الدال على الخير كفاعله"),
                 trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: () {
-                  SharePlus.instance.share(
-                    ShareParams(
-                      text:
-                          'السلام عليكم، أنصحك بتحميل هذا التطبيق الرائع للمهام الدينية والأذكار:\n\n'
-                          'https://whatsapp.com/channel/0029VaNwp3YDzgT3fxWoGx2z\n\n'
-                          'نسألكم الدعاء',
-                      subject: 'تطبيق رفيق المسلم',
-                    ),
-                  );
-                },
+                onTap: _shareApp,
               ),
               const Divider(height: 1),
               ListTile(
                 leading:
                     const Icon(Icons.star_rate_rounded, color: Colors.amber),
-                title: const Text("قيم تطبيق رفيق المسلم"),
+                title: const Text("قيّم تطبيق رفيق المسلم"),
+                subtitle: const Text("ادعم التطبيق بتقييمك على متجر Google Play 🌟"),
                 trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: () {},
+                onTap: _rateAppOnStore,
               ),
             ],
           ),
@@ -3852,18 +3851,149 @@ class _SettingsScreenState extends State<SettingsScreen> {
           elevation: 2,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: ListTile(
-            leading: const Icon(Icons.info_outline_rounded,
-                color: Colors.blueGrey),
-            title: const Text("إصدار تطبيق رفيق المسلم"),
-            trailing: Text(_appVersion,
-                style: const TextStyle(
-                    fontWeight: FontWeight.bold, color: Colors.teal)),
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.language_rounded, color: Colors.teal),
+                title: const Text("الموقع الرسمي للتطبيق"),
+                subtitle: const Text("صفحة رفيق المسلم على الويب"),
+                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                onTap: () => _openExternalUrl(_officialWebsiteUrl),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.privacy_tip_outlined,
+                    color: Colors.indigo),
+                title: const Text("سياسة الخصوصية وحذف الحساب"),
+                subtitle:
+                    const Text("تفاصيل الأمان وإدارة حذف الحساب والبيانات"),
+                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                onTap: () => _openExternalUrl(_privacyDeletionUrl),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.system_update_rounded,
+                    color: Colors.deepOrange),
+                title: const Text("التحقق من وجود تحديثات"),
+                subtitle: const Text("فحص آخر إصدار متاح على متجر Google Play"),
+                trailing: _isCheckingUpdate
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                onTap: _isCheckingUpdate ? null : _checkForAppUpdates,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.info_outline_rounded,
+                    color: Colors.blueGrey),
+                title: const Text("إصدار تطبيق رفيق المسلم"),
+                trailing: Text(_appVersion,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, color: Colors.teal)),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 30),
       ],
     );
+  }
+
+  Future<void> _openExternalUrl(String url) async {
+    try {
+      final opened = await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('عذراً، تعذر فتح الرابط حالياً')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('عذراً، تعذر فتح الرابط حالياً')),
+        );
+      }
+    }
+  }
+
+  Future<void> _rateAppOnStore() async {
+    final opened = await UpdateViewModel.openPlayStore();
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('عذراً، تعذر فتح متجر Google Play حالياً')),
+      );
+    }
+  }
+
+  Future<void> _shareApp() async {
+    try {
+      final box = context.findRenderObject() as RenderBox?;
+      final origin = box != null ? box.localToGlobal(Offset.zero) & box.size : null;
+      await SharePlus.instance.share(
+        ShareParams(
+          text:
+              'السلام عليكم، أنصحك بتحميل تطبيق «رفيق المسلم» للمواقيت والقرآن والأذكار بدون إعلانات:\n\n'
+              '📲 التحميل من Google Play:\n'
+              '${UpdateViewModel.playStoreWebUrl}\n\n'
+              '📢 قناة التطبيق على واتساب:\n'
+              'https://whatsapp.com/channel/0029VaNwp3YDzgT3fxWoGx2z\n\n'
+              'نسألكم الدعاء',
+          subject: 'تطبيق رفيق المسلم',
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر فتح نافذة المشاركة الآن')),
+        );
+      }
+    }
+  }
+
+  Future<void> _checkForAppUpdates() async {
+    setState(() => _isCheckingUpdate = true);
+    try {
+      final updateInfo = await AppUpdateService.checkForUpdate();
+      if (!mounted) return;
+      if (updateInfo == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('أنت على أحدث إصدار من رفيق المسلم ✓'),
+          ),
+        );
+        return;
+      }
+      try {
+        Provider.of<UpdateViewModel>(context, listen: false)
+            .setUpdateInfo(updateInfo);
+      } catch (_) {}
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      await showAppUpdateNoticeDialog(
+        context,
+        updateInfo: updateInfo,
+        prefs: prefs,
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تعذر التحقق من التحديثات، تأكد من الاتصال بالإنترنت'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isCheckingUpdate = false);
+      }
+    }
   }
 
   Widget _buildGoogleAccountCard(bool isDark) {

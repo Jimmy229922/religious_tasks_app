@@ -137,8 +137,8 @@ class _PrayerDetailsScreenState extends State<PrayerDetailsScreen>
                       image: DecorationImage(
                         image: AssetImage(
                           isDark
-                              ? 'assets/images/prayer_hero_dark.png'
-                              : 'assets/images/prayer_hero_light.png',
+                              ? 'assets/images/prayer_hero_dark.webp'
+                              : 'assets/images/prayer_hero_light.webp',
                         ),
                         fit: BoxFit.cover,
                       ),

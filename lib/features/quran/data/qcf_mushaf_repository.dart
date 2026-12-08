@@ -375,6 +375,8 @@ class QcfMushafPageData {
 
 class QcfMushafRepository {
   static const String basmalaFontFamily = 'QCF_BSML';
+  static const MethodChannel _assetPackChannel =
+      MethodChannel('religious_tasks_app/asset_packs');
   static const int _maxCacheSize = 30;
   static const Duration _prefetchSettleDelay = Duration(milliseconds: 350);
   static const Duration _prefetchQuietCheckDelay = Duration(milliseconds: 60);
@@ -386,6 +388,9 @@ class QcfMushafRepository {
       <String, Future<QcfMushafPageData>>{};
   static final LinkedHashMap<String, QcfMushafPageData> _pageCache =
       LinkedHashMap<String, QcfMushafPageData>();
+  static final Set<String> _loadedFonts = <String>{};
+  static final Map<String, Future<void>> _inFlightFonts =
+      <String, Future<void>>{};
   static int _pagePrefetchGeneration = 0;
   static bool _scrollActive = false;
 
@@ -409,6 +414,100 @@ class QcfMushafRepository {
   static String layoutAssetPathFor(int pageNumber) {
     final padded = pageNumber.clamp(1, 604).toString().padLeft(3, '0');
     return 'assets/mushaf_qcf/layout/page_$padded.json';
+  }
+
+  static String fontAssetPathFor(int pageNumber) {
+    final family = fontFamilyFor(pageNumber);
+    return 'assets/mushaf_qcf/fonts/$family.ttf';
+  }
+
+  static Future<Uint8List> _readAssetBytes(String assetPath) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final bytes = await _assetPackChannel.invokeMethod<Uint8List>(
+          'readAssetBytes',
+          <String, dynamic>{'path': assetPath},
+        );
+        if (bytes != null) {
+          return bytes;
+        }
+      } catch (_) {}
+    }
+    final data = await rootBundle.load(assetPath);
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  }
+
+  static Future<String> _loadLayoutJson(int page) async {
+    final bytes = await _readAssetBytes(layoutAssetPathFor(page));
+    return utf8.decode(bytes);
+  }
+
+  static Future<void> _dedupedFontLoad(
+    String family,
+    Future<Uint8List> Function() loadBytes,
+  ) {
+    if (_loadedFonts.contains(family)) {
+      return Future<void>.value();
+    }
+    final existing = _inFlightFonts[family];
+    if (existing != null) {
+      return existing;
+    }
+    final future = () async {
+      final bytes = await loadBytes();
+      final loader = FontLoader(family);
+      loader.addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+      await loader.load();
+      _loadedFonts.add(family);
+    }().whenComplete(() {
+      _inFlightFonts.remove(family);
+    });
+    _inFlightFonts[family] = future;
+    return future;
+  }
+
+  static Future<void> _registerFontBytes(String family, Uint8List bytes) =>
+      _dedupedFontLoad(family, () async => bytes);
+
+  static Future<void> _ensureFontLoaded(String family, String assetPath) =>
+      _dedupedFontLoad(family, () => _readAssetBytes(assetPath));
+
+  static Future<String> _loadPageBundleAndFonts(int page) async {
+    final pageFamily = fontFamilyFor(page);
+    final basmalaFuture = _ensureFontLoaded(
+      basmalaFontFamily,
+      'assets/mushaf_qcf/fonts/$basmalaFontFamily.ttf',
+    );
+
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        !_loadedFonts.contains(pageFamily)) {
+      try {
+        final bundle = await _assetPackChannel.invokeMapMethod<String, dynamic>(
+          'readMushafPageBundle',
+          <String, dynamic>{
+            'layoutPath': layoutAssetPathFor(page),
+            'fontPath': fontAssetPathFor(page),
+          },
+        );
+        final layoutBytes = bundle?['layout'];
+        final fontBytes = bundle?['font'];
+        if (layoutBytes is Uint8List && fontBytes is Uint8List) {
+          await Future.wait<void>(<Future<void>>[
+            basmalaFuture,
+            _registerFontBytes(pageFamily, fontBytes),
+          ]);
+          return utf8.decode(layoutBytes);
+        }
+      } catch (_) {}
+    }
+
+    final results = await Future.wait<dynamic>(<Future<dynamic>>[
+      _loadLayoutJson(page),
+      basmalaFuture,
+      _ensureFontLoaded(pageFamily, fontAssetPathFor(page)),
+    ]);
+    return results[0] as String;
   }
 
   static String _cacheKey(int pageNumber, int? onlySurahNumber) =>
@@ -457,10 +556,7 @@ class QcfMushafRepository {
         int jsonReadUs = 0;
         int jsonParseUs = 0;
         final readSw = !kReleaseMode ? (Stopwatch()..start()) : null;
-        final layoutJson = await rootBundle.loadString(
-          layoutAssetPathFor(page),
-          cache: false,
-        );
+        final layoutJson = await _loadPageBundleAndFonts(page);
         if (readSw != null) {
           readSw.stop();
           jsonReadUs = readSw.elapsedMicroseconds;

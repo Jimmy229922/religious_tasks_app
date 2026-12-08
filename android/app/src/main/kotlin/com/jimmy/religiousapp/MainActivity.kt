@@ -6,16 +6,22 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
     private var pendingAccountResult: MethodChannel.Result? = null
     private var qiblaSensorHandler: QiblaSensorHandler? = null
     private var methodChannel: MethodChannel? = null
+    private var assetPackChannel: MethodChannel? = null
     private var pendingWidgetTarget: String? = null
+    private val assetExecutor = Executors.newFixedThreadPool(4)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         private const val REQUEST_CODE_PICK_ACCOUNT = 1009
@@ -79,6 +85,56 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         qiblaSensorHandler = QiblaSensorHandler(this, flutterEngine.dartExecutor.binaryMessenger)
+
+        val assetChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "religious_tasks_app/asset_packs")
+        assetPackChannel = assetChannel
+        assetChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "readAssetBytes" -> {
+                    val rawPath = call.argument<String>("path")
+                    if (rawPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing asset path", null)
+                        return@setMethodCallHandler
+                    }
+                    val cleanPath = rawPath.removePrefix("assets/")
+                    assetExecutor.execute {
+                        try {
+                            val bytes = applicationContext.assets.open(cleanPath).use { it.readBytes() }
+                            mainHandler.post { result.success(bytes) }
+                        } catch (e: Exception) {
+                            mainHandler.post { result.error("ASSET_NOT_FOUND", e.message, null) }
+                        }
+                    }
+                }
+                "readMushafPageBundle" -> {
+                    val rawLayoutPath = call.argument<String>("layoutPath")
+                    val rawFontPath = call.argument<String>("fontPath")
+                    if (rawLayoutPath.isNullOrBlank() || rawFontPath.isNullOrBlank()) {
+                        result.error("INVALID_ARGS", "Missing layoutPath or fontPath", null)
+                        return@setMethodCallHandler
+                    }
+                    val cleanLayout = rawLayoutPath.removePrefix("assets/")
+                    val cleanFont = rawFontPath.removePrefix("assets/")
+                    assetExecutor.execute {
+                        try {
+                            val layoutBytes = applicationContext.assets.open(cleanLayout).use { it.readBytes() }
+                            val fontBytes = applicationContext.assets.open(cleanFont).use { it.readBytes() }
+                            mainHandler.post {
+                                result.success(
+                                    mapOf(
+                                        "layout" to layoutBytes,
+                                        "font" to fontBytes
+                                    )
+                                )
+                            }
+                        } catch (e: Exception) {
+                            mainHandler.post { result.error("ASSET_NOT_FOUND", e.message, null) }
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "religious_tasks_app/native_adhan")
         methodChannel = channel
@@ -199,5 +255,10 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onDestroy() {
+        assetExecutor.shutdown()
+        super.onDestroy()
     }
 }

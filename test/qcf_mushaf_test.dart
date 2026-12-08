@@ -12,7 +12,7 @@ import 'package:religious_tasks_app/features/quran/widgets/qcf_opening_page_fram
 
 void main() {
   test('All 604 QCF V1 fonts and layout JSONs exist and cover all 6236 ayahs', () {
-    expect(File('assets/mushaf_qcf/fonts/QCF_BSML.ttf').existsSync(), isTrue);
+    expect(File('android/mushaf_assets/src/main/assets/mushaf_qcf/fonts/QCF_BSML.ttf').existsSync(), isTrue);
 
     final quranJson =
         jsonDecode(File('assets/data/quran.json').readAsStringSync()) as List<dynamic>;
@@ -29,8 +29,8 @@ void main() {
     final seenAyahs = <String>{};
     for (int page = 1; page <= 604; page++) {
       final padded = page.toString().padLeft(3, '0');
-      final fontFile = File('assets/mushaf_qcf/fonts/QCF_P$padded.ttf');
-      final layoutFile = File('assets/mushaf_qcf/layout/page_$padded.json');
+      final fontFile = File('android/mushaf_assets/src/main/assets/mushaf_qcf/fonts/QCF_P$padded.ttf');
+      final layoutFile = File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_$padded.json');
       expect(fontFile.existsSync(), isTrue, reason: 'Missing font for page $page');
       expect(layoutFile.existsSync(), isTrue, reason: 'Missing layout for page $page');
 
@@ -56,7 +56,7 @@ void main() {
 
   test('Surah Al-Kahf filtering on page 293 excludes Surah Al-Isra verses', () {
     final map = jsonDecode(
-      File('assets/mushaf_qcf/layout/page_293.json').readAsStringSync(),
+      File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_293.json').readAsStringSync(),
     ) as Map<String, dynamic>;
 
     final kahfPage = QcfMushafPageData.fromJson(
@@ -86,7 +86,7 @@ void main() {
     ]) {
       final padded = spec.$1.toString().padLeft(3, '0');
       final map = jsonDecode(
-        File('assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
+        File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
       ) as Map<String, dynamic>;
       final pageData = QcfMushafPageData.fromJson(
         map,
@@ -123,7 +123,7 @@ void main() {
     for (int page = 1; page <= 604; page++) {
       final padded = page.toString().padLeft(3, '0');
       final map = jsonDecode(
-        File('assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
+        File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
       ) as Map<String, dynamic>;
       final data = QcfMushafPageData.fromJson(
         map,
@@ -148,7 +148,7 @@ void main() {
   testWidgets('Bismillah renders LTR for QCF_BSML and bookmark indicator appears when saved',
       (tester) async {
     final map = jsonDecode(
-      File('assets/mushaf_qcf/layout/page_002.json').readAsStringSync(),
+      File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_002.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final pageData = QcfMushafPageData.fromJson(
       map,
@@ -239,7 +239,7 @@ void main() {
     for (int page = 1; page <= 604; page++) {
       final padded = page.toString().padLeft(3, '0');
       final map = jsonDecode(
-        File('assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
+        File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
       ) as Map<String, dynamic>;
       final data = QcfMushafPageData.fromJson(
         map,
@@ -250,7 +250,7 @@ void main() {
     expect(sajdahCount, 15);
 
     final p589Map = jsonDecode(
-      File('assets/mushaf_qcf/layout/page_589.json').readAsStringSync(),
+      File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_589.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final p589 = QcfMushafPageData.fromJson(p589Map, fontFamily: 'Roboto');
 
@@ -295,7 +295,7 @@ void main() {
     ]) {
       final padded = spec.$1.toString().padLeft(3, '0');
       final map = jsonDecode(
-        File('assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
+        File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_$padded.json').readAsStringSync(),
       ) as Map<String, dynamic>;
       final pageData = QcfMushafPageData.fromJson(map, fontFamily: 'Roboto');
 
@@ -347,7 +347,7 @@ void main() {
   testWidgets('Single tap bubbles to parent GestureDetector when onTapVerse is null',
       (tester) async {
     final map = jsonDecode(
-      File('assets/mushaf_qcf/layout/page_003.json').readAsStringSync(),
+      File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_003.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final pageData = QcfMushafPageData.fromJson(map, fontFamily: 'Roboto');
 
@@ -537,7 +537,7 @@ void main() {
   testWidgets('QcfMushafPageWidget prepares page lines progressively within a frame budget',
       (tester) async {
     final map = jsonDecode(
-      File('assets/mushaf_qcf/layout/page_050.json').readAsStringSync(),
+      File('android/mushaf_assets/src/main/assets/mushaf_qcf/layout/page_050.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final pageData = QcfMushafPageData.fromJson(map, fontFamily: 'Roboto');
 

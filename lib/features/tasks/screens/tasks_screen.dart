@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -670,37 +671,44 @@ class _TasksScreenState extends State<TasksScreen>
             ),
           ),
           child: SafeArea(
-          child: Consumer<TasksViewModel>(
-            builder: (context, vm, child) {
-              final allSunnah = vm.otherTasks;
-              final displayedSunnah = _showRemainingSunnahOnly
-                  ? allSunnah.where((t) => !t.isCompleted).toList()
-                  : allSunnah;
-
-              return PageView(
-                controller: _tabPageController,
-                allowImplicitScrolling: true,
-                physics: const _MainTabScrollPhysics(
-                  parent: ClampingScrollPhysics(),
-                ),
-                onPageChanged: (index) {
-                  if (_programmaticTargetTab != null &&
-                      _programmaticTargetTab != index) {
-                    return;
-                  }
-                  _programmaticTargetTab = null;
-                  if (_currentTabIndexNotifier.value == index) return;
-                  HapticFeedback.selectionClick();
-                  _lastBackPressTime = null;
-                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                  _currentTabIndexNotifier.value = index;
-                },
-                children: [
-                  for (int tabIdx = 0; tabIdx < 5; tabIdx++)
-                    _KeepAliveTabPage(
-                      key: ValueKey<int>(tabIdx),
-                      child: RepaintBoundary(
-                        child: _buildTabContent(
+            child: PageView.builder(
+              controller: _tabPageController,
+              itemCount: 5,
+              dragStartBehavior: DragStartBehavior.down,
+              physics: const _MainTabScrollPhysics(
+                parent: ClampingScrollPhysics(),
+              ),
+              onPageChanged: (index) {
+                if (_programmaticTargetTab != null &&
+                    _programmaticTargetTab != index) {
+                  return;
+                }
+                _programmaticTargetTab = null;
+                if (_currentTabIndexNotifier.value == index) return;
+                HapticFeedback.selectionClick();
+                _lastBackPressTime = null;
+                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                _currentTabIndexNotifier.value = index;
+              },
+              itemBuilder: (context, tabIdx) {
+                if (tabIdx == 3) {
+                  return const _KeepAliveTabPage(
+                    key: ValueKey<int>(3),
+                    child: RepaintBoundary(
+                      child: CommunityPostsScreen(embedded: true),
+                    ),
+                  );
+                }
+                return _KeepAliveTabPage(
+                  key: ValueKey<int>(tabIdx),
+                  child: RepaintBoundary(
+                    child: Consumer<TasksViewModel>(
+                      builder: (context, vm, _) {
+                        final allSunnah = vm.otherTasks;
+                        final displayedSunnah = _showRemainingSunnahOnly
+                            ? allSunnah.where((t) => !t.isCompleted).toList()
+                            : allSunnah;
+                        return _buildTabContent(
                           tabIndex: tabIdx,
                           context: context,
                           vm: vm,
@@ -710,14 +718,14 @@ class _TasksScreenState extends State<TasksScreen>
                           textScale: textScale,
                           allSunnah: allSunnah,
                           displayedSunnah: displayedSunnah,
-                        ),
-                      ),
+                        );
+                      },
                     ),
-                ],
-              );
-            },
+                  ),
+                );
+              },
+            ),
           ),
-        ),
       ),
     ),
     ),
@@ -2986,12 +2994,12 @@ class _MainTabScrollPhysics extends PageScrollPhysics {
   @override
   SpringDescription get spring => SpringDescription.withDampingRatio(
         mass: 1.0,
-        stiffness: 560.0,
+        stiffness: 380.0,
         ratio: 1.0,
       );
 
   @override
-  double get minFlingVelocity => 150.0;
+  double get minFlingVelocity => 95.0;
 }
 
 class _WorshipArchLatticePainter extends CustomPainter {

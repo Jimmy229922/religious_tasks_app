@@ -54,6 +54,26 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
     }
+
+    androidResources {
+        noCompress += "mp3"
+    }
+
+    val isApkTask = gradle.startParameter.taskNames.any {
+        it.contains("assemble", ignoreCase = true)
+    }
+    if (isApkTask) {
+        sourceSets {
+            getByName("main") {
+                assets.srcDirs(
+                    "../mushaf_assets/src/main/assets",
+                    "../adhan_assets/src/main/assets"
+                )
+            }
+        }
+    } else {
+        assetPacks += listOf(":mushaf_assets", ":adhan_assets")
+    }
 }
 
 dependencies {

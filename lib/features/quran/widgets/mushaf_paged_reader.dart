@@ -143,7 +143,7 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
     final pageList = widget.pages;
     final itemCount = pageList != null ? pageList.length : 604;
     final queue = <int>[];
-    for (final step in const <int>[1, 2, 3, 4, -1]) {
+    for (final step in const <int>[1, 2, 3, 4, 5, -1, -2]) {
       final idx = _currentIndex + (_readingDirection * step);
       if (idx < 0 || idx >= itemCount) continue;
       queue.add(_pageAt(idx));
@@ -196,7 +196,7 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
     _warmUpTimer?.cancel();
     final generation = ++_warmUpGeneration;
     _warmUpTimer = Timer(
-      const Duration(milliseconds: 450),
+      const Duration(milliseconds: 250),
       () => _runWarmUp(generation),
     );
   }

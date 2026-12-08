@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import java.io.File
 
 @Suppress("NewApi")
 class AdhanPlaybackService : Service() {
@@ -440,56 +441,108 @@ class AdhanPlaybackService : Service() {
             return
         }
 
-        val soundResId = if (soundType == 1) {
-            R.raw.prayer_reminder
-        } else {
-            getAdhanResource(prayerKey, moazzenId)
+        if (soundType == 1) {
+            try {
+                val descriptor = resources.openRawResourceFd(R.raw.prayer_reminder)
+                if (descriptor == null) {
+                    playSystemAdhanSound()
+                    return
+                }
+                startAdhanMediaPlayer { player ->
+                    player.setDataSource(
+                        descriptor.fileDescriptor,
+                        descriptor.startOffset,
+                        descriptor.length
+                    )
+                    descriptor.close()
+                }
+            } catch (_: Exception) {
+                isAdhanActive = false
+                Log.e("AdhanService", "Error playing reminder raw audio, falling back to system sound")
+                playSystemAdhanSound()
+            }
+            return
         }
 
-        if (soundResId == 0) {
+        val assetName = getAdhanAssetFileName(prayerKey, moazzenId)
+        if (assetName == null) {
             playSystemAdhanSound()
             return
         }
 
+        val assetPath = "adhan_audio/$assetName"
         try {
-            val descriptor = resources.openRawResourceFd(soundResId)
-            if (descriptor == null) {
-                playSystemAdhanSound()
-                return
+            val descriptor = try {
+                applicationContext.assets.openFd(assetPath)
+            } catch (_: Exception) {
+                null
             }
-            adhanPlayer?.release()
-            adhanPlayer = MediaPlayer().apply {
-                val attributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-                setAudioAttributes(attributes)
-
-                setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
-                descriptor.close()
-
-                setOnCompletionListener {
-                    adhanPlayer?.release()
-                    adhanPlayer = null
-                    isAdhanActive = false
-                    onAdhanAudioFinished()
+            if (descriptor != null) {
+                startAdhanMediaPlayer { player ->
+                    player.setDataSource(
+                        descriptor.fileDescriptor,
+                        descriptor.startOffset,
+                        descriptor.length
+                    )
+                    descriptor.close()
                 }
-                setOnErrorListener { _, _, _ ->
-                    adhanPlayer = null
-                    isAdhanActive = false
-                    playSystemAdhanSound()
-                    true
+            } else {
+                val cachedFile = resolveCachedAdhanFile(assetPath, assetName)
+                startAdhanMediaPlayer { player ->
+                    player.setDataSource(cachedFile.absolutePath)
                 }
-                prepare()
-                playbackStartedElapsedMs = SystemClock.elapsedRealtime()
-                isAdhanActive = true
-                start()
             }
         } catch (_: Exception) {
             isAdhanActive = false
-            Log.e("AdhanService", "Error playing adhan raw audio, falling back to system sound")
+            Log.e("AdhanService", "Error playing adhan asset audio, falling back to system sound")
             playSystemAdhanSound()
         }
+    }
+
+    private fun startAdhanMediaPlayer(configureDataSource: (MediaPlayer) -> Unit) {
+        adhanPlayer?.release()
+        adhanPlayer = MediaPlayer().apply {
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            setAudioAttributes(attributes)
+
+            configureDataSource(this)
+
+            setOnCompletionListener {
+                adhanPlayer?.release()
+                adhanPlayer = null
+                isAdhanActive = false
+                onAdhanAudioFinished()
+            }
+            setOnErrorListener { _, _, _ ->
+                adhanPlayer = null
+                isAdhanActive = false
+                playSystemAdhanSound()
+                true
+            }
+            prepare()
+            playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+            isAdhanActive = true
+            start()
+        }
+    }
+
+    private fun resolveCachedAdhanFile(assetPath: String, fileName: String): File {
+        val dir = File(cacheDir, "adhan_audio")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        val outFile = File(dir, fileName)
+        if (!outFile.exists() || outFile.length() == 0L) {
+            applicationContext.assets.open(assetPath).use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+        return outFile
     }
 
     private fun playSystemAdhanSound() {
@@ -574,16 +627,16 @@ class AdhanPlaybackService : Service() {
         }
     }
 
-    private fun getAdhanResource(prayerKey: String, moazzenId: String): Int {
-        if (moazzenId == "system") return 0
+    private fun getAdhanAssetFileName(prayerKey: String, moazzenId: String): String? {
+        if (moazzenId == "system") return null
         val isFajr = prayerKey.lowercase() == "fajr"
         return when (moazzenId) {
-            "afasy" -> if (isFajr) R.raw.afasy_fajr else R.raw.afasy_others
-            "basit" -> if (isFajr) R.raw.basit_fajr else R.raw.basit_others
-            "minshawi" -> if (isFajr) R.raw.minshawi_fajr else R.raw.minshawi_others
-            "muaiqly" -> if (isFajr) R.raw.muaiqly_fajr else R.raw.muaiqly_others
-            "dosari" -> if (isFajr) R.raw.dosari_fajr else R.raw.dosari_others
-            else -> if (isFajr) R.raw.default_fajr else R.raw.default_others
+            "afasy" -> if (isFajr) "afasy_fajr.mp3" else "afasy_others.mp3"
+            "basit" -> if (isFajr) "basit_fajr.mp3" else "basit_others.mp3"
+            "minshawi" -> if (isFajr) "minshawi_fajr.mp3" else "minshawi_others.mp3"
+            "muaiqly" -> if (isFajr) "muaiqly_fajr.mp3" else "muaiqly_others.mp3"
+            "dosari" -> if (isFajr) "dosari_fajr.mp3" else "dosari_others.mp3"
+            else -> if (isFajr) "default_fajr.mp3" else "default_others.mp3"
         }
     }
 

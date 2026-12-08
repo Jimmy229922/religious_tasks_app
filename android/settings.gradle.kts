@@ -32,3 +32,5 @@ plugins {
 }
 
 include(":app")
+include(":mushaf_assets")
+include(":adhan_assets")
