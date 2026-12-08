@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
@@ -13,6 +14,12 @@ Future<void> showAppUpdateNoticeDialog(
   required SharedPreferences prefs,
 }) async {
   bool dontShowToday = false;
+  String currentVersion = '';
+  try {
+    final packageInfo = await PackageInfo.fromPlatform();
+    currentVersion = packageInfo.version.trim();
+  } catch (_) {}
+  if (!context.mounted) return;
 
   await showDialog<void>(
     context: context,
@@ -22,6 +29,7 @@ Future<void> showAppUpdateNoticeDialog(
         builder: (ctx, setDialogState) {
           return AppUpdateNoticeDialog(
             updateInfo: updateInfo,
+            currentVersion: currentVersion,
             dontShowToday: dontShowToday,
             onToggleDontShowToday: (val) {
               setDialogState(() {
@@ -42,6 +50,7 @@ Future<void> showAppUpdateNoticeDialog(
 
 class AppUpdateNoticeDialog extends StatelessWidget {
   final Map<String, dynamic> updateInfo;
+  final String currentVersion;
   final bool dontShowToday;
   final ValueChanged<bool> onToggleDontShowToday;
   final VoidCallback onClose;
@@ -49,6 +58,7 @@ class AppUpdateNoticeDialog extends StatelessWidget {
   const AppUpdateNoticeDialog({
     super.key,
     required this.updateInfo,
+    this.currentVersion = '',
     required this.dontShowToday,
     required this.onToggleDontShowToday,
     required this.onClose,
@@ -63,14 +73,14 @@ class AppUpdateNoticeDialog extends StatelessWidget {
     final accentDark = context.primaryDarkColor;
 
     final rawVersion = (updateInfo['version'] as String? ?? '').trim();
-    final buildNum = (updateInfo['buildNumber'] as num?)?.toInt() ?? 0;
+    final rawCurrentVersion = currentVersion.trim();
     final rawNotes = (updateInfo['releaseNotes'] as String? ?? '').trim();
 
-    final versionBadgeText = rawVersion.isNotEmpty
-        ? 'الإصدار ${QuranTextFormatter.toArabicDigits(rawVersion)}'
-        : (buildNum > 0
-            ? 'التحديث #${QuranTextFormatter.toArabicDigits(buildNum.toString())}'
-            : 'إصدار جديد متاح');
+    final versionBadgeText = rawVersion.isEmpty
+        ? null
+        : (rawCurrentVersion.isNotEmpty
+            ? 'من ${QuranTextFormatter.toArabicDigits(rawCurrentVersion)} إلى الإصدار الجديد ${QuranTextFormatter.toArabicDigits(rawVersion)}'
+            : 'الإصدار الجديد ${QuranTextFormatter.toArabicDigits(rawVersion)}');
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -130,30 +140,33 @@ class AppUpdateNoticeDialog extends StatelessWidget {
                     color: isDark ? Colors.white : const Color(0xFF0F172A),
                   ),
                 ),
-                const SizedBox(height: 8),
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: gold.withValues(alpha: isDark ? 0.16 : 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: gold.withValues(alpha: 0.55),
+                if (versionBadgeText != null) ...[
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
                       ),
-                    ),
-                    child: Text(
-                      versionBadgeText,
-                      style: GoogleFonts.cairo(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? goldLight : const Color(0xFF92400E),
+                      decoration: BoxDecoration(
+                        color: gold.withValues(alpha: isDark ? 0.16 : 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: gold.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      child: Text(
+                        versionBadgeText,
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? goldLight : const Color(0xFF92400E),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   'تم طرح تحديث جديد للتطبيق على متجر Google Play يحمل تحسينات جديدة ومزايا إضافية. يُفضّل تحديث التطبيق من المتجر للحصول على أفضل تجربة.',
