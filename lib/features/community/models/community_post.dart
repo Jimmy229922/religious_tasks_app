@@ -10,6 +10,8 @@ class CommunityPost {
   final bool isLikedByMe;
   final bool isMine;
   final String? rejectionReason;
+  final bool isPinned;
+  final DateTime? pinnedAt;
   final DateTime createdAt;
   final DateTime? approvedAt;
   final DateTime? expiresAt;
@@ -24,6 +26,8 @@ class CommunityPost {
     required this.isLikedByMe,
     required this.isMine,
     this.rejectionReason,
+    this.isPinned = false,
+    this.pinnedAt,
     required this.createdAt,
     this.approvedAt,
     this.expiresAt,
@@ -57,6 +61,8 @@ class CommunityPost {
       isLikedByMe: isLikedByMe ?? this.isLikedByMe,
       isMine: isMine,
       rejectionReason: rejectionReason,
+      isPinned: isPinned,
+      pinnedAt: pinnedAt,
       createdAt: createdAt,
       approvedAt: approvedAt,
       expiresAt: expiresAt,
@@ -92,6 +98,8 @@ class CommunityPost {
       isLikedByMe: likedPostIds.contains(id),
       isMine: currentUserId != null && currentUserId == authorId,
       rejectionReason: map['rejection_reason']?.toString(),
+      isPinned: map['is_pinned'] == true,
+      pinnedAt: parseDate(map['pinned_at']),
       createdAt: parseDate(map['created_at']) ?? DateTime.now(),
       approvedAt: parseDate(map['approved_at']),
       expiresAt: parseDate(map['expires_at']),

@@ -8,7 +8,6 @@ import 'package:provider/provider.dart';
 
 import '../core/constants/app_constants.dart';
 import '../features/splash/screens/splash_screen.dart';
-import '../features/tasks/screens/tasks_screen.dart';
 import '../core/theme/theme_provider.dart';
 import '../features/radio/screens/radio_screen.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -217,9 +216,7 @@ class _ReligiousAppState extends State<ReligiousApp>
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: widget.initialOnboardingCompleted
-          ? TasksScreen(themeProvider: themeProvider)
-          : SplashScreen(themeProvider: themeProvider),
+      home: SplashScreen(themeProvider: themeProvider),
     );
   }
 }

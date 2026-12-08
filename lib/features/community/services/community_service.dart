@@ -48,10 +48,12 @@ class CommunityService {
     final Future<dynamic> postsFuture = client
         .from('community_posts')
         .select(
-          'id, author_id, author_name, content, status, likes_count, created_at, approved_at, expires_at',
+          'id, author_id, author_name, content, status, likes_count, is_pinned, pinned_at, created_at, approved_at, expires_at',
         )
         .eq('status', 'approved')
         .gt('expires_at', nowIso)
+        .order('is_pinned', ascending: false)
+        .order('pinned_at', ascending: false)
         .order('approved_at', ascending: false)
         .limit(100)
         .timeout(const Duration(seconds: 12));
@@ -106,7 +108,7 @@ class CommunityService {
     final rows = await client
         .from('community_posts')
         .select(
-          'id, author_id, author_name, content, status, likes_count, rejection_reason, created_at, approved_at, expires_at',
+          'id, author_id, author_name, content, status, likes_count, rejection_reason, is_pinned, pinned_at, created_at, approved_at, expires_at',
         )
         .eq('author_id', uid)
         .order('created_at', ascending: false)

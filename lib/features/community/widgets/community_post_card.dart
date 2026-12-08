@@ -56,26 +56,35 @@ class CommunityPostCard extends StatelessWidget {
         ? String.fromCharCode(trimmedAuthor.runes.first)
         : 'م';
     final displayTime = post.approvedAt ?? post.createdAt;
+    final isPinned = post.isPinned;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      margin: EdgeInsets.only(bottom: isPinned ? 10 : 12),
+      padding: isPinned
+          ? const EdgeInsets.fromLTRB(13, 10, 13, 8)
+          : const EdgeInsets.fromLTRB(16, 14, 16, 12),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: context.appCardGradient,
           begin: Alignment.topRight,
           end: Alignment.bottomLeft,
         ),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(isPinned ? 16 : 20),
         border: Border.all(
-          color: _gold.withValues(alpha: isDark ? 0.35 : 0.48),
-          width: 1.15,
+          color: isPinned
+              ? _gold.withValues(alpha: isDark ? 0.72 : 0.85)
+              : _gold.withValues(alpha: isDark ? 0.35 : 0.48),
+          width: isPinned ? 1.4 : 1.15,
         ),
         boxShadow: [
           BoxShadow(
-            color: (isDark ? Colors.black : _gold)
-                .withValues(alpha: isDark ? 0.25 : 0.08),
-            blurRadius: 12,
+            color: (isPinned ? _gold : (isDark ? Colors.black : _gold))
+                .withValues(
+                  alpha: isPinned
+                      ? (isDark ? 0.16 : 0.14)
+                      : (isDark ? 0.25 : 0.08),
+                ),
+            blurRadius: isPinned ? 12 : 12,
             offset: const Offset(0, 4),
           ),
         ],
@@ -86,8 +95,8 @@ class CommunityPostCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: isPinned ? 32 : 40,
+                height: isPinned ? 32 : 40,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: LinearGradient(
@@ -99,7 +108,7 @@ class CommunityPostCard extends StatelessWidget {
                   ),
                   border: Border.all(
                     color: _gold.withValues(alpha: 0.75),
-                    width: 1.3,
+                    width: isPinned ? 1.1 : 1.3,
                   ),
                 ),
                 child: Center(
@@ -108,12 +117,12 @@ class CommunityPostCard extends StatelessWidget {
                     style: GoogleFonts.cairo(
                       color: isDark ? _goldLight : Colors.white,
                       fontWeight: FontWeight.bold,
-                      fontSize: 16,
+                      fontSize: isPinned ? 13.5 : 16,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: isPinned ? 8 : 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -126,7 +135,7 @@ class CommunityPostCard extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.cairo(
-                              fontSize: 14,
+                              fontSize: isPinned ? 13 : 14,
                               fontWeight: FontWeight.bold,
                               color: textPrimary,
                             ),
@@ -146,7 +155,7 @@ class CommunityPostCard extends StatelessWidget {
                             child: Text(
                               'أنت',
                               style: GoogleFonts.cairo(
-                                fontSize: 10,
+                                fontSize: isPinned ? 9.5 : 10,
                                 fontWeight: FontWeight.bold,
                                 color: isDark ? _goldLight : accent,
                               ),
@@ -159,17 +168,26 @@ class CommunityPostCard extends StatelessWidget {
                     Text(
                       _formatRelativeTime(displayTime),
                       style: GoogleFonts.cairo(
-                        fontSize: 11,
+                        fontSize: isPinned ? 10 : 11,
                         color: textMuted,
                       ),
                     ),
                   ],
                 ),
               ),
-              if (showStatusBadge)
-                _buildStatusBadge(isDark)
-              else if (post.daysRemaining > 0)
-                _buildExpiryChip(isDark, textMuted),
+              if (isPinned || showStatusBadge || post.daysRemaining > 0)
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    if (isPinned) _buildPinnedBadge(isDark),
+                    if (showStatusBadge)
+                      _buildStatusBadge(isDark)
+                    else if (post.daysRemaining > 0)
+                      _buildExpiryChip(isDark, textMuted),
+                  ],
+                ),
               if (onDelete != null || onReport != null)
                 PopupMenuButton<String>(
                   icon: Icon(
@@ -227,12 +245,12 @@ class CommunityPostCard extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: isPinned ? 7 : 12),
           Text(
             post.content,
             style: GoogleFonts.cairo(
-              fontSize: 14.5,
-              height: 1.75,
+              fontSize: isPinned ? 13 : 14.5,
+              height: isPinned ? 1.55 : 1.75,
               color: isDark
                   ? Colors.white.withValues(alpha: 0.93)
                   : const Color(0xFF1E293B),
@@ -260,12 +278,12 @@ class CommunityPostCard extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 12),
+          SizedBox(height: isPinned ? 8 : 12),
           Divider(
             height: 1,
             color: _gold.withValues(alpha: isDark ? 0.18 : 0.25),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: isPinned ? 6 : 8),
           Row(
             children: [
               InkWell(
@@ -278,17 +296,22 @@ class CommunityPostCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
+                  padding: isPinned
+                      ? const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        )
+                      : const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                   decoration: BoxDecoration(
                     color: post.isLikedByMe
                         ? const Color(0xFFE11D48).withValues(alpha: 0.14)
                         : (isDark
                             ? Colors.white.withValues(alpha: 0.05)
                             : const Color(0xFFF1F5F9)),
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(isPinned ? 11 : 14),
                     border: Border.all(
                       color: post.isLikedByMe
                           ? const Color(0xFFE11D48).withValues(alpha: 0.5)
@@ -305,19 +328,19 @@ class CommunityPostCard extends StatelessWidget {
                           post.isLikedByMe
                               ? Icons.favorite_rounded
                               : Icons.favorite_border_rounded,
-                          size: 18,
+                          size: isPinned ? 15 : 18,
                           color: post.isLikedByMe
                               ? const Color(0xFFE11D48)
                               : textMuted,
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      SizedBox(width: isPinned ? 4 : 6),
                       Text(
                         QuranTextFormatter.toArabicDigits(
                           post.likesCount.toString(),
                         ),
                         style: GoogleFonts.cairo(
-                          fontSize: 12.5,
+                          fontSize: isPinned ? 11 : 12.5,
                           fontWeight: FontWeight.bold,
                           color: post.isLikedByMe
                               ? const Color(0xFFE11D48)
@@ -328,7 +351,7 @@ class CommunityPostCard extends StatelessWidget {
                       Text(
                         'إعجاب',
                         style: GoogleFonts.cairo(
-                          fontSize: 11.5,
+                          fontSize: isPinned ? 10.5 : 11.5,
                           fontWeight: FontWeight.w600,
                           color: post.isLikedByMe
                               ? const Color(0xFFE11D48)
@@ -350,6 +373,38 @@ class CommunityPostCard extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPinnedBadge(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
+      decoration: BoxDecoration(
+        color: _gold.withValues(alpha: isDark ? 0.18 : 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.55 : 0.65),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.push_pin_rounded,
+            size: 11,
+            color: isDark ? _goldLight : const Color(0xFF92400E),
+          ),
+          const SizedBox(width: 3),
+          Text(
+            'مثبت',
+            style: GoogleFonts.cairo(
+              fontSize: 9.5,
+              fontWeight: FontWeight.bold,
+              color: isDark ? _goldLight : const Color(0xFF92400E),
+            ),
           ),
         ],
       ),

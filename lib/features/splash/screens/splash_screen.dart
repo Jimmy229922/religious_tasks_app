@@ -58,20 +58,23 @@ class _SplashScreenState extends State<SplashScreen> {
 
   Future<void> _checkOnboardingAndNavigate() async {
     try {
-      final prefsFuture = StorageService.isInitialized
+      final prefs = await (StorageService.isInitialized
           ? Future<SharedPreferences>.value(StorageService.instance.prefs)
-          : SharedPreferences.getInstance();
-      final prefs = await prefsFuture;
+          : SharedPreferences.getInstance());
       final bool onboardingCompleted =
           prefs.getBool('onboarding_completed') ?? false;
 
-      if (!mounted) return;
-
       if (onboardingCompleted) {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        if (!mounted) return;
         _navigateToHome();
       } else {
-        bool allGranted =
-            await _areAllPermissionsGranted().catchError((e) => false);
+        final results = await Future.wait<dynamic>([
+          _areAllPermissionsGranted().catchError((e) => false),
+          Future<void>.delayed(const Duration(milliseconds: 1500)),
+        ]);
+        final bool allGranted = results[0] as bool;
+        if (!mounted) return;
         if (allGranted) {
           await prefs.setBool('onboarding_completed', true);
           _navigateToHome();

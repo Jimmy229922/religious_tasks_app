@@ -7,10 +7,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -20,7 +16,6 @@ class MainActivity : AudioServiceActivity() {
     private var qiblaSensorHandler: QiblaSensorHandler? = null
     private var methodChannel: MethodChannel? = null
     private var pendingWidgetTarget: String? = null
-    private var nativeSplashOverlay: NativeSplashOverlay? = null
 
     companion object {
         private const val REQUEST_CODE_PICK_ACCOUNT = 1009
@@ -32,29 +27,6 @@ class MainActivity : AudioServiceActivity() {
             window.decorView.isForceDarkAllowed = false
         }
         extractWidgetTarget(intent)
-        attachNativeSplash()
-    }
-
-    private fun attachNativeSplash() {
-        val root = findViewById<FrameLayout>(android.R.id.content) ?: return
-        val overlay = NativeSplashOverlay(this)
-        nativeSplashOverlay = overlay
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars =
-            !overlay.isDarkTheme
-        root.addView(
-            overlay,
-            ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-    }
-
-    override fun onDestroy() {
-        nativeSplashOverlay?.cancelAndDetach()
-        nativeSplashOverlay = null
-        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -113,8 +85,6 @@ class MainActivity : AudioServiceActivity() {
         channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "hideNativeSplash" -> {
-                        nativeSplashOverlay?.requestDismiss()
-                        nativeSplashOverlay = null
                         result.success(null)
                     }
                     "getInitialWidgetTarget" -> {
