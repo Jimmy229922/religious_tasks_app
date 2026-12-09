@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../data/athkar_data.dart';
 import '../models/dhikr_item.dart';
 import '../providers/athkar_view_model.dart';
+import '../services/athkar_audio_service.dart';
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/services/athkar_tracking_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
@@ -22,6 +23,7 @@ import '../widgets/dhikr_card.dart';
 import '../widgets/details/athkar_header.dart';
 import '../widgets/details/athkar_controls.dart';
 import '../widgets/details/athkar_empty_state.dart';
+import '../widgets/details/athkar_audio_mini_player.dart';
 import '../widgets/details/athkar_focus_navigator.dart';
 
 class AthkarDetailsScreen extends StatefulWidget {
@@ -80,6 +82,108 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
     }
 
     _loadProgress();
+    AthkarAudioService.instance.counterIncrementNotifier.addListener(
+      _onAudioCounterIncrement,
+    );
+    AthkarAudioService.instance.activeItemNotifier.addListener(
+      _onActiveAudioItemChanged,
+    );
+  }
+
+  String get _audioCategoryKey => AthkarAudioService.categoryKeyFrom(
+        isMorning: widget.isMorning,
+        title: widget.title,
+      );
+
+  void _onAudioCounterIncrement() {
+    final event = AthkarAudioService.instance.counterIncrementNotifier.value;
+    if (!mounted || event == null || event.categoryKey != _audioCategoryKey) {
+      return;
+    }
+    if (event.allIndex < 0 || event.allIndex >= _allAthkar.length) return;
+    final item = _allAthkar[event.allIndex];
+    if (item.current >= event.current) return;
+    if (_removingItems.contains(item)) return;
+
+    HapticFeedback.lightImpact();
+    setState(() {
+      item.current = event.current.clamp(0, item.count);
+    });
+
+    if (item.current >= item.count) {
+      HapticFeedback.mediumImpact();
+      if (!_showCompleted) {
+        _scheduleRemovalSequence(item);
+      }
+    }
+
+    _checkCelebration();
+  }
+
+  void _onActiveAudioItemChanged() {
+    if (!mounted || !_focusMode) return;
+    final active = AthkarAudioService.instance.activeItemNotifier.value;
+    if (active == null || active.categoryKey != _audioCategoryKey) return;
+    if (active.allIndex < 0 || active.allIndex >= _allAthkar.length) return;
+    final visIdx = _visibleAthkar.indexOf(_allAthkar[active.allIndex]);
+    if (visIdx != -1 && visIdx != _focusIndex) {
+      setState(() {
+        _focusIndex = visIdx;
+      });
+    }
+  }
+
+  void _jumpToActiveAudioCard() {
+    final active = AthkarAudioService.instance.activeItemNotifier.value;
+    if (active == null || active.categoryKey != _audioCategoryKey) return;
+    if (active.allIndex < 0 || active.allIndex >= _allAthkar.length) return;
+    final item = _allAthkar[active.allIndex];
+    final visIdx = _visibleAthkar.indexOf(item);
+    if (visIdx == -1) return;
+    if (_focusMode) {
+      if (visIdx != _focusIndex) {
+        setState(() {
+          _focusIndex = visIdx;
+        });
+      }
+      return;
+    }
+    if (_scrollController.hasClients && _visibleAthkar.isNotEmpty) {
+      final maxScroll = _scrollController.position.maxScrollExtent;
+      final ratio = visIdx / _visibleAthkar.length;
+      _scrollController.animateTo(
+        (maxScroll * ratio).clamp(0.0, maxScroll),
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _togglePlayContinuousAudio() {
+    if (_isLoading || _allAthkar.isEmpty) return;
+    final state = AthkarAudioService.instance.state;
+    if (state.isActive && state.categoryKey == _audioCategoryKey) {
+      if (state.status == AthkarPlaybackStatus.playing ||
+          state.status == AthkarPlaybackStatus.paused ||
+          state.status == AthkarPlaybackStatus.error) {
+        AthkarAudioService.instance.togglePlayPause();
+        return;
+      }
+    }
+    int? startIndex;
+    if (_focusMode &&
+        _focusIndex >= 0 &&
+        _focusIndex < _visibleAthkar.length &&
+        _visibleAthkar[_focusIndex].hasAudio) {
+      final idx = _allAthkar.indexOf(_visibleAthkar[_focusIndex]);
+      if (idx != -1) startIndex = idx;
+    }
+    AthkarAudioService.instance.playContinuous(
+      categoryKey: _audioCategoryKey,
+      categoryTitle: widget.title,
+      items: _allAthkar,
+      startIndex: startIndex,
+    );
   }
 
   @override
@@ -142,6 +246,12 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
 
   @override
   void dispose() {
+    AthkarAudioService.instance.counterIncrementNotifier.removeListener(
+      _onAudioCounterIncrement,
+    );
+    AthkarAudioService.instance.activeItemNotifier.removeListener(
+      _onActiveAudioItemChanged,
+    );
     _scrollController.dispose();
     super.dispose();
   }
@@ -373,6 +483,14 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
       item.current++;
     });
     _saveProgress();
+    final allIdx = _allAthkar.indexOf(item);
+    if (allIdx != -1) {
+      AthkarAudioService.instance.syncItemProgress(
+        _audioCategoryKey,
+        allIdx,
+        item.current,
+      );
+    }
 
     if (item.current >= item.count) {
       HapticFeedback.mediumImpact();
@@ -518,6 +636,14 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
       item.current = item.count;
     });
     _saveProgress();
+    final allIdx = _allAthkar.indexOf(item);
+    if (allIdx != -1) {
+      AthkarAudioService.instance.syncItemProgress(
+        _audioCategoryKey,
+        allIdx,
+        item.current,
+      );
+    }
     if (!_showCompleted) {
       _scheduleRemovalSequence(item);
     }
@@ -544,9 +670,75 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
     );
   }
 
+  Widget _buildDhikrCard(
+    DhikrItem item,
+    int visibleIndex, {
+    required bool isFocus,
+  }) {
+    final isSurahMulk = _isSurahMulkItem(item);
+    final allIndex = _allAthkar.indexOf(item);
+    final VoidCallback? openAction =
+        isSurahMulk ? () => _openSurahMulkReader(item) : null;
+    final String? actionLabel =
+        isSurahMulk ? 'اقرأ سورة الملك في المصحف 📖' : null;
+
+    if (!item.hasAudio || allIndex == -1) {
+      return DhikrCard(
+        item: item,
+        index: visibleIndex,
+        displayNumber: allIndex + 1,
+        totalCount: _allAthkar.length,
+        isFocus: isFocus,
+        isMorning: widget.isMorning,
+        isSleep: _isSleepAthkar,
+        trueBlackMode: _isNightMode,
+        fontScale: _fontScale,
+        fallbackReward: _fallbackReward,
+        onIncrement: _increment,
+        onOpenAction: openAction,
+        actionLabel: actionLabel,
+      );
+    }
+
+    return ValueListenableBuilder<AthkarPlaybackState>(
+      valueListenable: AthkarAudioService.instance.stateNotifier,
+      builder: (context, playback, _) {
+        final isSameTrack = playback.categoryKey == _audioCategoryKey &&
+            playback.allIndex == allIndex;
+        final isPlaying = isSameTrack &&
+            playback.status == AthkarPlaybackStatus.playing;
+        final isLoading = isSameTrack &&
+            playback.status == AthkarPlaybackStatus.loading;
+
+        return DhikrCard(
+          item: item,
+          index: visibleIndex,
+          displayNumber: allIndex + 1,
+          totalCount: _allAthkar.length,
+          isFocus: isFocus,
+          isMorning: widget.isMorning,
+          isSleep: _isSleepAthkar,
+          trueBlackMode: _isNightMode,
+          fontScale: _fontScale,
+          fallbackReward: _fallbackReward,
+          onIncrement: _increment,
+          onOpenAction: openAction,
+          actionLabel: actionLabel,
+          isAudioPlaying: isPlaying,
+          isAudioLoading: isLoading,
+          onPlayAudio: () => AthkarAudioService.instance.playSingle(
+            categoryKey: _audioCategoryKey,
+            categoryTitle: widget.title,
+            items: _allAthkar,
+            allIndex: allIndex,
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildAnimatedItem(BuildContext context, DhikrItem item, int index) {
     final isRemoving = _removingItems.contains(item);
-    final isSurahMulk = _isSurahMulkItem(item);
     return AnimatedSwitcher(
       key: ObjectKey(item),
       duration: _removeDuration,
@@ -572,23 +764,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
           ? const SizedBox.shrink(key: ValueKey('removed'))
           : KeyedSubtree(
               key: ObjectKey(item),
-              child: DhikrCard(
-                item: item,
-                index: index,
-                displayNumber: _allAthkar.indexOf(item) + 1,
-                totalCount: _allAthkar.length,
-                isFocus: false,
-                isMorning: widget.isMorning,
-                isSleep: _isSleepAthkar,
-                trueBlackMode: _isNightMode,
-                fontScale: _fontScale,
-                fallbackReward: _fallbackReward,
-                onIncrement: _increment,
-                onOpenAction:
-                    isSurahMulk ? () => _openSurahMulkReader(item) : null,
-                actionLabel:
-                    isSurahMulk ? 'اقرأ سورة الملك في المصحف 📖' : null,
-              ),
+              child: _buildDhikrCard(item, index, isFocus: false),
             ),
     );
   }
@@ -625,29 +801,11 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
               ),
             );
           },
-          child: isRemoving
+              child: isRemoving
               ? SizedBox.shrink(key: ValueKey('removed_${item.hashCode}'))
               : KeyedSubtree(
                   key: ObjectKey(item),
-                  child: DhikrCard(
-                    item: item,
-                    index: _focusIndex,
-                    displayNumber: _allAthkar.indexOf(item) + 1,
-                    totalCount: _allAthkar.length,
-                    isFocus: true,
-                    isMorning: widget.isMorning,
-                    isSleep: _isSleepAthkar,
-                    trueBlackMode: _isNightMode,
-                    fontScale: _fontScale,
-                    fallbackReward: _fallbackReward,
-                    onIncrement: _increment,
-                    onOpenAction: _isSurahMulkItem(item)
-                        ? () => _openSurahMulkReader(item)
-                        : null,
-                    actionLabel: _isSurahMulkItem(item)
-                        ? 'اقرأ سورة الملك في المصحف 📖'
-                        : null,
-                  ),
+                  child: _buildDhikrCard(item, _focusIndex, isFocus: true),
                 ),
         ),
         const SizedBox(height: 12),
@@ -843,6 +1001,14 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
                 _focusIndex = 0;
               });
               _saveProgress();
+              AthkarAudioService.instance.syncAllProgress(
+                _audioCategoryKey,
+                _allAthkar,
+              );
+              if (AthkarAudioService.instance.state.categoryKey ==
+                  _audioCategoryKey) {
+                AthkarAudioService.instance.stop();
+              }
               Navigator.pop(ctx);
             },
             child: const Text("تأكيد"),
@@ -1054,6 +1220,38 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
                   onPressed: _exitScreen,
                 ),
                 actions: [
+                  ValueListenableBuilder<AthkarPlaybackState>(
+                    valueListenable: AthkarAudioService.instance.stateNotifier,
+                    builder: (context, playback, _) {
+                      final isSameCategory = playback.isActive &&
+                          playback.categoryKey == _audioCategoryKey;
+                      final isPlaying = isSameCategory &&
+                          playback.status == AthkarPlaybackStatus.playing;
+                      final isLoading = isSameCategory &&
+                          playback.status == AthkarPlaybackStatus.loading;
+                      return IconButton(
+                        icon: isLoading
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Icon(
+                                isPlaying
+                                    ? Icons.pause_circle_outline_rounded
+                                    : Icons.headphones_rounded,
+                              ),
+                        tooltip: isPlaying
+                            ? "إيقاف التشغيل المتواصل"
+                            : "تشغيل الأذكار متواصلة",
+                        onPressed:
+                            _isLoading ? null : _togglePlayContinuousAudio,
+                      );
+                    },
+                  ),
                   IconButton(
                     icon: const Icon(Icons.info_outline_rounded),
                     tooltip: "دليل المزايا",
@@ -1083,7 +1281,17 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
                           colors: context.appBgGradient,
                         ),
                       ),
-                      child: _buildContent(context),
+                      child: Column(
+                        children: [
+                          Expanded(child: _buildContent(context)),
+                          AthkarAudioMiniPlayer(
+                            isMorning: widget.isMorning,
+                            isSleep: _isSleepAthkar,
+                            isDark: _isNightMode,
+                            onTapTrack: _jumpToActiveAudioCard,
+                          ),
+                        ],
+                      ),
                     ),
             ),
           ),

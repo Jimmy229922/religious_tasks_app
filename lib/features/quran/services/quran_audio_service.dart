@@ -10,6 +10,7 @@ import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/models/quran_reciter.dart';
+import 'package:religious_tasks_app/features/athkar/services/athkar_audio_service.dart';
 import 'package:religious_tasks_app/shared/services/audio/radio_service.dart';
 
 enum QuranPlaybackStatus {
@@ -300,6 +301,8 @@ class QuranAudioService {
 
     try {
       await RadioService().stop();
+      if (token != _playToken) return;
+      await AthkarAudioService.instance.stop();
       if (token != _playToken) return;
 
       final player = await _ensurePlayerInitialized();

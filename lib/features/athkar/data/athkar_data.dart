@@ -10,6 +10,10 @@ class DhikrSeed {
   final String source;
   final int count;
   final bool isOptional;
+  final String? audioUrl;
+  final String? fallbackAudioUrl;
+  final int? audioRepeatOverride;
+  final String? audioTitle;
 
   const DhikrSeed({
     required this.text,
@@ -18,8 +22,26 @@ class DhikrSeed {
     this.source = '',
     required this.count,
     this.isOptional = false,
+    this.audioUrl,
+    this.fallbackAudioUrl,
+    this.audioRepeatOverride,
+    this.audioTitle,
   });
 }
+
+String _hisnUrl(int id) => 'https://www.hisnmuslim.com/audio/ar/$id.mp3';
+String _hisnFallbackUrl(int id) =>
+    'https://cdn.jsdelivr.net/gh/rn0x/Adhkar-json@main/audio/$id.mp3';
+String _quranSurahUrl(int surah) =>
+    'https://cdn.mp3quran.net/audio/mishary-alafasy/r1/${surah.toString().padLeft(3, '0')}.mp3';
+const String _ayatKursiAudioUrl =
+    'https://everyayah.com/data/Alafasy_64kbps/002255.mp3';
+const String _ayatKursiFallbackUrl = 'https://www.hisnmuslim.com/audio/ar/75.mp3';
+String _masnunUrl(int id) => 'https://islamicapi.com/audio/dua/$id.mp3';
+String _masnunFallbackUrl(int id) =>
+    'https://cdn.jsdelivr.net/gh/islamicapi/masnun-dua@main/audio/$id.mp3';
+const String _eveningBlessingAudioUrl =
+    'https://cdn.jsdelivr.net/gh/kemolama89-netizen/dethar-application@main/public/audio/adhkar/evening/morning_007.mp3';
 
 enum CustomDhikrTarget { morning, evening, both }
 
@@ -201,31 +223,40 @@ const String _sleepWudu =
     'اللَّهُمَّ أَسْلَمْتُ نَفْسِي إِلَيْك، وَفَوَّضْتُ أَمْرِي إِلَيْك، وَوَجَّهْتُ وَجْهِي إِلَيْك، وَأَلْجَأْتُ ظَهْرِي إِلَيْك، رَغْبَةً وَرَهْبَةً إِلَيْك، لَا مَلْجَأَ وَلَا مَنْجَا مِنْكَ إِلَّا إِلَيْك، آمَنْتُ بِكِتَابِكَ الَّذِي أَنْزَلْتَ، وَبِنَبِيِّكَ الَّذِي أَرْسَلْتَ.';
 const String _surahMulk = 'قِرَاءَةُ سُورَةِ الْمُلْكِ.';
 
-const DhikrSeed _ridhaSeed = DhikrSeed(
+final DhikrSeed _ridhaSeed = DhikrSeed(
   text: _ridhaText,
   reward: 'حقا على الله أن يرضيه',
   virtueDetails:
       'من قال حين يصبح وحين يمسي ثلاث مرات: رضيت بالله رباً وبالإسلام ديناً وبمحمد ﷺ نبياً، كان حقاً على الله أن يرضيه يوم القيامة، وهو تجديد يومي للرضا واليقين.',
   source: 'سنن أبي داود (5072) والترمذي (3389) ومسند أحمد، عن ثوبان رضي الله عنه.',
   count: 3,
+  audioUrl: _hisnUrl(87),
+  fallbackAudioUrl: _hisnFallbackUrl(87),
+  audioTitle: 'رضيت بالله رباً',
 );
-const DhikrSeed _hisbiAllahSeed = DhikrSeed(
+final DhikrSeed _hisbiAllahSeed = DhikrSeed(
   text: _hisbiAllahText,
   reward: 'كفاية الهم والبلاء',
   virtueDetails:
       'من داوم على قولها سبع مرات صباحاً ومساءً صادقاً متوكلاً على الله، كفاه الله ما أهمّه من أمور الدنيا والآخرة ودفع عنه أسباب القلق والاضطراب.',
   source: 'سنن أبي داود (5081) موقوفاً على أبي الدرداء رضي الله عنه، وعمل اليوم والليلة لابن السني.',
   count: 7,
+  audioUrl: _hisnUrl(83),
+  fallbackAudioUrl: _hisnFallbackUrl(83),
+  audioTitle: 'حسبي الله لا إله إلا هو',
 );
-const DhikrSeed _bismillahSeed = DhikrSeed(
+final DhikrSeed _bismillahSeed = DhikrSeed(
   text: _bismillahText,
   reward: 'حفظ من كل سوء',
   virtueDetails:
       'من قالها ثلاث مرات إذا أصبح لم تصبه فجأة بلاء حتى يمسي، ومن قالها حين يمسي ثلاث مرات لم تصبه فجأة بلاء حتى يصبح، وفيه توكل وحفظ بأسماء الله الحسنى.',
   source: 'سنن أبي داود (5088) والترمذي (3388) وابن ماجه (3869)، عن عثمان بن عفان رضي الله عنه (حديث حسن صحيح).',
   count: 3,
+  audioUrl: _hisnUrl(86),
+  fallbackAudioUrl: _hisnFallbackUrl(86),
+  audioTitle: 'بسم الله الذي لا يضر',
 );
-const DhikrSeed _tahlilOptionalSeed = DhikrSeed(
+final DhikrSeed _tahlilOptionalSeed = DhikrSeed(
   text: _tahlilText,
   reward: 'توحيد وتجديد الإيمان وذكر عظيم (ذكر إضافي)',
   virtueDetails:
@@ -233,8 +264,11 @@ const DhikrSeed _tahlilOptionalSeed = DhikrSeed(
   source: 'متفق عليه: صحيح البخاري (3293) وصحيح مسلم (2691) عن أبي هريرة رضي الله عنه.',
   count: 100,
   isOptional: true,
+  audioUrl: _hisnUrl(93),
+  fallbackAudioUrl: _hisnFallbackUrl(93),
+  audioTitle: 'لا إله إلا الله وحده لا شريك له',
 );
-const DhikrSeed _subhanAllahSeed = DhikrSeed(
+final DhikrSeed _subhanAllahSeed = DhikrSeed(
   text: _subhanAllahText,
   reward: 'غفران الذنوب وإن كانت مثل زبد البحر (ذكر إضافي)',
   virtueDetails:
@@ -242,24 +276,33 @@ const DhikrSeed _subhanAllahSeed = DhikrSeed(
   source: 'صحيح مسلم (2692) ومتفق عليه في فضلها (البخاري 6405 ومسلم 2691) عن أبي هريرة رضي الله عنه.',
   count: 100,
   isOptional: true,
+  audioUrl: _hisnUrl(91),
+  fallbackAudioUrl: _hisnFallbackUrl(91),
+  audioTitle: 'سبحان الله وبحمده',
 );
-const DhikrSeed _salawatSeed = DhikrSeed(
+final DhikrSeed _salawatSeed = DhikrSeed(
   text: _salawatText,
   reward: 'الصلاة والسلام على النبي',
   virtueDetails:
       'من صلى على النبي ﷺ حين يصبح عشراً وحين يمسي عشراً أدركته شفاعته ﷺ يوم القيامة، كما أن الصلاة الواحدة يثيب الله بها عشراً.',
   source: 'المعجم الكبير للطبراني عن أبي الدرداء رضي الله عنه (حسنه الألباني في صحيح الجامع 6357).',
   count: 10,
+  audioUrl: _hisnUrl(98),
+  fallbackAudioUrl: _hisnFallbackUrl(98),
+  audioTitle: 'الصلاة على النبي ﷺ',
 );
 
-const List<DhikrSeed> _morningSeeds = [
-  DhikrSeed(
+final List<DhikrSeed> _morningSeeds = [
+  const DhikrSeed(
     text: _ayatKursiText,
     reward: 'حفظ ورعاية حتى تمسي',
     virtueDetails:
         'أعظم آية في كتاب الله، ومن قرأها حين يصبح أُجير من الجن والشياطين وحُفظ برعاية الله حتى يمسي، وفيها إثبات وحدانية الله وحفظه لخلقه.',
     source: 'النسائي في السنن الكبرى والطبراني عن أبي بن كعب رضي الله عنه (صحيح الترغيب 662)، وأصل فضلها في صحيح مسلم (810) وصحيح البخاري (2311).',
     count: 1,
+    audioUrl: _ayatKursiAudioUrl,
+    fallbackAudioUrl: _ayatKursiFallbackUrl,
+    audioTitle: 'آية الكرسي',
   ),
   DhikrSeed(
     text: _surahIkhlas,
@@ -268,6 +311,9 @@ const List<DhikrSeed> _morningSeeds = [
         'تعدل ثلث القرآن الكريم، وبقراءتها ثلاث مرات مع الفلق والناس صباحاً ومساءً تكفي المسلم من كل شر وسوء بإذن الله.',
     source: 'سنن أبي داود (5082) والترمذي (3575) عن عبد الله بن خبيب رضي الله عنه (حديث حسن صحيح)، وفضلها تعدل ثلث القرآن في صحيح البخاري (5013).',
     count: 3,
+    audioUrl: _quranSurahUrl(112),
+    fallbackAudioUrl: _hisnUrl(76),
+    audioTitle: 'سورة الإخلاص',
   ),
   DhikrSeed(
     text: _surahFalaq,
@@ -276,6 +322,9 @@ const List<DhikrSeed> _morningSeeds = [
         'من المعوذتين اللتين لم يُنزَل مثلهما في التحصين والاستعاذة؛ يُستعاذ بها من شر المخلوقات والغاسق والحاسد والسحر، وتكفي مع الإخلاص والناس ثلاثاً من كل شيء.',
     source: 'سنن أبي داود (5082) والترمذي (3575)، وصحيح مسلم (814) عن عقبة بن عامر رضي الله عنه.',
     count: 3,
+    audioUrl: _quranSurahUrl(113),
+    fallbackAudioUrl: _hisnUrl(76),
+    audioTitle: 'سورة الفلق',
   ),
   DhikrSeed(
     text: _surahNas,
@@ -284,6 +333,9 @@ const List<DhikrSeed> _morningSeeds = [
         'تحصين عظيم من وساوس الشيطان الخنّاس في الصدور، ومع الإخلاص والفلق ثلاث مرات صباحاً ومساءً تكفيك من كل شر.',
     source: 'سنن أبي داود (5082) والترمذي (3575)، وصحيح مسلم (814) عن عقبة بن عامر رضي الله عنه.',
     count: 3,
+    audioUrl: _quranSurahUrl(114),
+    fallbackAudioUrl: _hisnUrl(76),
+    audioTitle: 'سورة الناس',
   ),
   DhikrSeed(
     text: _morningInvocation,
@@ -292,6 +344,9 @@ const List<DhikrSeed> _morningSeeds = [
         'إقرار بأن الملك والحمد كله لله مع دخول الصباح، وسؤال الخير والبركة في اليوم وما بعده، والاستعاذة من الكسل وسوء الكبر وعذاب النار والقبر.',
     source: 'صحيح مسلم (2723) عن عبد الله بن مسعود رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(77),
+    fallbackAudioUrl: _hisnFallbackUrl(77),
+    audioTitle: 'أصبحنا وأصبح الملك لله',
   ),
   DhikrSeed(
     text: _morningLife,
@@ -300,6 +355,9 @@ const List<DhikrSeed> _morningSeeds = [
         'اعتراف بقدرة الله في الإحياء والإماتة وتجدّد اليوم بنعمته، وتذكير بالبعث والنشور إليه سبحانه.',
     source: 'سنن الترمذي (3391) وأبي داود (5068) وابن ماجه (3868) عن أبي هريرة رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(78),
+    fallbackAudioUrl: _hisnFallbackUrl(78),
+    audioTitle: 'اللهم بك أصبحنا',
   ),
   DhikrSeed(
     text: _sayyidIstighfar,
@@ -308,6 +366,9 @@ const List<DhikrSeed> _morningSeeds = [
         'أفضل صيغ الاستغفار؛ من قالها من النهار موقناً بها فمات من يومه قبل أن يمسي فهو من أهل الجنة.',
     source: 'صحيح البخاري (6306) عن شداد بن أوس رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(79),
+    fallbackAudioUrl: _hisnFallbackUrl(79),
+    audioTitle: 'سيد الاستغفار',
   ),
   DhikrSeed(
     text: _morningBlessing,
@@ -316,6 +377,9 @@ const List<DhikrSeed> _morningSeeds = [
         'من قالها حين يصبح فقد أدّى شكر يومه، لأن فيها ردّ كل نعمة في النفس والخلق إلى الله وحده واعترافاً بفضله.',
     source: 'سنن أبي داود (5073) والنسائي في السنن الكبرى عن عبد الله بن غنام رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(81),
+    fallbackAudioUrl: _hisnFallbackUrl(81),
+    audioTitle: 'اللهم ما أصبح بي من نعمة',
   ),
   _ridhaSeed,
   DhikrSeed(
@@ -325,6 +389,9 @@ const List<DhikrSeed> _morningSeeds = [
         'لم يكن رسول الله ﷺ يدع هذه الدعوات حين يمسي وحين يصبح؛ فيها سؤال العافية في الدين والدنيا والأهل والمال، وطلب الستر والأمن والحفظ من كل الجهات.',
     source: 'سنن أبي داود (5074) وابن ماجه (3871) عن عبد الله بن عمر رضي الله عنهما (صححه الحاكم ووافقه الذهبي).',
     count: 1,
+    audioUrl: _hisnUrl(84),
+    fallbackAudioUrl: _hisnFallbackUrl(84),
+    audioTitle: 'اللهم إني أسألك العفو والعافية',
   ),
   DhikrSeed(
     text: _aafiniText,
@@ -333,6 +400,9 @@ const List<DhikrSeed> _morningSeeds = [
         'دعاء نبوي مبارك يُقال ثلاث مرات صباحاً ومساءً لحفظ الحواس والبدن وسؤال المعافاة في الدنيا والآخرة.',
     source: 'سنن أبي داود (5090) ومسند أحمد عن أبي بكرة رضي الله عنه.',
     count: 3,
+    audioUrl: _hisnUrl(82),
+    fallbackAudioUrl: _hisnFallbackUrl(82),
+    audioTitle: 'اللهم عافني في بدني',
   ),
   DhikrSeed(
     text: _kufrFaqrText,
@@ -341,6 +411,9 @@ const List<DhikrSeed> _morningSeeds = [
         'جمع بين الاستعاذة من فقر القلب والدين وفقر الدنيا وعذاب القبر، لما بين الكفر والفقر من فتنة عظيمة إذا لم يصبر العبد.',
     source: 'سنن أبي داود (5090) وسنن النسائي (5465) عن أبي بكرة رضي الله عنه.',
     count: 3,
+    audioUrl: _masnunUrl(259),
+    fallbackAudioUrl: _masnunFallbackUrl(259),
+    audioTitle: 'اللهم إني أعوذ بك من الكفر والفقر',
   ),
   _bismillahSeed,
   _hisbiAllahSeed,
@@ -351,6 +424,9 @@ const List<DhikrSeed> _morningSeeds = [
         'كان النبي ﷺ يقولها بعد السلام من صلاة الفجر، وهي تجمع أصول السعادة: علم يهدي، ورزق حلال طيب، وعمل خالص مقبول.',
     source: 'سنن ابن ماجه (925) ومسند أحمد عن أم سلمة رضي الله عنها.',
     count: 1,
+    audioUrl: _hisnUrl(95),
+    fallbackAudioUrl: _hisnFallbackUrl(95),
+    audioTitle: 'اللهم إني أسألك علماً نافعاً',
   ),
   DhikrSeed(
     text: _yaHayyText,
@@ -359,6 +435,9 @@ const List<DhikrSeed> _morningSeeds = [
         'وصية النبي ﷺ لابنته فاطمة رضي الله عنها أن تقولها إذا أصبحت وإذا أمست، وفيها تفويض تام لله وطلب التوفيق في كل شأن.',
     source: 'السنن الكبرى للنسائي (10405) والمستدرك للحاكم عن أنس بن مالك رضي الله عنه (حسنه الألباني).',
     count: 1,
+    audioUrl: _hisnUrl(88),
+    fallbackAudioUrl: _hisnFallbackUrl(88),
+    audioTitle: 'يا حي يا قيوم برحمتك أستغيث',
   ),
   DhikrSeed(
     text: _fitrahMorning,
@@ -367,6 +446,9 @@ const List<DhikrSeed> _morningSeeds = [
         'كان النبي ﷺ يفتتح بها صباحه إقراراً بالثبات على فطرة الإسلام وكلمة التوحيد واتباع سنة النبي ﷺ وملة إبراهيم عليه السلام.',
     source: 'مسند أحمد (15360) والسنن الكبرى للنسائي عن عبد الرحمن بن أبزى رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(90),
+    fallbackAudioUrl: _hisnFallbackUrl(90),
+    audioTitle: 'أصبحنا على فطرة الإسلام',
   ),
   DhikrSeed(
     text: _faterText,
@@ -375,6 +457,9 @@ const List<DhikrSeed> _morningSeeds = [
         'علّمها النبي ﷺ لأبي بكر الصديق رضي الله عنه ليقولها إذا أصبح وإذا أمسى وإذا أخذ مضجعه؛ حماية من شر النفس والشيطان والوقوع في المعاصي أو ظلم المسلمين.',
     source: 'سنن أبي داود (5067) والترمذي (3392) وقال: حسن صحيح، عن أبي هريرة رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(85),
+    fallbackAudioUrl: _hisnFallbackUrl(85),
+    audioTitle: 'اللهم فاطر السماوات والأرض',
   ),
   DhikrSeed(
     text: _subhanAllah3Text,
@@ -383,6 +468,9 @@ const List<DhikrSeed> _morningSeeds = [
         'أربع كلمات ثقيلة في الميزان علّمها النبي ﷺ لأم المؤمنين جويرية رضي الله عنها، وتعدل ساعات طويلة من الذكر المتواصل.',
     source: 'صحيح مسلم (2726) عن أم المؤمنين جويرية بنت الحارث رضي الله عنها.',
     count: 3,
+    audioUrl: _hisnUrl(94),
+    fallbackAudioUrl: _hisnFallbackUrl(94),
+    audioTitle: 'سبحان الله وبحمده عدد خلقه',
   ),
   DhikrSeed(
     text: _aoodhuKalimahText,
@@ -391,11 +479,14 @@ const List<DhikrSeed> _morningSeeds = [
         'الاستعاذة بكلمات الله الكاملة الشافية من شر كل مخلوق مؤذٍ؛ من قالها حين يمسي لم يضره لدغة أو أذى في ليلته، وتُشرع في الصباح والمساء.',
     source: 'صحيح مسلم (2708) وسنن الترمذي (3604) عن أبي هريرة رضي الله عنه.',
     count: 3,
+    audioUrl: _hisnUrl(97),
+    fallbackAudioUrl: _hisnFallbackUrl(97),
+    audioTitle: 'أعوذ بكلمات الله التامات',
   ),
   _salawatSeed,
 
   // الأدعية والتحصينات الإضافية المفصلة
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaIblisText,
     reward: 'استعاذة وتحصين من كيد العدو والشيطان',
     virtueDetails:
@@ -403,7 +494,7 @@ const List<DhikrSeed> _morningSeeds = [
     source: 'من الأدعية المأثورة في التحصين والرقية (ليس حديثاً مرفوعاً مسنداً).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaSihrText,
     reward: 'حماية واستعاذة من السحر والشيطان وكل ذي شر',
     virtueDetails:
@@ -411,7 +502,7 @@ const List<DhikrSeed> _morningSeeds = [
     source: 'من أدعية الرقية والتحصين المأثورة المستمدة من آية سورة البقرة (102).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaAynText,
     reward: 'تحصين ودفع للعين والحسد والشرور',
     virtueDetails:
@@ -419,7 +510,7 @@ const List<DhikrSeed> _morningSeeds = [
     source: 'من أدعية الرقية الشرعية المأثورة المقترنة بآيات من سورة البروج (20-22) ويوسف (64).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaKalimatTammatText,
     reward: 'حفظ شامل واستعاذة جامعة من طوارق الليل والنهار',
     virtueDetails:
@@ -427,7 +518,7 @@ const List<DhikrSeed> _morningSeeds = [
     source: 'مسند أحمد (15461) وموطأ مالك عن عبد الرحمن بن خنبش رضي الله عنه (صححه الألباني في السلسلة الصحيحة).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaBismillahDetailedText,
     reward: 'بركة وتحصين وحفظ للنفس والأهل والمال والنعمة',
     virtueDetails:
@@ -435,7 +526,7 @@ const List<DhikrSeed> _morningSeeds = [
     source: 'من الأدعية المأثورة في التحصين (مجموع من أذكار التسمية المأثورة وحديث «بسم الله الذي لا يضر مع اسمه شيء»).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaKhawfText,
     reward: 'دعاء عند الخوف والكرب والشدائد وسؤال السكينة',
     virtueDetails:
@@ -445,14 +536,17 @@ const List<DhikrSeed> _morningSeeds = [
   ),
 ];
 
-const List<DhikrSeed> _eveningSeeds = [
-  DhikrSeed(
+final List<DhikrSeed> _eveningSeeds = [
+  const DhikrSeed(
     text: _ayatKursiText,
     reward: 'حفظ ورعاية حتى تصبح',
     virtueDetails:
         'أعظم آية في كتاب الله، ومن قرأها حين يمسي أُجير من الجن والشياطين وحُفظ برعاية الله حتى يصبح.',
     source: 'النسائي في السنن الكبرى والطبراني عن أبي بن كعب رضي الله عنه (صحيح الترغيب 662)، وأصل فضلها في صحيح مسلم (810) وصحيح البخاري (2311).',
     count: 1,
+    audioUrl: _ayatKursiAudioUrl,
+    fallbackAudioUrl: _ayatKursiFallbackUrl,
+    audioTitle: 'آية الكرسي',
   ),
   DhikrSeed(
     text: _surahIkhlas,
@@ -461,6 +555,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'تعدل ثلث القرآن الكريم، وبقراءتها ثلاث مرات مع الفلق والناس مساءً وصباحاً تكفي المسلم من كل شر وسوء بإذن الله.',
     source: 'سنن أبي داود (5082) والترمذي (3575) عن عبد الله بن خبيب رضي الله عنه (حديث حسن صحيح).',
     count: 3,
+    audioUrl: _quranSurahUrl(112),
+    fallbackAudioUrl: _hisnUrl(76),
+    audioTitle: 'سورة الإخلاص',
   ),
   DhikrSeed(
     text: _surahFalaq,
@@ -469,6 +566,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'تحصين عظيم في المساء من شر ما خلق الله ومن غاسق الليل إذا وقب ومن الحاسد والسحر، وتكفي مع الإخلاص والناس ثلاثاً من كل شيء.',
     source: 'سنن أبي داود (5082) والترمذي (3575)، وصحيح مسلم (814) عن عقبة بن عامر رضي الله عنه.',
     count: 3,
+    audioUrl: _quranSurahUrl(113),
+    fallbackAudioUrl: _hisnUrl(76),
+    audioTitle: 'سورة الفلق',
   ),
   DhikrSeed(
     text: _surahNas,
@@ -477,6 +577,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'تحصين عظيم من وساوس الشيطان الخنّاس في الصدور، ومع الإخلاص والفلق ثلاث مرات مساءً وصباحاً تكفيك من كل شيء.',
     source: 'سنن أبي داود (5082) والترمذي (3575)، وصحيح مسلم (814) عن عقبة بن عامر رضي الله عنه.',
     count: 3,
+    audioUrl: _quranSurahUrl(114),
+    fallbackAudioUrl: _hisnUrl(76),
+    audioTitle: 'سورة الناس',
   ),
   DhikrSeed(
     text: _eveningInvocation,
@@ -485,6 +588,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'إقرار بأن الملك والحمد كله لله مع دخول المساء، وسؤال خير الليلة وما بعدها، والاستعاذة من الكسل وسوء الكبر وعذاب النار والقبر.',
     source: 'صحيح مسلم (2723) عن عبد الله بن مسعود رضي الله عنه.',
     count: 1,
+    audioUrl: _masnunUrl(79),
+    fallbackAudioUrl: _masnunFallbackUrl(79),
+    audioTitle: 'أمسينا وأمسى الملك لله',
   ),
   DhikrSeed(
     text: _eveningLife,
@@ -493,6 +599,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'اعتراف بقدرة الله في الإحياء والإماتة وتجدّد المساء بنعمته، وتذكير بأن المصير إليه سبحانه.',
     source: 'سنن الترمذي (3391) وأبي داود (5068) وابن ماجه (3868) عن أبي هريرة رضي الله عنه.',
     count: 1,
+    audioUrl: _masnunUrl(81),
+    fallbackAudioUrl: _masnunFallbackUrl(81),
+    audioTitle: 'اللهم بك أمسينا',
   ),
   DhikrSeed(
     text: _sayyidIstighfar,
@@ -501,14 +610,19 @@ const List<DhikrSeed> _eveningSeeds = [
         'سيد الاستغفار؛ من قالها من الليل وهو موقن بها فمات قبل أن يصبح فهو من أهل الجنة.',
     source: 'صحيح البخاري (6306) عن شداد بن أوس رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(79),
+    fallbackAudioUrl: _hisnFallbackUrl(79),
+    audioTitle: 'سيد الاستغفار',
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _eveningBlessing,
     reward: 'شكر النعمة وتجديدها',
     virtueDetails:
         'من قالها حين يمسي فقد أدّى شكر ليلته، لأن فيها ردّ كل نعمة في النفس والخلق إلى الله وحده واعترافاً بفضله.',
     source: 'سنن أبي داود (5073) والنسائي في السنن الكبرى عن عبد الله بن غنام رضي الله عنه.',
     count: 1,
+    audioUrl: _eveningBlessingAudioUrl,
+    audioTitle: 'اللهم ما أمسى بي من نعمة',
   ),
   _ridhaSeed,
   DhikrSeed(
@@ -518,6 +632,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'لم يكن رسول الله ﷺ يدع هذه الدعوات حين يمسي وحين يصبح؛ فيها سؤال العافية في الدين والدنيا والأهل والمال، وطلب الستر والأمن والحفظ من كل الجهات.',
     source: 'سنن أبي داود (5074) وابن ماجه (3871) عن عبد الله بن عمر رضي الله عنهما (صححه الحاكم ووافقه الذهبي).',
     count: 1,
+    audioUrl: _hisnUrl(84),
+    fallbackAudioUrl: _hisnFallbackUrl(84),
+    audioTitle: 'اللهم إني أسألك العفو والعافية',
   ),
   DhikrSeed(
     text: _aafiniText,
@@ -526,6 +643,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'دعاء نبوي مبارك يُقال ثلاث مرات مساءً وصباحاً لحفظ الحواس والبدن وسؤال المعافاة في الدنيا والآخرة.',
     source: 'سنن أبي داود (5090) ومسند أحمد عن أبي بكرة رضي الله عنه.',
     count: 3,
+    audioUrl: _hisnUrl(82),
+    fallbackAudioUrl: _hisnFallbackUrl(82),
+    audioTitle: 'اللهم عافني في بدني',
   ),
   DhikrSeed(
     text: _kufrFaqrText,
@@ -534,6 +654,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'جمع بين الاستعاذة من فقر القلب والدين وفقر الدنيا وعذاب القبر، لما بين الكفر والفقر من فتنة عظيمة إذا لم يصبر العبد.',
     source: 'سنن أبي داود (5090) وسنن النسائي (5465) عن أبي بكرة رضي الله عنه.',
     count: 3,
+    audioUrl: _masnunUrl(259),
+    fallbackAudioUrl: _masnunFallbackUrl(259),
+    audioTitle: 'اللهم إني أعوذ بك من الكفر والفقر',
   ),
   _bismillahSeed,
   _hisbiAllahSeed,
@@ -544,6 +667,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'وصية النبي ﷺ لابنته فاطمة رضي الله عنها أن تقولها إذا أصبحت وإذا أمست، وفيها تفويض تام لله وطلب التوفيق في كل شأن.',
     source: 'السنن الكبرى للنسائي (10405) والمستدرك للحاكم عن أنس بن مالك رضي الله عنه (حسنه الألباني).',
     count: 1,
+    audioUrl: _hisnUrl(88),
+    fallbackAudioUrl: _hisnFallbackUrl(88),
+    audioTitle: 'يا حي يا قيوم برحمتك أستغيث',
   ),
   DhikrSeed(
     text: _fitrahEvening,
@@ -552,6 +678,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'يُقال في المساء إقراراً بالثبات على فطرة الإسلام وكلمة التوحيد واتباع سنة النبي ﷺ وملة إبراهيم عليه السلام.',
     source: 'مسند أحمد (15360) والسنن الكبرى للنسائي عن عبد الرحمن بن أبزى رضي الله عنه.',
     count: 1,
+    audioUrl: _masnunUrl(85),
+    fallbackAudioUrl: _masnunFallbackUrl(85),
+    audioTitle: 'أمسينا على فطرة الإسلام',
   ),
   DhikrSeed(
     text: _faterText,
@@ -560,6 +689,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'علّمها النبي ﷺ لأبي بكر الصديق رضي الله عنه ليقولها إذا أصبح وإذا أمسى وإذا أخذ مضجعه؛ حماية من شر النفس والشيطان والوقوع في المعاصي.',
     source: 'سنن أبي داود (5067) والترمذي (3392) وقال: حسن صحيح، عن أبي هريرة رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(85),
+    fallbackAudioUrl: _hisnFallbackUrl(85),
+    audioTitle: 'اللهم فاطر السماوات والأرض',
   ),
   DhikrSeed(
     text: _subhanAllah3Text,
@@ -568,6 +700,9 @@ const List<DhikrSeed> _eveningSeeds = [
         'أربع كلمات ثقيلة في الميزان علّمها النبي ﷺ لأم المؤمنين جويرية رضي الله عنها، وتعدل ساعات طويلة من الذكر المتواصل.',
     source: 'صحيح مسلم (2726) عن أم المؤمنين جويرية بنت الحارث رضي الله عنها.',
     count: 3,
+    audioUrl: _hisnUrl(94),
+    fallbackAudioUrl: _hisnFallbackUrl(94),
+    audioTitle: 'سبحان الله وبحمده عدد خلقه',
   ),
   DhikrSeed(
     text: _aoodhuKalimahText,
@@ -576,11 +711,14 @@ const List<DhikrSeed> _eveningSeeds = [
         'من قالها حين يمسي ثلاث مرات لم يضره لدغة أو حُمة تلك الليلة، وهي استعاذة جامعة بكلمات الله الكاملة من شر كل مخلوق.',
     source: 'صحيح مسلم (2708) وسنن الترمذي (3604) عن أبي هريرة رضي الله عنه.',
     count: 3,
+    audioUrl: _hisnUrl(97),
+    fallbackAudioUrl: _hisnFallbackUrl(97),
+    audioTitle: 'أعوذ بكلمات الله التامات',
   ),
   _salawatSeed,
 
   // الأدعية والتحصينات الإضافية المفصلة
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaIblisText,
     reward: 'استعاذة وتحصين من كيد العدو والشيطان',
     virtueDetails:
@@ -588,7 +726,7 @@ const List<DhikrSeed> _eveningSeeds = [
     source: 'من الأدعية المأثورة في التحصين والرقية (ليس حديثاً مرفوعاً مسنداً).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaSihrText,
     reward: 'حماية واستعاذة من السحر والشيطان وكل ذي شر',
     virtueDetails:
@@ -596,7 +734,7 @@ const List<DhikrSeed> _eveningSeeds = [
     source: 'من أدعية الرقية والتحصين المأثورة المستمدة من آية سورة البقرة (102).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaAynText,
     reward: 'تحصين ودفع للعين والحسد والشرور',
     virtueDetails:
@@ -604,7 +742,7 @@ const List<DhikrSeed> _eveningSeeds = [
     source: 'من أدعية الرقية الشرعية المأثورة المقترنة بآيات من سورة البروج (20-22) ويوسف (64).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaKalimatTammatText,
     reward: 'حفظ شامل واستعاذة جامعة من طوارق الليل والنهار',
     virtueDetails:
@@ -612,7 +750,7 @@ const List<DhikrSeed> _eveningSeeds = [
     source: 'مسند أحمد (15461) وموطأ مالك عن عبد الرحمن بن خنبش رضي الله عنه (صححه الألباني في السلسلة الصحيحة).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaBismillahDetailedText,
     reward: 'بركة وتحصين وحفظ للنفس والأهل والمال والنعمة',
     virtueDetails:
@@ -620,7 +758,7 @@ const List<DhikrSeed> _eveningSeeds = [
     source: 'من الأدعية المأثورة في التحصين (مجموع من أذكار التسمية المأثورة وحديث «بسم الله الذي لا يضر مع اسمه شيء»).',
     count: 1,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _duaaKhawfText,
     reward: 'دعاء عند الخوف والكرب والشدائد وسؤال السكينة',
     virtueDetails:
@@ -630,7 +768,7 @@ const List<DhikrSeed> _eveningSeeds = [
   ),
 ];
 
-const List<DhikrSeed> _sleepSeeds = [
+final List<DhikrSeed> _sleepSeeds = [
   DhikrSeed(
     text: _sleepBismika,
     reward: 'حفظ النفس وتسليمها لله',
@@ -638,14 +776,20 @@ const List<DhikrSeed> _sleepSeeds = [
         'يُقال عند الاضطجاع على الشق الأيمن؛ فيه تفويض النفس إلى الله في النوم والموت، وطلب الرحمة إن قُبضت الروح، والحفظ إن أُرسلت للحياة.',
     source: 'متفق عليه: صحيح البخاري (6320) وصحيح مسلم (2714) عن أبي هريرة رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(102),
+    fallbackAudioUrl: _hisnFallbackUrl(102),
+    audioTitle: 'باسمك ربي وضعت جنبي',
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: _ayatKursiText,
     reward: 'لا يزال عليك من الله حافظ ولا يقربك شيطان',
     virtueDetails:
         'من قرأ آية الكرسي إذا أوى إلى فراشه لا يزال عليه من الله حافظ، ولا يقربه شيطان حتى يصبح.',
     source: 'صحيح البخاري (2311 / 5010) في حديث أبي هريرة رضي الله عنه.',
     count: 1,
+    audioUrl: _ayatKursiAudioUrl,
+    fallbackAudioUrl: _ayatKursiFallbackUrl,
+    audioTitle: 'آية الكرسي',
   ),
   DhikrSeed(
     text: _sleepBismikaAllahumma,
@@ -654,6 +798,9 @@ const List<DhikrSeed> _sleepSeeds = [
         'كان النبي ﷺ إذا أخذ مضجعه من الليل وضع يده تحت خده ثم قال: باسمك اللهم أموت وأحيا، ربطاً للنوم بالموت واليقظة بالبعث.',
     source: 'صحيح البخاري (6312 / 6314) عن حذيفة بن اليمان والبراء بن عازب رضي الله عنهما.',
     count: 1,
+    audioUrl: _hisnUrl(105),
+    fallbackAudioUrl: _hisnFallbackUrl(105),
+    audioTitle: 'باسمك اللهم أموت وأحيا',
   ),
   DhikrSeed(
     text: _sleepQini,
@@ -662,6 +809,9 @@ const List<DhikrSeed> _sleepSeeds = [
         'كان النبي ﷺ إذا أراد أن يرقد وضع يده اليمنى تحت خده الأيمن ثم قالها ثلاث مرات طلباً للأمان يوم البعث.',
     source: 'سنن أبي داود (5045) والترمذي (3398) عن البراء بن عازب وحفصة رضي الله عنهما.',
     count: 3,
+    audioUrl: _hisnUrl(104),
+    fallbackAudioUrl: _hisnFallbackUrl(104),
+    audioTitle: 'اللهم قني عذابك يوم تبعث عبادك',
   ),
   DhikrSeed(
     text: _surahIkhlas,
@@ -670,6 +820,9 @@ const List<DhikrSeed> _sleepSeeds = [
         'كان النبي ﷺ إذا أوى إلى فراشه كل ليلة جمع كفيه ثم نفث فيهما وقرأ: قل هو الله أحد، وقل أعوذ برب الفلق، وقل أعوذ برب الناس، ثم مسح بهما ما استطاع من جسده ثلاث مرات.',
     source: 'صحيح البخاري (5017) عن عائشة رضي الله عنها.',
     count: 3,
+    audioUrl: _quranSurahUrl(112),
+    fallbackAudioUrl: _hisnUrl(99),
+    audioTitle: 'سورة الإخلاص',
   ),
   DhikrSeed(
     text: _surahFalaq,
@@ -678,6 +831,9 @@ const List<DhikrSeed> _sleepSeeds = [
         'سنة النفث والمسح بالمعوذات ثلاث مرات عند النوم لتحصين الجسد والنفس من كل شر وسحر وحسد.',
     source: 'صحيح البخاري (5017) عن عائشة رضي الله عنها.',
     count: 3,
+    audioUrl: _quranSurahUrl(113),
+    fallbackAudioUrl: _hisnUrl(99),
+    audioTitle: 'سورة الفلق',
   ),
   DhikrSeed(
     text: _surahNas,
@@ -686,6 +842,9 @@ const List<DhikrSeed> _sleepSeeds = [
         'ختم المسح بالمعوذات قبل النوم بسورة الناس للوقاية من وسواس الشيطان والكوابيس والأحلام المزعجة.',
     source: 'صحيح البخاري (5017) عن عائشة رضي الله عنها.',
     count: 3,
+    audioUrl: _quranSurahUrl(114),
+    fallbackAudioUrl: _hisnUrl(99),
+    audioTitle: 'سورة الناس',
   ),
   DhikrSeed(
     text: _sleepWudu,
@@ -694,6 +853,9 @@ const List<DhikrSeed> _sleepSeeds = [
         'قال النبي ﷺ للبراء بن عازب: إذا أتيت مضجعك فتوضأ وضوءك للصلاة ثم اضطجع على شقك الأيمن وقلها، فإن مت من ليلتك فأنت على الفطرة، واجعلهن آخر ما تتكلم به.',
     source: 'متفق عليه: صحيح البخاري (247 / 6311) وصحيح مسلم (2710) عن البراء بن عازب رضي الله عنه.',
     count: 1,
+    audioUrl: _hisnUrl(111),
+    fallbackAudioUrl: _hisnFallbackUrl(111),
+    audioTitle: 'اللهم أسلمت نفسي إليك',
   ),
   DhikrSeed(
     text: 'سبحان الله',
@@ -702,8 +864,12 @@ const List<DhikrSeed> _sleepSeeds = [
         'تسبيح فاطمة رضي الله عنها عند النوم (33 سبحان الله، 33 الحمد لله، 34 الله أكبر)؛ أرشدها النبي ﷺ إليها وقال: هذا خير لكما من خادم، لما تمنحه من قوة وبركة في البدن والوقت.',
     source: 'متفق عليه: صحيح البخاري (3705 / 5361) وصحيح مسلم (2727) عن علي وفاطمة رضي الله عنهما.',
     count: 33,
+    audioUrl: _hisnUrl(106),
+    fallbackAudioUrl: _hisnFallbackUrl(106),
+    audioRepeatOverride: 1,
+    audioTitle: 'التسبيح قبل النوم (٣٣/٣٣/٣٤)',
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: 'الحمد لله',
     reward: 'خير من خادم (التحميد)',
     virtueDetails:
@@ -711,7 +877,7 @@ const List<DhikrSeed> _sleepSeeds = [
     source: 'متفق عليه: صحيح البخاري (3705 / 5361) وصحيح مسلم (2727) عن علي وفاطمة رضي الله عنهما.',
     count: 33,
   ),
-  DhikrSeed(
+  const DhikrSeed(
     text: 'الله أكبر',
     reward: 'خير من خادم (التكبير)',
     virtueDetails:
@@ -726,19 +892,23 @@ const List<DhikrSeed> _sleepSeeds = [
         'كان النبي ﷺ لا ينام حتى يقرأ سورة السجدة وسورة الملك؛ وهي المانعة المنجية التي تجادل عن صاحبها حتى تُدخله الجنة وتنجيه من عذاب القبر.',
     source: 'سنن الترمذي (2891 / 2892) وأبي داود (1400) وابن ماجه (3786) عن أبي هريرة وجابر رضي الله عنهما، والمستدرك للحاكم عن ابن مسعود.',
     count: 1,
+    audioUrl: _quranSurahUrl(67),
+    fallbackAudioUrl: _hisnUrl(110),
+    audioRepeatOverride: 1,
+    audioTitle: 'سورة الملك كاملة',
   ),
 ];
 
 List<DhikrItem> buildMorningAthkar() => [
       ..._buildAthkar(_morningSeeds),
       ...CustomAthkarRepository.getForMorning(),
-      ..._buildAthkar(const [_tahlilOptionalSeed, _subhanAllahSeed]),
+      ..._buildAthkar([_tahlilOptionalSeed, _subhanAllahSeed]),
     ];
 
 List<DhikrItem> buildEveningAthkar() => [
       ..._buildAthkar(_eveningSeeds),
       ...CustomAthkarRepository.getForEvening(),
-      ..._buildAthkar(const [_tahlilOptionalSeed, _subhanAllahSeed]),
+      ..._buildAthkar([_tahlilOptionalSeed, _subhanAllahSeed]),
     ];
 
 List<DhikrItem> buildSleepAthkar() => _buildAthkar(_sleepSeeds);
@@ -752,6 +922,10 @@ List<DhikrItem> _buildAthkar(List<DhikrSeed> seeds) {
             source: seed.source,
             count: seed.count,
             isOptional: seed.isOptional,
+            audioUrl: seed.audioUrl,
+            fallbackAudioUrl: seed.fallbackAudioUrl,
+            audioRepeatOverride: seed.audioRepeatOverride,
+            audioTitle: seed.audioTitle,
           ))
       .toList(growable: false);
 }

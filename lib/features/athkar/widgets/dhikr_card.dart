@@ -24,6 +24,9 @@ class DhikrCard extends StatelessWidget {
   final Function(int) onIncrement;
   final VoidCallback? onOpenAction;
   final String? actionLabel;
+  final bool isAudioPlaying;
+  final bool isAudioLoading;
+  final VoidCallback? onPlayAudio;
 
   const DhikrCard({
     super.key,
@@ -40,6 +43,9 @@ class DhikrCard extends StatelessWidget {
     required this.onIncrement,
     this.onOpenAction,
     this.actionLabel,
+    this.isAudioPlaying = false,
+    this.isAudioLoading = false,
+    this.onPlayAudio,
   });
 
   double _scaled(double size) => size * fontScale;
@@ -53,6 +59,7 @@ class DhikrCard extends StatelessWidget {
     final accent = isDark ? goldLight : context.primaryColor;
 
     final isDone = item.current >= item.count;
+    final activeAudio = isAudioPlaying || isAudioLoading;
     final progress = item.count == 0 ? 0.0 : item.current / item.count;
     final remainingCount = (item.count - item.current).clamp(0, item.count);
     final arabicRemaining =
@@ -66,7 +73,9 @@ class DhikrCard extends StatelessWidget {
 
     final border = isDone
         ? emeraldDone
-        : gold.withValues(alpha: isDark ? 0.5 : 0.7);
+        : (activeAudio
+            ? accent
+            : gold.withValues(alpha: isDark ? 0.5 : 0.7));
 
     final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
     final textMuted = isDark ? Colors.white70 : const Color(0xFF475569);
@@ -115,12 +124,15 @@ class DhikrCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(22),
           border: Border.all(
             color: border,
-            width: isDone ? 1.8 : 1.25,
+            width: (isDone || activeAudio) ? 1.9 : 1.25,
           ),
           boxShadow: [
             BoxShadow(
-              color: (isDone ? emeraldDone : gold).withValues(alpha: 0.12),
-              blurRadius: 12,
+              color: (isDone
+                      ? emeraldDone
+                      : (activeAudio ? accent : gold))
+                  .withValues(alpha: activeAudio ? 0.22 : 0.12),
+              blurRadius: activeAudio ? 16 : 12,
               offset: const Offset(0, 4),
             ),
           ],
@@ -224,25 +236,70 @@ class DhikrCard extends StatelessWidget {
                       ],
                     ],
                   ),
-                  IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    icon: Icon(Icons.style_rounded, color: accent, size: 20),
-                    tooltip: "صانع البطاقات الإيمانية",
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (_) => IslamicCardGeneratorDialog(
-                          title: isSleep
-                              ? "أذكار النوم 🌙"
-                              : (isMorning
-                                  ? "أذكار الصباح 🌅"
-                                  : "أذكار المساء 🌌"),
-                          content: item.text,
-                          subtitle: item.reward,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (item.hasAudio && onPlayAudio != null) ...[
+                        Material(
+                          color: activeAudio
+                              ? accent.withValues(alpha: 0.16)
+                              : accent.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(20),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: onPlayAudio,
+                            child: Tooltip(
+                              message: isAudioPlaying
+                                  ? 'إيقاف الصوت مؤقتاً'
+                                  : 'استماع للذكر',
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                child: isAudioLoading
+                                    ? SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: accent,
+                                        ),
+                                      )
+                                    : Icon(
+                                        isAudioPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.volume_up_rounded,
+                                        color: accent,
+                                        size: 18,
+                                      ),
+                              ),
+                            ),
+                          ),
                         ),
-                      );
-                    },
+                        const SizedBox(width: 8),
+                      ],
+                      IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: Icon(Icons.style_rounded, color: accent, size: 20),
+                        tooltip: "صانع البطاقات الإيمانية",
+                        onPressed: () {
+                          showDialog(
+                            context: context,
+                            builder: (_) => IslamicCardGeneratorDialog(
+                              title: isSleep
+                                  ? "أذكار النوم 🌙"
+                                  : (isMorning
+                                      ? "أذكار الصباح 🌅"
+                                      : "أذكار المساء 🌌"),
+                              content: item.text,
+                              subtitle: item.reward,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),

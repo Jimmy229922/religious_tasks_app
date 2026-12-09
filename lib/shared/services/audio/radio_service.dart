@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
+import 'package:religious_tasks_app/features/athkar/services/athkar_audio_service.dart';
 import 'package:religious_tasks_app/features/quran/services/quran_audio_service.dart';
 
 class RadioStation {
@@ -400,6 +401,8 @@ class RadioService {
     _isStartingStation = true;
     try {
       await QuranAudioService.instance.stop();
+      if (token != _playToken || _manualStopOrPause) return;
+      await AthkarAudioService.instance.stop();
       if (token != _playToken || _manualStopOrPause) return;
 
       await init();
