@@ -251,7 +251,6 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
             description: "خريطة تفاعلية لاكتشاف أقرب المساجد من موقعك والاتجاهات إليها",
             icon: Icons.mosque_rounded,
             color: const Color(0xFF047857),
-            badge: "جديد",
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(

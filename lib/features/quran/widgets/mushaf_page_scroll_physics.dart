@@ -11,10 +11,10 @@ class MushafPageScrollPhysics extends PageScrollPhysics {
   @override
   SpringDescription get spring => SpringDescription.withDampingRatio(
         mass: 1.0,
-        stiffness: 560.0,
+        stiffness: 340.0,
         ratio: 1.0,
       );
 
   @override
-  double get minFlingVelocity => 150.0;
+  double get minFlingVelocity => 100.0;
 }

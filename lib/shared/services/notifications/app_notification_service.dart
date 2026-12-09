@@ -1283,7 +1283,7 @@ class AppNotificationService {
 
   Future<void> _playNativeAdhanNow(String prayerKey, String prayerName,
       int soundType, String moazzenId) async {
-    if (RadioService().player.playing) {
+    if (RadioService().isPlaying) {
       await RadioService().pause();
     }
     await _nativeAdhanChannel.invokeMethod<void>('playNow', {

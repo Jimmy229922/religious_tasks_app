@@ -17,11 +17,26 @@ class RadioScreen extends StatefulWidget {
 }
 
 class _RadioScreenState extends State<RadioScreen> {
+  static final TextStyle _cardTitleBaseStyle = GoogleFonts.cairo(
+    fontWeight: FontWeight.bold,
+    fontSize: 13,
+    height: 1.32,
+  );
+  static final TextStyle _cardSubtitleBaseStyle = GoogleFonts.cairo(
+    fontSize: 10.8,
+    height: 1.3,
+  );
+  static final TextStyle _cardBadgeBaseStyle = GoogleFonts.cairo(
+    fontSize: 10,
+    fontWeight: FontWeight.bold,
+  );
+
   Color get _emerald => context.primaryColor;
   Color get _emeraldDark => context.primaryDarkColor;
   static const Color _gold = Color(0xFFD4AF37);
 
   final TextEditingController _searchController = TextEditingController();
+  final Set<String> _collapsedSections = <String>{};
 
   @override
   void dispose() {
@@ -471,7 +486,10 @@ class _RadioScreenState extends State<RadioScreen> {
                                 vm, 'radios', 'الإذاعات 🎙️', isDark),
                             const SizedBox(width: 8),
                             _buildCategoryChip(
-                                vm, 'reciters', 'أشهر القراء 👤', isDark),
+                                vm, 'murattal', 'المصحف المرتل 👤', isDark),
+                            const SizedBox(width: 8),
+                            _buildCategoryChip(
+                                vm, 'mojawwad', 'المصحف المجود 🎶', isDark),
                             const SizedBox(width: 8),
                             _buildCategoryChip(
                                 vm, 'tafseer', 'التفسير 📖', isDark),
@@ -479,7 +497,7 @@ class _RadioScreenState extends State<RadioScreen> {
                         ),
                       ),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+                        padding: const EdgeInsets.fromLTRB(18, 14, 18, 6),
                         child: Row(
                           children: [
                             Icon(Icons.podcasts_rounded,
@@ -503,24 +521,15 @@ class _RadioScreenState extends State<RadioScreen> {
                   ),
                 ),
 
-                // 4. Stations List or Empty State
                 if (stations.isEmpty)
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: _buildEmptyState(vm, isDark),
                   )
                 else
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-                    sliver: SliverList.builder(
-                      itemCount: stations.length,
-                      itemBuilder: (context, index) {
-                        final station = stations[index];
-                        return _buildStationCard(
-                            context, vm, station, isDark);
-                      },
-                    ),
-                  ),
+                  ..._buildSectionedStationSlivers(
+                      context, vm, stations, isDark),
+                const SliverToBoxAdapter(child: SizedBox(height: 24)),
               ],
             );
           },
@@ -946,6 +955,183 @@ class _RadioScreenState extends State<RadioScreen> {
     );
   }
 
+  List<Widget> _buildSectionedStationSlivers(
+    BuildContext context,
+    RadioViewModel vm,
+    List<RadioStation> stations,
+    bool isDark,
+  ) {
+    final radios = stations
+        .where((s) => s.category == 'radios')
+        .toList(growable: false);
+    final murattal = stations
+        .where((s) => s.category == 'reciters' && s.badge != 'مجود')
+        .toList(growable: false);
+    final mojawwad = stations
+        .where((s) => s.category == 'reciters' && s.badge == 'مجود')
+        .toList(growable: false);
+    final tafseer = stations
+        .where((s) => s.category == 'tafseer')
+        .toList(growable: false);
+
+    final sections = <({
+      String key,
+      String title,
+      IconData icon,
+      List<RadioStation> items,
+    })>[
+      if (radios.isNotEmpty)
+        (
+          key: 'radios',
+          title: 'الإذاعات المباشرة والرقية',
+          icon: Icons.radio_rounded,
+          items: radios,
+        ),
+      if (murattal.isNotEmpty)
+        (
+          key: 'murattal',
+          title: 'كبار القراء — المصحف المرتل',
+          icon: Icons.record_voice_over_rounded,
+          items: murattal,
+        ),
+      if (mojawwad.isNotEmpty)
+        (
+          key: 'mojawwad',
+          title: 'روائع المصحف المجود',
+          icon: Icons.graphic_eq_rounded,
+          items: mojawwad,
+        ),
+      if (tafseer.isNotEmpty)
+        (
+          key: 'tafseer',
+          title: 'التفسير والتدبر',
+          icon: Icons.menu_book_rounded,
+          items: tafseer,
+        ),
+    ];
+
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35);
+    final cardExtent = 196.0 * scale;
+    final slivers = <Widget>[];
+
+    for (final section in sections) {
+      final isCollapsed = _collapsedSections.contains(section.key);
+      final arabicCount = QuranTextFormatter.toArabicDigits(
+        section.items.length.toString(),
+      );
+
+      slivers.add(
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () {
+                setState(() {
+                  if (isCollapsed) {
+                    _collapsedSections.remove(section.key);
+                  } else {
+                    _collapsedSections.add(section.key);
+                  }
+                });
+              },
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF132030)
+                      : _emerald.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : _emerald.withValues(alpha: 0.16),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      section.icon,
+                      size: 18,
+                      color: isDark ? Colors.tealAccent : _emerald,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        section.title,
+                        style: GoogleFonts.cairo(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: isDark
+                              ? Colors.white
+                              : const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.tealAccent.withValues(alpha: 0.14)
+                            : _emerald.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        arabicCount,
+                        style: GoogleFonts.cairo(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.tealAccent : _emeraldDark,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      isCollapsed
+                          ? Icons.keyboard_arrow_down_rounded
+                          : Icons.keyboard_arrow_up_rounded,
+                      size: 20,
+                      color: isDark ? Colors.white60 : Colors.grey.shade600,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      if (!isCollapsed) {
+        slivers.add(
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                mainAxisExtent: cardExtent,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, index) => _buildStationCard(
+                  context,
+                  vm,
+                  section.items[index],
+                  isDark,
+                ),
+                childCount: section.items.length,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    return slivers;
+  }
+
   Widget _buildStationCard(
     BuildContext context,
     RadioViewModel vm,
@@ -955,160 +1141,164 @@ class _RadioScreenState extends State<RadioScreen> {
     final isSelected = vm.currentStation?.id == station.id;
     final isFav = vm.isFavorite(station.id);
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? (isDark
-                ? _emerald.withValues(alpha: 0.22)
-                : const Color(0xFFEAF7F4))
-            : (isDark ? const Color(0xFF172231) : Colors.white),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
           color: isSelected
-              ? _emerald
-              : (isDark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.grey.shade200),
-          width: isSelected ? 1.6 : 1.0,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+              ? (isDark
+                  ? _emerald.withValues(alpha: 0.22)
+                  : const Color(0xFFEAF7F4))
+              : (isDark ? const Color(0xFF172231) : Colors.white),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected
+                ? _emerald
+                : (isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.grey.shade200),
+            width: isSelected ? 1.6 : 1.0,
           ),
-        ],
-      ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: (isDark ? Colors.black : _emerald)
+                        .withValues(alpha: 0.14),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
+        ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         onTap: () => _toggleStation(context, vm, station),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? _emerald
-                      : _emerald.withValues(alpha: isDark ? 0.2 : 0.12),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                alignment: Alignment.center,
-                child: isSelected && vm.isPlaying
-                    ? const _LiveSoundwaveWidget(
-                        color: Colors.white,
-                        height: 20,
-                        barCount: 4,
-                      )
-                    : Icon(
-                        station.category == 'tafseer'
-                            ? Icons.menu_book_rounded
-                            : (station.category == 'radios'
-                                ? Icons.radio_rounded
-                                : Icons.record_voice_over_rounded),
-                        color: isSelected
-                            ? Colors.white
-                            : (isDark ? Colors.tealAccent : _emerald),
-                        size: 22,
-                      ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            station.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.cairo(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: isDark
-                                  ? Colors.white
-                                  : const Color(0xFF0F172A),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? _emerald
+                          : _emerald.withValues(alpha: isDark ? 0.2 : 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.center,
+                    child: isSelected && vm.isPlaying
+                        ? const _LiveSoundwaveWidget(
+                            color: Colors.white,
+                            height: 18,
+                            barCount: 4,
+                          )
+                        : Icon(
+                            station.category == 'tafseer'
+                                ? Icons.menu_book_rounded
+                                : (station.category == 'radios'
+                                    ? Icons.radio_rounded
+                                    : Icons.record_voice_over_rounded),
                             color: isSelected
-                                ? _gold.withValues(alpha: 0.24)
-                                : _emerald.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(8),
+                                ? Colors.white
+                                : (isDark ? Colors.tealAccent : _emerald),
+                            size: 20,
                           ),
-                          child: Text(
-                            station.badge,
-                            style: GoogleFonts.cairo(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: isSelected
-                                  ? (isDark
-                                      ? Colors.amberAccent
-                                      : const Color(0xFF92400E))
-                                  : (isDark ? Colors.tealAccent : _emeraldDark),
-                            ),
-                          ),
-                        ),
-                      ],
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      station.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.cairo(
-                        fontSize: 11.5,
-                        color: isDark ? Colors.white60 : Colors.grey.shade600,
+                    icon: Icon(
+                      isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                      size: 21,
+                      color: isFav
+                          ? Colors.amber
+                          : (isDark ? Colors.white38 : Colors.grey.shade400),
+                    ),
+                    onPressed: () => vm.toggleFavorite(station.id),
+                    tooltip: 'المفضلة',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                station.title,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: _cardTitleBaseStyle.copyWith(
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Expanded(
+                child: Text(
+                  station.subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: _cardSubtitleBaseStyle.copyWith(
+                    color: isDark ? Colors.white60 : Colors.grey.shade600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? _gold.withValues(alpha: 0.24)
+                            : _emerald.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        station.badge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _cardBadgeBaseStyle.copyWith(
+                          color: isSelected
+                              ? (isDark
+                                  ? Colors.amberAccent
+                                  : const Color(0xFF92400E))
+                              : (isDark ? Colors.tealAccent : _emeraldDark),
+                        ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                icon: Icon(
-                  isFav ? Icons.star_rounded : Icons.star_border_rounded,
-                  color: isFav
-                      ? Colors.amber
-                      : (isDark ? Colors.white38 : Colors.grey.shade400),
-                ),
-                onPressed: () => vm.toggleFavorite(station.id),
-                tooltip: 'المفضلة',
-              ),
-              if (vm.isLoading && isSelected)
-                const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
                   ),
-                )
-              else
-                IconButton(
-                  icon: Icon(
-                    isSelected && vm.isPlaying
-                        ? Icons.pause_circle_filled_rounded
-                        : Icons.play_circle_fill_rounded,
-                    color: isDark ? Colors.tealAccent : _emerald,
-                    size: 34,
-                  ),
-                  onPressed: () => _toggleStation(context, vm, station),
-                ),
+                  const SizedBox(width: 6),
+                  if (vm.isLoading && isSelected)
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: Padding(
+                        padding: EdgeInsets.all(2),
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      ),
+                    )
+                  else
+                    Icon(
+                      isSelected && vm.isPlaying
+                          ? Icons.pause_circle_filled_rounded
+                          : Icons.play_circle_fill_rounded,
+                      color: isDark ? Colors.tealAccent : _emerald,
+                      size: 28,
+                    ),
+                ],
+              ),
             ],
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -1247,32 +1437,34 @@ class _LiveSoundwaveWidgetState extends State<_LiveSoundwaveWidget>
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: widget.height,
-      child: AnimatedBuilder(
-        animation: _animController,
-        builder: (context, child) {
-          return Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: List.generate(widget.barCount, (index) {
-              final value =
-                  math.sin((_animController.value * math.pi) + (index * 0.75))
-                      .abs();
-              final barHeight = math.max(4.0, widget.height * value);
+    return RepaintBoundary(
+      child: SizedBox(
+        height: widget.height,
+        child: AnimatedBuilder(
+          animation: _animController,
+          builder: (context, child) {
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: List.generate(widget.barCount, (index) {
+                final value =
+                    math.sin((_animController.value * math.pi) + (index * 0.75))
+                        .abs();
+                final barHeight = math.max(4.0, widget.height * value);
 
-              return Container(
-                width: 3.5,
-                height: barHeight,
-                margin: const EdgeInsets.symmetric(horizontal: 1.8),
-                decoration: BoxDecoration(
-                  color: widget.color,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              );
-            }),
-          );
-        },
+                return Container(
+                  width: 3.5,
+                  height: barHeight,
+                  margin: const EdgeInsets.symmetric(horizontal: 1.8),
+                  decoration: BoxDecoration(
+                    color: widget.color,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                );
+              }),
+            );
+          },
+        ),
       ),
     );
   }

@@ -26,6 +26,7 @@ class MushafPagedReader extends StatefulWidget {
   ) onPageChanged;
   final String? Function(int pageNumber, QcfMushafPageData pageData)
       highlightedVerseKeyBuilder;
+  final ValueListenable<String?>? playbackHighlightListenable;
   final void Function(int pageNumber, int surahNumber, int ayahNumber)?
       onTapVerse;
   final void Function(int pageNumber, int surahNumber, int ayahNumber)?
@@ -46,6 +47,7 @@ class MushafPagedReader extends StatefulWidget {
     required this.onToggleControls,
     required this.onPageChanged,
     required this.highlightedVerseKeyBuilder,
+    this.playbackHighlightListenable,
     this.onTapVerse,
     this.onLongPressVerse,
     required this.toastPageNotifier,
@@ -143,7 +145,7 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
     final pageList = widget.pages;
     final itemCount = pageList != null ? pageList.length : 604;
     final queue = <int>[];
-    for (final step in const <int>[1, 2, 3, 4, 5, -1, -2]) {
+    for (final step in const <int>[1, 2, 3, 4, 5, 6, 7, -1, -2, -3]) {
       final idx = _currentIndex + (_readingDirection * step);
       if (idx < 0 || idx >= itemCount) continue;
       queue.add(_pageAt(idx));
@@ -347,6 +349,8 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
                       isPageBookmarked: widget.bookmarkedPage == pageNumber,
                       topInset: topInset,
                       highlightedVerseKeyBuilder: widget.highlightedVerseKeyBuilder,
+                      playbackHighlightListenable:
+                          widget.playbackHighlightListenable,
                       onTapVerse: widget.onTapVerse,
                       onLongPressVerse: widget.onLongPressVerse,
                     );
@@ -381,6 +385,7 @@ class _MushafPageFutureSlot extends StatefulWidget {
   final double topInset;
   final String? Function(int pageNumber, QcfMushafPageData pageData)
       highlightedVerseKeyBuilder;
+  final ValueListenable<String?>? playbackHighlightListenable;
   final void Function(int pageNumber, int surahNumber, int ayahNumber)?
       onTapVerse;
   final void Function(int pageNumber, int surahNumber, int ayahNumber)?
@@ -396,6 +401,7 @@ class _MushafPageFutureSlot extends StatefulWidget {
     required this.isPageBookmarked,
     required this.topInset,
     required this.highlightedVerseKeyBuilder,
+    this.playbackHighlightListenable,
     this.onTapVerse,
     this.onLongPressVerse,
   });
@@ -446,7 +452,7 @@ class _MushafPageFutureSlotState extends State<_MushafPageFutureSlot> {
           );
   }
 
-  Widget _buildPageWidget(QcfMushafPageData pageData) {
+  Widget _buildQcfPage(QcfMushafPageData pageData) {
     final pageNumber = widget.pageNumber;
     return QcfMushafPageWidget(
       pageData: pageData,
@@ -462,6 +468,17 @@ class _MushafPageFutureSlotState extends State<_MushafPageFutureSlot> {
       onLongPressVerse: widget.onLongPressVerse == null
           ? null
           : (sNum, aNum) => widget.onLongPressVerse!(pageNumber, sNum, aNum),
+    );
+  }
+
+  Widget _buildPageWidget(QcfMushafPageData pageData) {
+    final listenable = widget.playbackHighlightListenable;
+    if (listenable == null) {
+      return _buildQcfPage(pageData);
+    }
+    return ValueListenableBuilder<String?>(
+      valueListenable: listenable,
+      builder: (_, __, ___) => _buildQcfPage(pageData),
     );
   }
 

@@ -22,6 +22,8 @@ import 'shared/widgets/dhikr_overlay.dart';
 import 'shared/widgets/radio_overlay.dart';
 import 'shared/services/audio/radio_service.dart';
 import 'shared/services/updates/update_view_model.dart';
+import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
+import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
 
 @pragma("vm:entry-point")
 void overlayMain() {
@@ -118,10 +120,54 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
   ]);
 
   if (onboardingCompleted) {
+    Future<void>.delayed(const Duration(seconds: 3), () {
+      _prefetchInitialMushafPages().catchError((_) {});
+    });
     Future<void>.delayed(const Duration(seconds: 4), () {
       AppNotificationService().init().catchError((e) {
         debugPrint("Notification init failed: $e");
       });
     });
+  }
+}
+
+Future<void> _prefetchInitialMushafPages() async {
+  if (!StorageService.isInitialized) return;
+  final prefs = StorageService.instance.prefs;
+  final pages = <int>{};
+
+  void addValidPage(int? page) {
+    if (page != null && page >= 1 && page <= 604) {
+      pages.add(page);
+    }
+  }
+
+  final lastReadPage = prefs.getInt('last_read_page_number');
+  if (lastReadPage != null && lastReadPage >= 1 && lastReadPage <= 604) {
+    addValidPage(lastReadPage);
+    addValidPage(lastReadPage + 1);
+    addValidPage(lastReadPage + 2);
+  }
+
+  addValidPage(prefs.getInt('quran_page_bookmark_number'));
+  addValidPage(prefs.getInt('quran_global_bookmark_page'));
+
+  try {
+    final khatmahPos = await KhatmahPlannerService.loadKhatmahPosition();
+    addValidPage(khatmahPos.lastReadPage);
+    addValidPage(khatmahPos.savedPage);
+  } catch (_) {}
+
+  if (DateTime.now().weekday == DateTime.friday) {
+    addValidPage(293);
+    addValidPage(294);
+  }
+
+  addValidPage(1);
+  addValidPage(2);
+
+  final targetPages = pages.take(6).toList(growable: false);
+  if (targetPages.isNotEmpty) {
+    QcfMushafRepository.prefetchPages(targetPages);
   }
 }

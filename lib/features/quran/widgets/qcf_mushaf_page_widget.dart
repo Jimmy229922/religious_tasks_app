@@ -418,7 +418,7 @@ class _PreparedPageEntry {
 }
 
 class _PreparedPageCache {
-  static const int _capacity = 22;
+  static const int _capacity = 30;
   static const int _maxPartials = 4;
   static final LinkedHashMap<String, _PreparedPageEntry> _entries =
       LinkedHashMap<String, _PreparedPageEntry>();

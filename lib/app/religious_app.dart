@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -9,8 +7,6 @@ import 'package:provider/provider.dart';
 import '../core/constants/app_constants.dart';
 import '../features/splash/screens/splash_screen.dart';
 import '../core/theme/theme_provider.dart';
-import '../features/radio/screens/radio_screen.dart';
-import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 class ReligiousApp extends StatefulWidget {
@@ -27,7 +23,6 @@ class ReligiousApp extends StatefulWidget {
 class _ReligiousAppState extends State<ReligiousApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
-  StreamSubscription<dynamic>? _overlaySubscription;
   late final TextTheme _lightTextTheme =
       GoogleFonts.cairoTextTheme(ThemeData.light().textTheme);
   late final TextTheme _darkTextTheme =
@@ -49,7 +44,6 @@ class _ReligiousAppState extends State<ReligiousApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _listenToOverlay();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _enableHighRefreshRate();
     });
@@ -69,28 +63,9 @@ class _ReligiousAppState extends State<ReligiousApp>
     }
   }
 
-  void _listenToOverlay() {
-    _overlaySubscription =
-        FlutterOverlayWindow.overlayListener.listen((event) async {
-      if (event == "OPEN_RADIO") {
-        try {
-          const platform = MethodChannel('religious_tasks_app/native_adhan');
-          await platform.invokeMethod('bringToForeground');
-        } catch (_) {}
-
-        if (!mounted) return;
-
-        _navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const RadioScreen()),
-        );
-      }
-    });
-  }
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _overlaySubscription?.cancel();
     super.dispose();
   }
 

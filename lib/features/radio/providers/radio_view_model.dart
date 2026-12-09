@@ -32,39 +32,34 @@ class RadioViewModel extends ChangeNotifier {
   StreamSubscription<IcyMetadata?>? _icySubscription;
   Future<void> _overlayOperation = Future<void>.value();
   int _overlayGeneration = 0;
+  int _stationRequestToken = 0;
   bool _isDisposed = false;
 
   RadioViewModel() {
     _loadPrefs();
-    unawaited(_initPlayerListeners());
+    _initPlayerListeners();
   }
 
-  Future<void> _initPlayerListeners() async {
-    try {
-      await RadioService.ensureBackgroundConfigured();
-      if (_isDisposed) return;
-      _playerStateSubscription =
-          _radioService.player.playerStateStream.listen((state) {
-        final generation = ++_overlayGeneration;
-        _overlayOperation = _overlayOperation
-            .then((_) => _handleOverlay(generation))
-            .catchError((Object error) {
-          debugPrint('Error updating radio overlay: $error');
-        });
-        notifyListeners();
+  void _initPlayerListeners() {
+    if (_isDisposed) return;
+    _playerStateSubscription = _radioService.playerStateStream.listen((state) {
+      final generation = ++_overlayGeneration;
+      _overlayOperation = _overlayOperation
+          .then((_) => _handleOverlay(generation))
+          .catchError((Object error) {
+        debugPrint('Error updating radio overlay: $error');
       });
+      notifyListeners();
+    });
 
-      _icySubscription = _radioService.icyMetadataStream.listen((metadata) {
-        final title = metadata?.info?.title?.trim();
-        final normalized = (title != null && title.isNotEmpty) ? title : null;
-        if (normalized != _currentIcyTitle) {
-          _currentIcyTitle = normalized;
-          notifyListeners();
-        }
-      });
-    } catch (e) {
-      debugPrint('Radio stream listener init skipped: $e');
-    }
+    _icySubscription = _radioService.icyMetadataStream.listen((metadata) {
+      final title = metadata?.info?.title?.trim();
+      final normalized = (title != null && title.isNotEmpty) ? title : null;
+      if (normalized != _currentIcyTitle) {
+        _currentIcyTitle = normalized;
+        notifyListeners();
+      }
+    });
   }
 
   Future<void> _loadPrefs() async {
@@ -155,6 +150,16 @@ class RadioViewModel extends ChangeNotifier {
   int countForCategory(String category) {
     if (category == 'all') return RadioService.stations.length;
     if (category == 'favorites') return _favoriteStationIds.length;
+    if (category == 'mojawwad') {
+      return RadioService.stations
+          .where((s) => s.category == 'reciters' && s.badge == 'مجود')
+          .length;
+    }
+    if (category == 'murattal') {
+      return RadioService.stations
+          .where((s) => s.category == 'reciters' && s.badge != 'مجود')
+          .length;
+    }
     return RadioService.stations
         .where((s) => s.category == category)
         .length;
@@ -173,7 +178,14 @@ class RadioViewModel extends ChangeNotifier {
 
       if (_selectedCategory == 'favorites') {
         return isFavorite(station.id);
-      } else if (_selectedCategory != 'all') {
+      }
+      if (_selectedCategory == 'mojawwad') {
+        return station.category == 'reciters' && station.badge == 'مجود';
+      }
+      if (_selectedCategory == 'murattal') {
+        return station.category == 'reciters' && station.badge != 'مجود';
+      }
+      if (_selectedCategory != 'all') {
         return station.category == _selectedCategory;
       }
 
@@ -257,26 +269,30 @@ class RadioViewModel extends ChangeNotifier {
   RadioStation? get currentStation => _currentStation;
   bool get isLoading =>
       _isLoading ||
-      (!_radioService.player.playing &&
+      (!isPlaying &&
           (playerState.processingState == ProcessingState.loading ||
               playerState.processingState == ProcessingState.buffering));
-  bool get isPlaying => _radioService.player.playing;
-  PlayerState get playerState => _radioService.player.playerState;
+  bool get isPlaying => _radioService.isPlaying;
+  PlayerState get playerState => _radioService.currentPlayerState;
 
   Future<void> toggleStation(RadioStation station) async {
     _errorMessage = null;
     if (_currentStation?.id == station.id && isPlaying) {
+      _stationRequestToken++;
       await _radioService.pause();
       notifyListeners();
     } else {
+      final requestToken = ++_stationRequestToken;
       try {
         _isLoading = true;
         _currentStation = station;
         _currentIcyTitle = null;
         notifyListeners();
         await _radioService.playStation(station);
+        if (requestToken != _stationRequestToken) return;
         await _recordRecent(station.id);
       } catch (e) {
+        if (requestToken != _stationRequestToken) return;
         debugPrint("Error in toggleStation: $e");
         _isLoading = false;
         _currentStation = null;
@@ -284,8 +300,10 @@ class RadioViewModel extends ChangeNotifier {
         notifyListeners();
         rethrow;
       } finally {
-        _isLoading = false;
-        notifyListeners();
+        if (requestToken == _stationRequestToken) {
+          _isLoading = false;
+          notifyListeners();
+        }
       }
     }
   }
@@ -323,6 +341,7 @@ class RadioViewModel extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    _stationRequestToken++;
     await _radioService.stop();
     _currentStation = null;
     _currentIcyTitle = null;
