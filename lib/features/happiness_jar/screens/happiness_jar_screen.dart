@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/community/models/community_post.dart';
+import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/data/happiness_jar_data.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences.dart';
@@ -162,6 +164,18 @@ class _HappinessJarScreenState extends State<HappinessJarScreen>
         content: message.body,
         subtitle: message.reflection ?? 'من برطمان السعادة • رفيق المسلم',
       ),
+    );
+  }
+
+  Future<void> _shareToCommunity(HappinessMessage message) async {
+    final reflection =
+        message.reflection != null ? '\n\n✨ ${message.reflection}' : '';
+    final raw = '${message.body}$reflection'.trim();
+    final clipped = raw.length > 600 ? raw.substring(0, 600) : raw;
+    await showCommunityComposeFlow(
+      context,
+      initialContent: clipped,
+      initialCategory: CommunityPostCategory.thought,
     );
   }
 
@@ -816,6 +830,13 @@ class _HappinessJarScreenState extends State<HappinessJarScreen>
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  _buildActionChipButton(
+                    isDark: isDark,
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'مشاركة في خواطر الخير',
+                    onTap: () => _shareToCommunity(message),
                   ),
                 ],
               ),

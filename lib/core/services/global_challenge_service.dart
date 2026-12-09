@@ -25,8 +25,32 @@ class GlobalChallengeService {
   Stream<Map<String, dynamic>> get challengeStream => _countController.stream;
 
   RealtimeChannel? _channel;
+  bool _isSubscribed = false;
+  static Completer<void>? _supabaseInitCompleter;
 
-  /// Start listening to real-time changes on the global_challenges table
+  static void beginSupabaseInit() {
+    if (_supabaseInitCompleter == null ||
+        _supabaseInitCompleter!.isCompleted) {
+      _supabaseInitCompleter = Completer<void>();
+    }
+  }
+
+  static void completeSupabaseInit() {
+    final completer = _supabaseInitCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  Future<void> ensureInitializedAndSubscribed() async {
+    if (_supabase == null && _supabaseInitCompleter != null) {
+      await _supabaseInitCompleter!.future;
+    }
+    if (_supabase != null && !_isSubscribed) {
+      subscribeToChallenge();
+    }
+  }
+
   void subscribeToChallenge() {
     final client = _supabase;
     if (client == null) return;
@@ -44,8 +68,8 @@ class GlobalChallengeService {
           },
         )
         .subscribe();
+    _isSubscribed = true;
 
-    // Initial fetch
     fetchCurrentStatus();
   }
 
@@ -89,5 +113,6 @@ class GlobalChallengeService {
   void dispose() {
     _channel?.unsubscribe();
     _channel = null;
+    _isSubscribed = false;
   }
 }

@@ -13,6 +13,7 @@ class TasbeehViewModel extends ChangeNotifier {
 
   final GlobalChallengeService _globalService = GlobalChallengeService();
   int _globalCount = 0;
+  int _participantsCount = 0;
   final int _maxTarget = 1000000;
   int _localSessionCount = 0;
   bool _globalSyncFailed = false;
@@ -33,6 +34,7 @@ class TasbeehViewModel extends ChangeNotifier {
   ];
 
   int get globalCount => _globalCount;
+  int get participantsCount => _participantsCount;
   int get maxTarget => _maxTarget;
   bool get globalSyncFailed => _globalSyncFailed;
   bool get hasPendingGlobalSync => _localSessionCount > 0;
@@ -70,7 +72,7 @@ class TasbeehViewModel extends ChangeNotifier {
   bool get isChallengeCompleted => _globalCount >= _maxTarget;
 
   static const List<String> _defaultAthkar = [
-    'اللهم صلِّ وسلم وبارك على نبينا محمد',
+    'اللَّهُمَّ صَلِّ عَلَى مُحَمَّدٍ',
   ];
 
   int _counter = 0;
@@ -89,20 +91,47 @@ class TasbeehViewModel extends ChangeNotifier {
   TasbeehViewModel() {
     _loadCustomAthkar();
     _loadTotalCount();
-    _initGlobalSync();
+    unawaited(_initGlobalSync());
   }
 
-  void _initGlobalSync() {
-    _globalService.subscribeToChallenge();
+  Future<void> _initGlobalSync() async {
     _challengeSubscription = _globalService.challengeStream.listen((data) {
-      _globalCount = data['count'] ?? 0;
-      notifyListeners();
-    });
-    _authSubscription = _globalService.authStateChanges.listen((_) {
-      if (_localSessionCount > 0 && _globalService.hasAuthenticatedSession) {
-        _startSyncTimer(Duration.zero);
+      final rawCount = data['count'];
+      final parsedCount = rawCount is num
+          ? rawCount.toInt()
+          : int.tryParse(rawCount?.toString() ?? '');
+      final rawParticipants = data['participants_count'];
+      final parsedParticipants = rawParticipants is num
+          ? rawParticipants.toInt()
+          : int.tryParse(rawParticipants?.toString() ?? '');
+
+      bool changed = false;
+      if (parsedCount != null && parsedCount != _globalCount) {
+        _globalCount = parsedCount;
+        changed = true;
+      }
+      if (parsedParticipants != null &&
+          parsedParticipants != _participantsCount) {
+        _participantsCount = parsedParticipants;
+        changed = true;
+      }
+      if (changed) {
+        notifyListeners();
       }
     });
+
+    await _globalService.ensureInitializedAndSubscribed();
+    if (_isDisposed) return;
+
+    _authSubscription = _globalService.authStateChanges.listen((_) {
+      if (_localSessionCount > 0 && _globalService.hasAuthenticatedSession) {
+        _startSyncTimer(const Duration(seconds: 5));
+      }
+    });
+
+    if (_localSessionCount > 0 && _globalService.hasAuthenticatedSession) {
+      _startSyncTimer(const Duration(seconds: 5));
+    }
   }
 
   Future<void> _loadTotalCount() async {
@@ -155,7 +184,7 @@ class TasbeehViewModel extends ChangeNotifier {
   }
 
   void _startSyncTimer([
-    Duration delay = const Duration(seconds: 2),
+    Duration delay = const Duration(seconds: 5),
   ]) {
     _syncTimer?.cancel();
     _syncTimer = Timer(delay, () {
@@ -166,7 +195,7 @@ class TasbeehViewModel extends ChangeNotifier {
   Future<void> _syncToSupabase() async {
     if (_isSyncing || _localSessionCount <= 0) return;
     if (!_globalService.hasAuthenticatedSession) {
-      _globalSyncFailed = true;
+      _globalSyncFailed = false;
       notifyListeners();
       return;
     }
@@ -191,7 +220,10 @@ class TasbeehViewModel extends ChangeNotifier {
       }
 
       if (_localSessionCount > 0 && !_globalSyncFailed) {
-        _startSyncTimer(const Duration(minutes: 1));
+        final nextDelay = successfulBatches >= 3
+            ? const Duration(seconds: 65)
+            : const Duration(seconds: 5);
+        _startSyncTimer(nextDelay);
       }
     } finally {
       _isSyncing = false;

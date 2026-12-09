@@ -5,6 +5,8 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/community/models/community_post.dart';
+import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
 import 'package:religious_tasks_app/features/quran/services/quran_tafsir_service.dart';
 
 Future<void> showAyahTafsirSheet({
@@ -104,6 +106,19 @@ class _AyahTafsirBottomSheetState extends State<_AyahTafsirBottomSheet> {
     final full =
         '﴿${widget.ayahText}﴾\n[سورة ${widget.surahName} - آية $arabicAyah]$tafsirPart';
     SharePlus.instance.share(ShareParams(text: full));
+  }
+
+  Future<void> _shareToCommunity() async {
+    final arabicAyah =
+        QuranTextFormatter.toArabicDigits(widget.ayahNumber.toString());
+    final full =
+        '﴿${widget.ayahText}﴾\n[سورة ${widget.surahName} - آية $arabicAyah]';
+    final clipped = full.length > 600 ? full.substring(0, 600) : full;
+    await showCommunityComposeFlow(
+      context,
+      initialContent: clipped,
+      initialCategory: CommunityPostCategory.ayah,
+    );
   }
 
   @override
@@ -281,7 +296,36 @@ class _AyahTafsirBottomSheetState extends State<_AyahTafsirBottomSheet> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _shareToCommunity,
+                        icon: Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 16,
+                          color: isDark ? const Color(0xFFFDE68A) : accent,
+                        ),
+                        label: Text(
+                          'مشاركة في خواطر الخير',
+                          style: GoogleFonts.cairo(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? const Color(0xFFFDE68A) : accent,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          side: BorderSide(
+                            color: gold.withValues(alpha: isDark ? 0.45 : 0.6),
+                          ),
+                          backgroundColor: gold.withValues(
+                            alpha: isDark ? 0.08 : 0.06,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
                       if (_isLoading)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 36),

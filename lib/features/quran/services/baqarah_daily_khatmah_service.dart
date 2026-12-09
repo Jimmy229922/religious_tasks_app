@@ -2,12 +2,31 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
+
+class BaqarahQcfToken {
+  final String fontFamily;
+  final String glyph;
+  final bool isPureAyahOrnament;
+  final bool hasTrailingAyahOrnament;
+  final bool isDivineReference;
+
+  const BaqarahQcfToken({
+    required this.fontFamily,
+    required this.glyph,
+    required this.isPureAyahOrnament,
+    required this.hasTrailingAyahOrnament,
+    required this.isDivineReference,
+  });
+}
 
 class BaqarahSection {
   final int number;
   final int startAyah;
   final int endAyah;
+  final int startMushafPage;
+  final int endMushafPage;
   final String title;
   final String summary;
 
@@ -15,6 +34,8 @@ class BaqarahSection {
     required this.number,
     required this.startAyah,
     required this.endAyah,
+    required this.startMushafPage,
+    required this.endMushafPage,
     required this.title,
     required this.summary,
   });
@@ -25,10 +46,12 @@ class BaqarahSection {
 class BaqarahVerseItem {
   final int number;
   final String text;
+  final List<BaqarahQcfToken> qcfTokens;
 
   const BaqarahVerseItem({
     required this.number,
     required this.text,
+    this.qcfTokens = const <BaqarahQcfToken>[],
   });
 }
 
@@ -82,6 +105,8 @@ class BaqarahDailyKhatmahService {
       number: 1,
       startAyah: 1,
       endAyah: 39,
+      startMushafPage: 2,
+      endMushafPage: 7,
       title: 'فاتحة السورة وقصة آدم',
       summary: 'أصناف الناس، دلائل التوحيد، واستخلاف آدم عليه السلام',
     ),
@@ -89,6 +114,8 @@ class BaqarahDailyKhatmahService {
       number: 2,
       startAyah: 40,
       endAyah: 74,
+      startMushafPage: 7,
+      endMushafPage: 11,
       title: 'نداء بني إسرائيل وقصة البقرة',
       summary: 'تذكيرهم بنعم الله، قصة موسى معهم، وقصة ذبح البقرة',
     ),
@@ -96,6 +123,8 @@ class BaqarahDailyKhatmahService {
       number: 3,
       startAyah: 75,
       endAyah: 107,
+      startMushafPage: 11,
+      endMushafPage: 17,
       title: 'عهد أهل الكتاب وآيات النسخ',
       summary: 'جدال أهل الكتاب، أخذ الميثاق، وبيان النسخ وملك الله',
     ),
@@ -103,6 +132,8 @@ class BaqarahDailyKhatmahService {
       number: 4,
       startAyah: 108,
       endAyah: 141,
+      startMushafPage: 17,
+      endMushafPage: 21,
       title: 'قصة إبراهيم وبناء البيت',
       summary: 'إمامة إبراهيم ورفع القواعد مع إسماعيل — ختام الجزء ١',
     ),
@@ -110,6 +141,8 @@ class BaqarahDailyKhatmahService {
       number: 5,
       startAyah: 142,
       endAyah: 176,
+      startMushafPage: 22,
+      endMushafPage: 26,
       title: 'تحويل القبلة ووسطية الأمة',
       summary: 'الاستقبال إلى الكعبة، الصبر، وآيات التوحيد — بداية الجزء ٢',
     ),
@@ -117,6 +150,8 @@ class BaqarahDailyKhatmahService {
       number: 6,
       startAyah: 177,
       endAyah: 196,
+      startMushafPage: 27,
+      endMushafPage: 30,
       title: 'آية البر والصيام وبداية الحج',
       summary: 'حقيقة البر، القصاص، تشريع الصيام، وأحكام العمرة والحج',
     ),
@@ -124,6 +159,8 @@ class BaqarahDailyKhatmahService {
       number: 7,
       startAyah: 197,
       endAyah: 223,
+      startMushafPage: 31,
+      endMushafPage: 35,
       title: 'أشهر الحج وآداب المسلم والأسرة',
       summary: 'مناسك الحج، الدعاء الجامع، وأول تشريعات الأسرة والزواج',
     ),
@@ -131,6 +168,8 @@ class BaqarahDailyKhatmahService {
       number: 8,
       startAyah: 224,
       endAyah: 242,
+      startMushafPage: 35,
+      endMushafPage: 39,
       title: 'أحكام الأيمان والطلاق والعدة',
       summary: 'اليمين والطلاق والخلع والرضاعة والعدة بالمعروف',
     ),
@@ -138,6 +177,8 @@ class BaqarahDailyKhatmahService {
       number: 9,
       startAyah: 243,
       endAyah: 260,
+      startMushafPage: 39,
+      endMushafPage: 44,
       title: 'قصة طالوت وآية الكرسي',
       summary: 'مواجهة جالوت، آية الكرسي، وقصص إحياء الموتى',
     ),
@@ -145,6 +186,8 @@ class BaqarahDailyKhatmahService {
       number: 10,
       startAyah: 261,
       endAyah: 286,
+      startMushafPage: 44,
+      endMushafPage: 49,
       title: 'الإنفاق والربا وخواتيم البقرة',
       summary: 'فضل الصدقة، حرمة الربا، آية الدَّيْن، وخواتيم السورة',
     ),
@@ -370,9 +413,75 @@ class BaqarahDailyKhatmahService {
     } catch (_) {}
   }
 
+  static Future<String?> loadBaqarahBasmalaGlyph() async {
+    try {
+      final page2 = await QcfMushafRepository.loadPage(2, onlySurahNumber: 2);
+      for (final line in page2.lines) {
+        if (line.type == 'basmala' &&
+            line.qpcV1 != null &&
+            line.qpcV1!.isNotEmpty) {
+          return line.qpcV1;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<List<BaqarahVerseItem>> loadSectionVerses(
     BaqarahSection section,
   ) async {
+    try {
+      final pageNumbers = List<int>.generate(
+        section.endMushafPage - section.startMushafPage + 1,
+        (i) => section.startMushafPage + i,
+      );
+      final pages = await Future.wait(
+        pageNumbers.map(
+          (p) => QcfMushafRepository.loadPage(p, onlySurahNumber: 2),
+        ),
+      );
+
+      final tokensByAyah = <int, List<BaqarahQcfToken>>{};
+      final wordsByAyah = <int, List<String>>{};
+
+      for (final pageData in pages) {
+        for (final line in pageData.lines) {
+          if (line.type != 'text') continue;
+          for (final word in line.words) {
+            if (word.surahNumber != 2) continue;
+            final ayah = word.ayahNumber;
+            if (ayah < section.startAyah || ayah > section.endAyah) continue;
+
+            tokensByAyah.putIfAbsent(ayah, () => <BaqarahQcfToken>[]).add(
+                  BaqarahQcfToken(
+                    fontFamily: pageData.fontFamily,
+                    glyph: word.glyph,
+                    isPureAyahOrnament: word.isPureAyahOrnament,
+                    hasTrailingAyahOrnament: word.hasTrailingAyahOrnament,
+                    isDivineReference: word.isDivineReference,
+                  ),
+                );
+
+            final rawWord = word.arabicWord.trim();
+            if (rawWord.isNotEmpty) {
+              wordsByAyah.putIfAbsent(ayah, () => <String>[]).add(rawWord);
+            }
+          }
+        }
+      }
+
+      if (tokensByAyah.length == section.ayahCount) {
+        return List<BaqarahVerseItem>.generate(section.ayahCount, (i) {
+          final ayahNum = section.startAyah + i;
+          return BaqarahVerseItem(
+            number: ayahNum,
+            text: (wordsByAyah[ayahNum] ?? const <String>[]).join(' '),
+            qcfTokens: tokensByAyah[ayahNum] ?? const <BaqarahQcfToken>[],
+          );
+        }, growable: false);
+      }
+    } catch (_) {}
+
     final surahs = await QuranRepository.loadQuran();
     Map<String, dynamic>? baqarah;
     for (final s in surahs) {

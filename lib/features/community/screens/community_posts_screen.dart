@@ -48,7 +48,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = context.primaryColor;
     final vm = Provider.of<CommunityViewModel>(context);
-    final posts = _selectedSegment == 0 ? vm.feedPosts : vm.myPosts;
+    final posts = _selectedSegment == 0 ? vm.filteredFeedPosts : vm.myPosts;
     final mostLikedId = _selectedSegment == 0 ? vm.mostLikedPostId : null;
     final isLoading =
         _selectedSegment == 0 ? vm.isLoadingFeed : vm.isLoadingMyPosts;
@@ -72,6 +72,10 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                         _buildCompactTopCard(context, vm, isDark, accent),
                         const SizedBox(height: 8),
                         _buildSegmentSwitcher(isDark, accent, vm),
+                        if (_selectedSegment == 0) ...[
+                          const SizedBox(height: 8),
+                          _buildCategoryFilterBar(isDark, accent, vm),
+                        ],
                       ],
                     ),
                   ),
@@ -622,6 +626,97 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
     );
   }
 
+  Widget _buildCategoryFilterBar(
+    bool isDark,
+    Color accent,
+    CommunityViewModel vm,
+  ) {
+    final selectedCategory = vm.selectedCategory;
+    final options = <(CommunityPostCategory?, String, IconData)>[
+      (null, 'الكل', Icons.apps_rounded),
+      (
+        CommunityPostCategory.thought,
+        CommunityPostCategory.thought.label,
+        Icons.auto_awesome_rounded,
+      ),
+      (
+        CommunityPostCategory.dua,
+        CommunityPostCategory.dua.label,
+        Icons.volunteer_activism_rounded,
+      ),
+      (
+        CommunityPostCategory.ayah,
+        CommunityPostCategory.ayah.label,
+        Icons.menu_book_rounded,
+      ),
+    ];
+
+    return SizedBox(
+      height: 34,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        itemCount: options.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 7),
+        itemBuilder: (context, index) {
+          final item = options[index];
+          final category = item.$1;
+          final isSelected = selectedCategory == category;
+          return GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              vm.setSelectedCategory(category);
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? (isDark ? const Color(0xFF0E2B22) : accent)
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.05)
+                        : Colors.white.withValues(alpha: 0.85)),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: isSelected
+                      ? _gold.withValues(alpha: 0.75)
+                      : (isDark
+                          ? Colors.white.withValues(alpha: 0.12)
+                          : const Color(0xFFCBD5E1)),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    item.$3,
+                    size: 13.5,
+                    color: isSelected
+                        ? (isDark ? _goldLight : Colors.white)
+                        : (isDark ? Colors.white60 : const Color(0xFF64748B)),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    item.$2,
+                    style: GoogleFonts.cairo(
+                      fontSize: 11.5,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                      color: isSelected
+                          ? (isDark ? _goldLight : Colors.white)
+                          : (isDark
+                              ? Colors.white70
+                              : const Color(0xFF334155)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildEmptyState({
     required IconData icon,
     required String title,
@@ -724,7 +819,12 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
     CommunityPost post,
   ) async {
     if (!vm.isAuthenticated) {
-      await _promptAuthForAction(vm, actionTitle: 'الإعجاب بالمنشورات');
+      await _promptAuthForAction(
+        vm,
+        actionTitle: post.category == CommunityPostCategory.dua
+            ? 'التأمين على الدعاء'
+            : 'الإعجاب بالمنشورات',
+      );
       return;
     }
     try {
@@ -740,86 +840,20 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
     CommunityViewModel vm, {
     required String actionTitle,
   }) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: isDark ? const Color(0xFF131D2B) : Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: BorderSide(color: _gold.withValues(alpha: 0.45)),
-          ),
-          title: Text(
-            'مطلوب ربط حساب Google',
-            style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 16),
-          ),
-          content: Text(
-            'لـ $actionTitle وضمان مصداقية التفاعل، يرجى ربط حساب Google الخاص بك.\n\nتنبيه: بريدك الإلكتروني لا يظهر أبداً للمستخدمين الآخرين.',
-            style: GoogleFonts.cairo(fontSize: 13, height: 1.55),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text('إلغاء', style: GoogleFonts.cairo()),
-            ),
-            ElevatedButton.icon(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await _handleLinkGoogle(vm);
-              },
-              icon: const Icon(Icons.login_rounded, size: 18),
-              label: Text(
-                'ربط الحساب الآن',
-                style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: context.primaryColor,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        ),
-      ),
+    await _showCommunityAuthDialog(
+      context,
+      vm,
+      actionTitle: actionTitle,
     );
   }
 
   Future<void> _openComposeFlow(CommunityViewModel vm) async {
-    if (!vm.isAuthenticated) {
-      await _promptAuthForAction(vm, actionTitle: 'كتابة منشور جديد');
-      return;
-    }
-
-    await vm.loadMySpace();
-    if (!mounted) return;
-
-    final quota = vm.quota;
-    if (quota != null && !quota.canPost) {
-      _showSnack(
-        'وصلت للحد الأقصى (٥ منشورات خلال ٣٠ يوماً). يمكنك النشر مجدداً بعد انتهاء المدة.',
-        isError: true,
-      );
-      return;
-    }
-
-    final created = await showModalBottomSheet<CommunityPost>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _ComposePostSheet(
-        vm: vm,
-        initialDisplayName: quota?.displayName ?? '',
-        needsName: !(quota?.hasDisplayName ?? false),
-        remainingPosts: quota?.remainingPosts ?? 5,
-      ),
+    final submitted = await showCommunityComposeFlow(
+      context,
+      initialCategory: vm.selectedCategory ?? CommunityPostCategory.thought,
     );
-
-    if (created != null && mounted) {
+    if (submitted && mounted) {
       setState(() => _selectedSegment = 1);
-      _showSnack(
-        'تم إرسال منشورك للمراجعة، وسيظهر للجميع فور الموافقة عليه 🌿',
-      );
     }
   }
 
@@ -978,21 +1012,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
   }
 
   void _showSnack(String msg, {bool isError = false}) {
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          msg,
-          style: GoogleFonts.cairo(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        backgroundColor:
-            isError ? Colors.red.shade700 : context.primaryColor,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    _showCommunitySnack(context, msg, isError: isError);
   }
 }
 
@@ -1001,16 +1021,158 @@ class _ComposePostSheet extends StatefulWidget {
   final String initialDisplayName;
   final bool needsName;
   final int remainingPosts;
+  final String? initialContent;
+  final CommunityPostCategory initialCategory;
 
   const _ComposePostSheet({
     required this.vm,
     required this.initialDisplayName,
     required this.needsName,
     required this.remainingPosts,
+    this.initialContent,
+    this.initialCategory = CommunityPostCategory.thought,
   });
 
   @override
   State<_ComposePostSheet> createState() => _ComposePostSheetState();
+}
+
+Future<void> _showCommunityAuthDialog(
+  BuildContext context,
+  CommunityViewModel vm, {
+  required String actionTitle,
+}) async {
+  const gold = Color(0xFFD4AF37);
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => Directionality(
+      textDirection: TextDirection.rtl,
+      child: AlertDialog(
+        backgroundColor: isDark ? const Color(0xFF131D2B) : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: gold.withValues(alpha: 0.45)),
+        ),
+        title: Text(
+          'مطلوب ربط حساب Google',
+          style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+        content: Text(
+          'لـ $actionTitle وضمان مصداقية التفاعل، يرجى ربط حساب Google الخاص بك.\n\nتنبيه: بريدك الإلكتروني لا يظهر أبداً للمستخدمين الآخرين.',
+          style: GoogleFonts.cairo(fontSize: 13, height: 1.55),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('إلغاء', style: GoogleFonts.cairo()),
+          ),
+          ElevatedButton.icon(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final email = await vm.linkGoogleAccount();
+              if (!context.mounted) return;
+              if (email == null) {
+                _showCommunitySnack(
+                  context,
+                  'تعذر ربط حساب Google الآن. تأكد من الاتصال وحاول مرة أخرى.',
+                  isError: true,
+                );
+              } else {
+                _showCommunitySnack(
+                  context,
+                  'تم ربط الحساب بنجاح ($email) ✓',
+                );
+              }
+            },
+            icon: const Icon(Icons.login_rounded, size: 18),
+            label: Text(
+              'ربط الحساب الآن',
+              style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: context.primaryColor,
+              foregroundColor: Colors.white,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+void _showCommunitySnack(
+  BuildContext context,
+  String message, {
+  bool isError = false,
+}) {
+  ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        message,
+        style: GoogleFonts.cairo(
+          fontSize: 13,
+          color: Colors.white,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      backgroundColor: isError ? Colors.red.shade700 : context.primaryColor,
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
+}
+
+Future<bool> showCommunityComposeFlow(
+  BuildContext context, {
+  String? initialContent,
+  CommunityPostCategory initialCategory = CommunityPostCategory.thought,
+}) async {
+  final vm = Provider.of<CommunityViewModel>(context, listen: false);
+  if (!vm.isAuthenticated) {
+    await _showCommunityAuthDialog(
+      context,
+      vm,
+      actionTitle: 'كتابة منشور جديد',
+    );
+    return false;
+  }
+
+  await vm.loadMySpace();
+  if (!context.mounted) return false;
+
+  final quota = vm.quota;
+  if (quota != null && !quota.canPost) {
+    _showCommunitySnack(
+      context,
+      'وصلت للحد الأقصى (٥ منشورات خلال ٣٠ يوماً). يمكنك النشر مجدداً بعد انتهاء المدة.',
+      isError: true,
+    );
+    return false;
+  }
+
+  final created = await showModalBottomSheet<CommunityPost>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _ComposePostSheet(
+      vm: vm,
+      initialDisplayName: quota?.displayName ?? '',
+      needsName: !(quota?.hasDisplayName ?? false),
+      remainingPosts: quota?.remainingPosts ?? 5,
+      initialContent: initialContent,
+      initialCategory: initialCategory,
+    ),
+  );
+
+  if (created != null && context.mounted) {
+    _showCommunitySnack(
+      context,
+      'تم إرسال منشورك للمراجعة، وسيظهر للجميع فور الموافقة عليه 🌿',
+    );
+    return true;
+  }
+  return false;
 }
 
 class _ComposePostSheetState extends State<_ComposePostSheet> {
@@ -1019,6 +1181,7 @@ class _ComposePostSheetState extends State<_ComposePostSheet> {
 
   late final TextEditingController _nameController;
   late final TextEditingController _contentController;
+  late CommunityPostCategory _selectedCategory;
   String? _localError;
   bool _submitting = false;
 
@@ -1026,7 +1189,10 @@ class _ComposePostSheetState extends State<_ComposePostSheet> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.initialDisplayName);
-    _contentController = TextEditingController();
+    _contentController = TextEditingController(
+      text: widget.initialContent ?? '',
+    );
+    _selectedCategory = widget.initialCategory;
   }
 
   @override
@@ -1060,6 +1226,7 @@ class _ComposePostSheetState extends State<_ComposePostSheet> {
     try {
       final post = await widget.vm.submitPost(
         content: text,
+        category: _selectedCategory,
         newDisplayName: widget.needsName ? name : null,
       );
       if (mounted) {
@@ -1154,6 +1321,59 @@ class _ComposePostSheetState extends State<_ComposePostSheet> {
                 ],
               ),
               const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: CommunityPostCategory.values.map((category) {
+                  final selected = _selectedCategory == category;
+                  final icon = switch (category) {
+                    CommunityPostCategory.thought => Icons.auto_awesome_rounded,
+                    CommunityPostCategory.dua =>
+                      Icons.volunteer_activism_rounded,
+                    CommunityPostCategory.ayah => Icons.menu_book_rounded,
+                  };
+                  return ChoiceChip(
+                    selected: selected,
+                    onSelected: _submitting
+                        ? null
+                        : (_) => setState(() => _selectedCategory = category),
+                    avatar: Icon(
+                      icon,
+                      size: 16,
+                      color: selected
+                          ? (isDark ? _goldLight : Colors.white)
+                          : (isDark
+                              ? Colors.white70
+                              : const Color(0xFF475569)),
+                    ),
+                    label: Text(
+                      category.label,
+                      style: GoogleFonts.cairo(
+                        fontSize: 12,
+                        fontWeight:
+                            selected ? FontWeight.bold : FontWeight.w600,
+                        color: selected
+                            ? (isDark ? _goldLight : Colors.white)
+                            : (isDark
+                                ? Colors.white70
+                                : const Color(0xFF334155)),
+                      ),
+                    ),
+                    selectedColor:
+                        isDark ? const Color(0xFF0E2B22) : accent,
+                    backgroundColor: isDark
+                        ? Colors.white.withValues(alpha: 0.06)
+                        : const Color(0xFFF1F5F9),
+                    side: BorderSide(
+                      color: selected
+                          ? _gold.withValues(alpha: 0.8)
+                          : Colors.transparent,
+                    ),
+                    showCheckmark: false,
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
               if (widget.needsName) ...[
                 Text(
                   'اختر الاسم الذي سيظهر للمستخدمين (لأول مرة):',
@@ -1201,8 +1421,7 @@ class _ComposePostSheetState extends State<_ComposePostSheet> {
                 onChanged: (_) => setState(() => _localError = null),
                 style: GoogleFonts.cairo(fontSize: 14.5, height: 1.6),
                 decoration: InputDecoration(
-                  hintText:
-                      'اكتب ذكراً، آيةً، دعاءً، أو نصيحة طيبة تنفع إخوانك...',
+                  hintText: _selectedCategory.hintText,
                   filled: true,
                   fillColor: isDark
                       ? Colors.white.withValues(alpha: 0.06)

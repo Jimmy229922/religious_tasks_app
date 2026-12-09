@@ -166,9 +166,11 @@ class CommunityPostCard extends StatelessWidget {
                         ],
                       ],
                     ),
-                    const SizedBox(height: 1),
+                    const SizedBox(height: 2),
                     Text(
                       _formatRelativeTime(displayTime),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.cairo(
                         fontSize: isPinned ? 10 : 11,
                         color: textMuted,
@@ -177,78 +179,82 @@ class CommunityPostCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isPinned ||
-                  showMostLikedBadge ||
-                  showStatusBadge ||
-                  post.daysRemaining > 0)
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  alignment: WrapAlignment.end,
-                  children: [
-                    if (isPinned) _buildPinnedBadge(isDark),
-                    if (showMostLikedBadge) _buildMostLikedBadge(isDark),
-                    if (showStatusBadge)
-                      _buildStatusBadge(isDark)
-                    else if (post.daysRemaining > 0)
-                      _buildExpiryChip(isDark, textMuted),
-                  ],
-                ),
+              if (!showStatusBadge && post.daysRemaining > 0) ...[
+                _buildExpiryChip(isDark, textMuted),
+                if (onDelete != null || onReport != null)
+                  const SizedBox(width: 2),
+              ],
               if (onDelete != null || onReport != null)
-                PopupMenuButton<String>(
-                  icon: Icon(
-                    Icons.more_vert_rounded,
-                    size: 20,
-                    color: textMuted,
+                SizedBox(
+                  width: 30,
+                  height: 32,
+                  child: PopupMenuButton<String>(
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      size: 20,
+                      color: textMuted,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onSelected: (value) {
+                      if (value == 'delete') {
+                        onDelete?.call();
+                      } else if (value == 'report') {
+                        onReport?.call();
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      if (onDelete != null)
+                        PopupMenuItem<String>(
+                          value: 'delete',
+                          child: Row(
+                            children: [
+                              Icon(Icons.delete_outline_rounded,
+                                  size: 18, color: Colors.red.shade400),
+                              const SizedBox(width: 8),
+                              Text(
+                                'حذف المنشور',
+                                style: GoogleFonts.cairo(
+                                  fontSize: 13,
+                                  color: Colors.red.shade400,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (onReport != null)
+                        PopupMenuItem<String>(
+                          value: 'report',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.flag_outlined,
+                                  size: 18, color: Colors.amber),
+                              const SizedBox(width: 8),
+                              Text(
+                                'إبلاغ عن محتوى',
+                                style: GoogleFonts.cairo(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-                  padding: EdgeInsets.zero,
-                  onSelected: (value) {
-                    if (value == 'delete') {
-                      onDelete?.call();
-                    } else if (value == 'report') {
-                      onReport?.call();
-                    }
-                  },
-                  itemBuilder: (ctx) => [
-                    if (onDelete != null)
-                      PopupMenuItem<String>(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(Icons.delete_outline_rounded,
-                                size: 18, color: Colors.red.shade400),
-                            const SizedBox(width: 8),
-                            Text(
-                              'حذف المنشور',
-                              style: GoogleFonts.cairo(
-                                fontSize: 13,
-                                color: Colors.red.shade400,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (onReport != null)
-                      PopupMenuItem<String>(
-                        value: 'report',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.flag_outlined,
-                                size: 18, color: Colors.amber),
-                            const SizedBox(width: 8),
-                            Text(
-                              'إبلاغ عن محتوى',
-                              style: GoogleFonts.cairo(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
                 ),
+            ],
+          ),
+          SizedBox(height: isPinned ? 6 : 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _buildCategoryBadge(isDark),
+              if (isPinned) _buildPinnedBadge(isDark),
+              if (showMostLikedBadge) _buildMostLikedBadge(isDark),
+              if (showStatusBadge) _buildStatusBadge(isDark),
             ],
           ),
           SizedBox(height: isPinned ? 7 : 12),
@@ -292,81 +298,89 @@ class CommunityPostCard extends StatelessWidget {
           SizedBox(height: isPinned ? 6 : 8),
           Row(
             children: [
-              InkWell(
-                onTap: post.status == CommunityPostStatus.approved
-                    ? () {
-                        HapticFeedback.selectionClick();
-                        onToggleLike();
-                      }
-                    : null,
-                borderRadius: BorderRadius.circular(14),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: isPinned
-                      ? const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        )
-                      : const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+              Builder(
+                builder: (_) {
+                  final isDua = post.category == CommunityPostCategory.dua;
+                  final activeColor = isDua
+                      ? const Color(0xFF10B981)
+                      : const Color(0xFFE11D48);
+                  final reactionIcon = isDua
+                      ? (post.isLikedByMe
+                          ? Icons.volunteer_activism_rounded
+                          : Icons.volunteer_activism_outlined)
+                      : (post.isLikedByMe
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded);
+
+                  return InkWell(
+                    onTap: post.status == CommunityPostStatus.approved
+                        ? () {
+                            HapticFeedback.selectionClick();
+                            onToggleLike();
+                          }
+                        : null,
+                    borderRadius: BorderRadius.circular(14),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: isPinned
+                          ? const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            )
+                          : const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                      decoration: BoxDecoration(
+                        color: post.isLikedByMe
+                            ? activeColor.withValues(alpha: 0.14)
+                            : (isDark
+                                ? Colors.white.withValues(alpha: 0.05)
+                                : const Color(0xFFF1F5F9)),
+                        borderRadius: BorderRadius.circular(isPinned ? 11 : 14),
+                        border: Border.all(
+                          color: post.isLikedByMe
+                              ? activeColor.withValues(alpha: 0.5)
+                              : Colors.transparent,
                         ),
-                  decoration: BoxDecoration(
-                    color: post.isLikedByMe
-                        ? const Color(0xFFE11D48).withValues(alpha: 0.14)
-                        : (isDark
-                            ? Colors.white.withValues(alpha: 0.05)
-                            : const Color(0xFFF1F5F9)),
-                    borderRadius: BorderRadius.circular(isPinned ? 11 : 14),
-                    border: Border.all(
-                      color: post.isLikedByMe
-                          ? const Color(0xFFE11D48).withValues(alpha: 0.5)
-                          : Colors.transparent,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AnimatedScale(
+                            scale: post.isLikedByMe ? 1.15 : 1.0,
+                            duration: const Duration(milliseconds: 180),
+                            child: Icon(
+                              reactionIcon,
+                              size: isPinned ? 15 : 18,
+                              color: post.isLikedByMe ? activeColor : textMuted,
+                            ),
+                          ),
+                          SizedBox(width: isPinned ? 4 : 6),
+                          Text(
+                            QuranTextFormatter.toArabicDigits(
+                              post.likesCount.toString(),
+                            ),
+                            style: GoogleFonts.cairo(
+                              fontSize: isPinned ? 11 : 12.5,
+                              fontWeight: FontWeight.bold,
+                              color: post.isLikedByMe ? activeColor : textMuted,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            post.category.reactionLabel,
+                            style: GoogleFonts.cairo(
+                              fontSize: isPinned ? 10.5 : 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: post.isLikedByMe ? activeColor : textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedScale(
-                        scale: post.isLikedByMe ? 1.15 : 1.0,
-                        duration: const Duration(milliseconds: 180),
-                        child: Icon(
-                          post.isLikedByMe
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          size: isPinned ? 15 : 18,
-                          color: post.isLikedByMe
-                              ? const Color(0xFFE11D48)
-                              : textMuted,
-                        ),
-                      ),
-                      SizedBox(width: isPinned ? 4 : 6),
-                      Text(
-                        QuranTextFormatter.toArabicDigits(
-                          post.likesCount.toString(),
-                        ),
-                        style: GoogleFonts.cairo(
-                          fontSize: isPinned ? 11 : 12.5,
-                          fontWeight: FontWeight.bold,
-                          color: post.isLikedByMe
-                              ? const Color(0xFFE11D48)
-                              : textMuted,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'إعجاب',
-                        style: GoogleFonts.cairo(
-                          fontSize: isPinned ? 10.5 : 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: post.isLikedByMe
-                              ? const Color(0xFFE11D48)
-                              : textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                  );
+                },
               ),
               const Spacer(),
               if (showStatusBadge && post.status == CommunityPostStatus.pending)
@@ -417,32 +431,84 @@ class CommunityPostCard extends StatelessWidget {
     );
   }
 
-  Widget _buildMostLikedBadge(bool isDark) {
-    const roseAccent = Color(0xFFF43F5E);
+  Widget _buildCategoryBadge(bool isDark) {
+    final (icon, color) = switch (post.category) {
+      CommunityPostCategory.thought => (
+          Icons.auto_awesome_rounded,
+          const Color(0xFF0D9488),
+        ),
+      CommunityPostCategory.dua => (
+          Icons.volunteer_activism_rounded,
+          const Color(0xFF10B981),
+        ),
+      CommunityPostCategory.ayah => (
+          Icons.menu_book_rounded,
+          const Color(0xFFD97706),
+        ),
+    };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
       decoration: BoxDecoration(
-        color: roseAccent.withValues(alpha: isDark ? 0.18 : 0.12),
+        color: color.withValues(alpha: isDark ? 0.18 : 0.12),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: roseAccent.withValues(alpha: isDark ? 0.55 : 0.45),
+          color: color.withValues(alpha: isDark ? 0.45 : 0.35),
         ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.favorite_rounded,
+            icon,
             size: 11,
-            color: isDark ? const Color(0xFFFDA4AF) : roseAccent,
+            color: isDark ? color.withValues(alpha: 0.95) : color,
           ),
           const SizedBox(width: 3),
           Text(
-            'الأكثر إعجاباً',
+            post.category.label,
             style: GoogleFonts.cairo(
               fontSize: 9.5,
               fontWeight: FontWeight.bold,
-              color: isDark ? const Color(0xFFFDA4AF) : const Color(0xFFBE123C),
+              color: isDark ? Colors.white.withValues(alpha: 0.92) : color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMostLikedBadge(bool isDark) {
+    final isDua = post.category == CommunityPostCategory.dua;
+    final badgeAccent =
+        isDua ? const Color(0xFF10B981) : const Color(0xFFF43F5E);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: badgeAccent.withValues(alpha: isDark ? 0.18 : 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: badgeAccent.withValues(alpha: isDark ? 0.55 : 0.45),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isDua ? Icons.volunteer_activism_rounded : Icons.favorite_rounded,
+            size: 11,
+            color: isDark
+                ? (isDua ? const Color(0xFF6EE7B7) : const Color(0xFFFDA4AF))
+                : badgeAccent,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            isDua ? 'الأكثر تأميناً' : 'الأكثر إعجاباً',
+            style: GoogleFonts.cairo(
+              fontSize: 9.5,
+              fontWeight: FontWeight.bold,
+              color: isDark
+                  ? (isDua ? const Color(0xFF6EE7B7) : const Color(0xFFFDA4AF))
+                  : (isDua ? const Color(0xFF047857) : const Color(0xFFBE123C)),
             ),
           ),
         ],
@@ -454,15 +520,18 @@ class CommunityPostCard extends StatelessWidget {
     final daysAr =
         QuranTextFormatter.toArabicDigits(post.daysRemaining.toString());
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: _gold.withValues(alpha: isDark ? 0.12 : 0.12),
-        borderRadius: BorderRadius.circular(10),
+        color: _gold.withValues(alpha: isDark ? 0.14 : 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.35 : 0.35),
+        ),
       ),
       child: Text(
         'متبقي $daysAr ي',
         style: GoogleFonts.cairo(
-          fontSize: 10.5,
+          fontSize: 9.5,
           fontWeight: FontWeight.w600,
           color: isDark ? _goldLight : const Color(0xFF92400E),
         ),
@@ -487,16 +556,16 @@ class CommunityPostCard extends StatelessWidget {
     };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: isDark ? 0.2 : 0.12),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: color.withValues(alpha: 0.45)),
       ),
       child: Text(
         label,
         style: GoogleFonts.cairo(
-          fontSize: 10.5,
+          fontSize: 9.5,
           fontWeight: FontWeight.bold,
           color: color,
         ),

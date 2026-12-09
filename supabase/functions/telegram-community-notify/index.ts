@@ -76,9 +76,17 @@ async function handleDatabaseWebhook(
     const postId = String(record.id ?? '');
     const authorName = escapeHtml(record.author_name || 'مستخدم');
     const content = escapeHtml(record.content || '');
+    const categoryRaw = String(record.category || 'thought');
+    const categoryLabel =
+      categoryRaw === 'dua'
+        ? '🤲 دعاء بظهر الغيب'
+        : categoryRaw === 'ayah'
+          ? '📖 تدبّر آية'
+          : '🕊️ خاطرة طيبة';
     const messageText = [
       '🕊️ <b>خاطرة جديدة بانتظار المراجعة</b>',
       '',
+      `🏷️ <b>التصنيف:</b> ${categoryLabel}`,
       `👤 <b>الكاتب:</b> ${authorName}`,
       `📝 <b>النص:</b>`,
       content,

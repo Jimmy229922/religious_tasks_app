@@ -11,6 +11,7 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
 import 'app/religious_app.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
+import 'core/services/global_challenge_service.dart';
 import 'core/services/storage_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/theme/theme_provider.dart';
@@ -70,6 +71,7 @@ void main() async {
 
   WidgetsBinding.instance.addPostFrameCallback((_) {
     SeasonalCampaignService.beginSupabaseInit();
+    GlobalChallengeService.beginSupabaseInit();
     unawaited(_initDeferredServices(onboardingCompleted: onboardingCompleted));
   });
 
@@ -106,6 +108,7 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
         debugPrint("Supabase init failed: $e");
       } finally {
         SeasonalCampaignService.completeSupabaseInit();
+        GlobalChallengeService.completeSupabaseInit();
       }
     }(),
     () async {

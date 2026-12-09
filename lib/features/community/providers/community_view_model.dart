@@ -19,8 +19,11 @@ class CommunityViewModel extends ChangeNotifier {
   List<CommunityPost> _feedPosts = [];
   List<CommunityPost> _myPosts = [];
   CommunityQuota? _quota;
+  CommunityImpact? _myImpact;
+  CommunityPostCategory? _selectedCategory;
   bool _isLoadingFeed = false;
   bool _isLoadingMyPosts = false;
+  bool _isLoadingImpact = false;
   bool _isSubmitting = false;
   bool _isLinkingAccount = false;
   String? _errorMessage;
@@ -40,7 +43,22 @@ class CommunityViewModel extends ChangeNotifier {
   bool _isDisposed = false;
 
   List<CommunityPost> get feedPosts => _feedPosts;
+  List<CommunityPost> get filteredFeedPosts {
+    final category = _selectedCategory;
+    if (category == null) return _feedPosts;
+    return _feedPosts.where((post) => post.category == category).toList();
+  }
+
   List<CommunityPost> get myPosts => _myPosts;
+  CommunityPostCategory? get selectedCategory => _selectedCategory;
+  CommunityImpact? get myImpact => _myImpact;
+  bool get isLoadingImpact => _isLoadingImpact;
+
+  void setSelectedCategory(CommunityPostCategory? category) {
+    if (_selectedCategory == category) return;
+    _selectedCategory = category;
+    notifyListeners();
+  }
 
   String? get mostLikedPostId {
     for (final post in _feedPosts) {
@@ -413,6 +431,30 @@ class CommunityViewModel extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshImpact() async {
+    if (!isAuthenticated) {
+      if (_myImpact != null) {
+        _myImpact = null;
+        notifyListeners();
+      }
+      return;
+    }
+    if (_isLoadingImpact) return;
+    _isLoadingImpact = true;
+    notifyListeners();
+    try {
+      final impact = await _service.fetchMyImpact();
+      if (impact != null) {
+        _myImpact = impact;
+      }
+    } finally {
+      _isLoadingImpact = false;
+      if (!_isDisposed) {
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> saveDisplayName(String name) async {
     _isSubmitting = true;
     notifyListeners();
@@ -443,6 +485,7 @@ class CommunityViewModel extends ChangeNotifier {
 
   Future<CommunityPost> submitPost({
     required String content,
+    CommunityPostCategory category = CommunityPostCategory.thought,
     String? newDisplayName,
   }) async {
     _isSubmitting = true;
@@ -451,7 +494,7 @@ class CommunityViewModel extends ChangeNotifier {
       if (newDisplayName != null && newDisplayName.trim().isNotEmpty) {
         await _service.setDisplayName(newDisplayName);
       }
-      final created = await _service.createPost(content);
+      final created = await _service.createPost(content, category: category);
       _myPosts = [created, ..._myPosts];
       if (created.status == CommunityPostStatus.pending) {
         _watchedPendingIds.add(created.id);

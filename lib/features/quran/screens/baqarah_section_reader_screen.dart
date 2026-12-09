@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/services/baqarah_daily_khatmah_service.dart';
 import 'package:religious_tasks_app/features/quran/services/quran_audio_service.dart';
 import 'package:religious_tasks_app/features/quran/theme/mushaf_reader_theme.dart';
+import 'package:religious_tasks_app/features/quran/widgets/mushaf_marks_guide_sheet.dart';
 import 'package:religious_tasks_app/features/quran/widgets/quran_audio_mini_player.dart';
 
 class BaqarahSectionReaderScreen extends StatefulWidget {
@@ -41,6 +43,7 @@ class _BaqarahSectionReaderScreenState
   late Set<int> _completedSections;
   late Map<int, int> _bookmarkedAyahs;
   List<BaqarahVerseItem> _verses = const <BaqarahVerseItem>[];
+  String? _basmalaGlyph;
   bool _isLoading = true;
   bool _isUpdatingCompletion = false;
   double _fontSize = 22.0;
@@ -70,14 +73,20 @@ class _BaqarahSectionReaderScreenState
     final results = await Future.wait<dynamic>([
       BaqarahDailyKhatmahService.loadSectionVerses(_section),
       BaqarahDailyKhatmahService.loadReaderFontSize(),
+      if (_section.number == 1)
+        BaqarahDailyKhatmahService.loadBaqarahBasmalaGlyph()
+      else
+        Future<String?>.value(null),
     ]);
     if (!mounted) return;
     final verses = results[0] as List<BaqarahVerseItem>;
     final fontSize = results[1] as double;
+    final basmalaGlyph = results[2] as String?;
     _rebuildVerseKeys(verses);
     setState(() {
       _verses = verses;
       _fontSize = fontSize;
+      _basmalaGlyph = basmalaGlyph;
       _isLoading = false;
     });
     _scrollToBookmarkedAyahAfterBuild();
@@ -93,11 +102,20 @@ class _BaqarahSectionReaderScreenState
       _isLoading = true;
       _lastScrolledAyah = null;
     });
-    final verses = await BaqarahDailyKhatmahService.loadSectionVerses(_section);
+    final results = await Future.wait<dynamic>([
+      BaqarahDailyKhatmahService.loadSectionVerses(_section),
+      if (_section.number == 1)
+        BaqarahDailyKhatmahService.loadBaqarahBasmalaGlyph()
+      else
+        Future<String?>.value(null),
+    ]);
     if (!mounted) return;
+    final verses = results[0] as List<BaqarahVerseItem>;
+    final basmalaGlyph = results[1] as String?;
     _rebuildVerseKeys(verses);
     setState(() {
       _verses = verses;
+      _basmalaGlyph = basmalaGlyph;
       _isLoading = false;
     });
     _scrollToBookmarkedAyahAfterBuild();
@@ -321,6 +339,14 @@ class _BaqarahSectionReaderScreenState
               tooltip: 'تكبير الخط',
               icon: const Icon(Icons.text_increase_rounded, size: 20),
               onPressed: () => _changeFontSize(1.5),
+            ),
+            IconButton(
+              tooltip: 'دليل علامات الوقف',
+              icon: const Icon(Icons.help_outline_rounded, size: 20),
+              onPressed: () => showMushafMarksGuideSheet(
+                context,
+                isDark: isDark,
+              ),
             ),
             IconButton(
               tooltip: 'اختيار القارئ',
@@ -573,16 +599,30 @@ class _BaqarahSectionReaderScreenState
                 color: _gold.withValues(alpha: isDark ? 0.1 : 0.08),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Text(
-                'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: 'Amiri',
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: readerTheme.primaryText,
-                ),
-              ),
+              child: (_basmalaGlyph != null &&
+                      _verses.isNotEmpty &&
+                      _verses.first.qcfTokens.isNotEmpty)
+                  ? Text(
+                      _basmalaGlyph!,
+                      textAlign: TextAlign.center,
+                      textDirection: TextDirection.ltr,
+                      style: TextStyle(
+                        fontFamily: QcfMushafRepository.basmalaFontFamily,
+                        fontSize: 24,
+                        height: 1.25,
+                        color: readerTheme.primaryText,
+                      ),
+                    )
+                  : Text(
+                      'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'Amiri',
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: readerTheme.primaryText,
+                      ),
+                    ),
             ),
           ],
         ],
@@ -703,31 +743,13 @@ class _BaqarahSectionReaderScreenState
                 onTap: () => _playSectionAudio(fromAyah: verse.number),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-                  child: RichText(
-                    textDirection: TextDirection.rtl,
-                    textAlign: TextAlign.right,
-                    text: TextSpan(
-                      style: TextStyle(
-                        fontFamily: 'Amiri',
-                        fontSize: _fontSize,
-                        height: 1.9,
-                        color: readerTheme.primaryText,
-                      ),
-                      children: [
-                        TextSpan(text: '${verse.text} '),
-                        TextSpan(
-                          text: '﴿$arabicNum﴾',
-                          style: TextStyle(
-                            fontFamily: 'Amiri',
-                            fontSize: _fontSize * 0.88,
-                            fontWeight: FontWeight.bold,
-                            color: isActive
-                                ? (isDark ? Colors.tealAccent : emerald)
-                                : readerTheme.indicatorAccent,
-                          ),
-                        ),
-                      ],
-                    ),
+                  child: _buildVerseRichText(
+                    verse: verse,
+                    arabicNum: arabicNum,
+                    isDark: isDark,
+                    isActive: isActive,
+                    readerTheme: readerTheme,
+                    emerald: emerald,
                   ),
                 ),
               ),
@@ -735,6 +757,95 @@ class _BaqarahSectionReaderScreenState
           ),
         );
       },
+    );
+  }
+
+  Widget _buildVerseRichText({
+    required BaqarahVerseItem verse,
+    required String arabicNum,
+    required bool isDark,
+    required bool isActive,
+    required MushafReaderTheme readerTheme,
+    required Color emerald,
+  }) {
+    if (verse.qcfTokens.isEmpty) {
+      return RichText(
+        textDirection: TextDirection.rtl,
+        textAlign: TextAlign.right,
+        text: TextSpan(
+          style: TextStyle(
+            fontFamily: 'Amiri',
+            fontSize: _fontSize,
+            height: 1.9,
+            color: readerTheme.primaryText,
+          ),
+          children: [
+            TextSpan(text: '${verse.text} '),
+            TextSpan(
+              text: '﴿$arabicNum﴾',
+              style: TextStyle(
+                fontFamily: 'Amiri',
+                fontSize: _fontSize * 0.88,
+                fontWeight: FontWeight.bold,
+                color: isActive
+                    ? (isDark ? Colors.tealAccent : emerald)
+                    : readerTheme.indicatorAccent,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final inkColor =
+        isDark ? const Color(0xFFF3EFE4) : const Color(0xFF1A1610);
+    final divineColor =
+        isDark ? const Color(0xFFE05252) : const Color(0xFFA82020);
+    final ornamentColor = isActive
+        ? (isDark ? Colors.tealAccent : emerald)
+        : (isDark ? const Color(0xFFE5C271) : const Color(0xFF6B4A20));
+
+    final spans = <InlineSpan>[];
+    final tokens = verse.qcfTokens;
+    for (int i = 0; i < tokens.length; i++) {
+      final token = tokens[i];
+      final baseStyle = TextStyle(
+        fontFamily: token.fontFamily,
+        fontSize: _fontSize + 2.5,
+        height: 1.65,
+        color: inkColor,
+      );
+      final wordStyle = token.isDivineReference
+          ? baseStyle.copyWith(color: divineColor)
+          : baseStyle;
+      final ornamentStyle = baseStyle.copyWith(
+        color: ornamentColor,
+        fontWeight: FontWeight.w600,
+      );
+
+      if (token.isPureAyahOrnament) {
+        spans.add(TextSpan(text: token.glyph, style: ornamentStyle));
+      } else if (token.hasTrailingAyahOrnament &&
+          token.glyph.lastIndexOf(' ') > 0) {
+        final splitIdx = token.glyph.lastIndexOf(' ');
+        final wordPart = token.glyph.substring(0, splitIdx);
+        final ornamentPart = token.glyph.substring(splitIdx + 1);
+        spans.add(TextSpan(text: wordPart, style: wordStyle));
+        spans.add(TextSpan(text: ' ', style: baseStyle));
+        spans.add(TextSpan(text: ornamentPart, style: ornamentStyle));
+      } else {
+        spans.add(TextSpan(text: token.glyph, style: wordStyle));
+      }
+
+      if (i < tokens.length - 1) {
+        spans.add(TextSpan(text: ' ', style: baseStyle));
+      }
+    }
+
+    return RichText(
+      textDirection: TextDirection.rtl,
+      textAlign: TextAlign.right,
+      text: TextSpan(children: spans),
     );
   }
 

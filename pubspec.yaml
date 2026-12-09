@@ -1,7 +1,7 @@
 name: religious_tasks_app
 description: A religious daily tasks tracking application.
 publish_to: 'none'
-version: 3.16.0+60
+version: 4.0.0+61
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -108,6 +108,7 @@ flutter:
     - assets/images/quran_icon_dark.jpg
     - assets/images/quran_icon_light.jpg
     - assets/images/seasonal_bg.jpg
+    - assets/images/tasbeeh_bg.jpg
     - assets/images/worship_hero_dark.jpg
     - assets/images/worship_hero_light.jpg
     - assets/data/quran.json

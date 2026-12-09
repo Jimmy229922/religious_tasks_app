@@ -1,10 +1,71 @@
 enum CommunityPostStatus { pending, approved, rejected }
 
+enum CommunityPostCategory {
+  thought,
+  dua,
+  ayah;
+
+  String get apiValue => name;
+
+  String get label => switch (this) {
+        CommunityPostCategory.thought => 'خاطرة طيبة',
+        CommunityPostCategory.dua => 'ادعُ لي',
+        CommunityPostCategory.ayah => 'تدبّر آية',
+      };
+
+  String get reactionLabel => switch (this) {
+        CommunityPostCategory.dua => 'آمين',
+        CommunityPostCategory.thought || CommunityPostCategory.ayah => 'إعجاب',
+      };
+
+  String get hintText => switch (this) {
+        CommunityPostCategory.thought =>
+          'اكتب خاطرة طيبة، نصيحة مخلصة، أو تذكير بالله ينفع غيرك...',
+        CommunityPostCategory.dua =>
+          'اكتب دعاءً صادقاً ليؤمّن إخوانك عليه بظهر الغيب...',
+        CommunityPostCategory.ayah =>
+          'شارك آية أثّرت في قلبك أو تدبّراً قصيراً مع إخوانك...',
+      };
+
+  static CommunityPostCategory fromString(String? raw) {
+    return switch (raw) {
+      'dua' => CommunityPostCategory.dua,
+      'ayah' => CommunityPostCategory.ayah,
+      _ => CommunityPostCategory.thought,
+    };
+  }
+}
+
+class CommunityImpact {
+  final int approvedPostsCount;
+  final int totalReactionsReceived;
+
+  const CommunityImpact({
+    required this.approvedPostsCount,
+    required this.totalReactionsReceived,
+  });
+
+  static const CommunityImpact empty = CommunityImpact(
+    approvedPostsCount: 0,
+    totalReactionsReceived: 0,
+  );
+
+  factory CommunityImpact.fromMap(Map<String, dynamic> map) {
+    return CommunityImpact(
+      approvedPostsCount:
+          (map['approved_posts_count'] as num?)?.toInt() ?? 0,
+      totalReactionsReceived:
+          (map['total_reactions_received'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 class CommunityPost {
   final String id;
   final String authorId;
   final String authorName;
   final String content;
+  final CommunityPostCategory category;
   final CommunityPostStatus status;
   final int likesCount;
   final bool isLikedByMe;
@@ -21,6 +82,7 @@ class CommunityPost {
     required this.authorId,
     required this.authorName,
     required this.content,
+    this.category = CommunityPostCategory.thought,
     required this.status,
     required this.likesCount,
     required this.isLikedByMe,
@@ -48,6 +110,7 @@ class CommunityPost {
 
   CommunityPost copyWith({
     String? authorName,
+    CommunityPostCategory? category,
     int? likesCount,
     bool? isLikedByMe,
   }) {
@@ -56,6 +119,7 @@ class CommunityPost {
       authorId: authorId,
       authorName: authorName ?? this.authorName,
       content: content,
+      category: category ?? this.category,
       status: status,
       likesCount: likesCount ?? this.likesCount,
       isLikedByMe: isLikedByMe ?? this.isLikedByMe,
@@ -93,6 +157,9 @@ class CommunityPost {
       authorId: authorId,
       authorName: map['author_name']?.toString() ?? 'مستخدم',
       content: map['content']?.toString() ?? '',
+      category: CommunityPostCategory.fromString(
+        map['category']?.toString(),
+      ),
       status: status,
       likesCount: (map['likes_count'] as num?)?.toInt() ?? 0,
       isLikedByMe: likedPostIds.contains(id),

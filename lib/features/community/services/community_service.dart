@@ -61,7 +61,7 @@ class CommunityService {
     final Future<dynamic> postsFuture = client
         .from('community_posts')
         .select(
-          'id, author_id, author_name, content, status, likes_count, is_pinned, pinned_at, created_at, approved_at, expires_at',
+          'id, author_id, author_name, content, category, status, likes_count, is_pinned, pinned_at, created_at, approved_at, expires_at',
         )
         .eq('status', 'approved')
         .gt('expires_at', nowIso)
@@ -275,7 +275,7 @@ class CommunityService {
     final rows = await client
         .from('community_posts')
         .select(
-          'id, author_id, author_name, content, status, likes_count, rejection_reason, is_pinned, pinned_at, created_at, approved_at, expires_at',
+          'id, author_id, author_name, content, category, status, likes_count, rejection_reason, is_pinned, pinned_at, created_at, approved_at, expires_at',
         )
         .eq('author_id', uid)
         .order('created_at', ascending: false)
@@ -321,14 +321,39 @@ class CommunityService {
     }
   }
 
-  Future<CommunityPost> createPost(String content) async {
+  Future<CommunityImpact?> fetchMyImpact() async {
+    final client = _client;
+    if (client == null || !hasAuthenticatedSession) return null;
+    try {
+      final res = await client
+          .rpc('get_my_community_impact')
+          .timeout(const Duration(seconds: 10));
+      if (res is Map) {
+        return CommunityImpact.fromMap(Map<String, dynamic>.from(res));
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<CommunityPost> createPost(
+    String content, {
+    CommunityPostCategory category = CommunityPostCategory.thought,
+  }) async {
     final client = _client;
     if (client == null || !hasAuthenticatedSession) {
       throw const CommunityException('يرجى ربط حساب Google أولاً للنشر.');
     }
     try {
       final res = await client
-          .rpc('create_community_post', params: {'p_content': content})
+          .rpc(
+            'create_community_post',
+            params: {
+              'p_content': content,
+              'p_category': category.apiValue,
+            },
+          )
           .timeout(const Duration(seconds: 12));
       if (res is Map) {
         return CommunityPost.fromMap(
@@ -408,6 +433,9 @@ class CommunityService {
     }
     if (raw.contains('INVALID_POST_CONTENT')) {
       return 'يجب أن يكون نص المنشور بين ٥ و ٦٠٠ حرف.';
+    }
+    if (raw.contains('INVALID_POST_CATEGORY')) {
+      return 'التصنيف المختار غير صالح.';
     }
     if (raw.contains('INVALID_DISPLAY_NAME')) {
       return 'يجب أن يكون الاسم الظاهر بين حرفين و ٣٥ حرفاً.';

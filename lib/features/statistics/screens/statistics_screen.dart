@@ -6,6 +6,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:religious_tasks_app/core/services/athkar_tracking_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
+import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/community/providers/community_view_model.dart';
 import 'package:religious_tasks_app/features/settings/screens/settings_screen.dart';
 import '../../tasbeeh/providers/tasbeeh_view_model.dart';
 import 'achievements_screen.dart';
@@ -70,6 +73,11 @@ class StatisticsScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         _buildTotalTasbeehSection(context, tasbeehVM.totalCounter, isDark),
+        const SizedBox(height: 16),
+        _KhairImpactCard(
+          totalTasbeeh: tasbeehVM.totalCounter,
+          isDark: isDark,
+        ),
         const SizedBox(height: 20),
         _buildBadgesSection(
           context,
@@ -758,4 +766,312 @@ class _StatsArchLatticePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _StatsArchLatticePainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+class _KhairImpactCard extends StatefulWidget {
+  final int totalTasbeeh;
+  final bool isDark;
+
+  const _KhairImpactCard({
+    required this.totalTasbeeh,
+    required this.isDark,
+  });
+
+  @override
+  State<_KhairImpactCard> createState() => _KhairImpactCardState();
+}
+
+class _KhairImpactCardState extends State<_KhairImpactCard> {
+  static const Color _gold = Color(0xFFD4AF37);
+  static const Color _goldLight = Color(0xFFFDE68A);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<CommunityViewModel>().refreshImpact();
+    });
+  }
+
+  void _openShareCard(CommunityViewModel communityVM) {
+    final tasbeehAr =
+        QuranTextFormatter.toArabicDigits(widget.totalTasbeeh.toString());
+    final impact = communityVM.myImpact;
+    final postsCount = impact?.approvedPostsCount ?? 0;
+    final reactionsCount = impact?.totalReactionsReceived ?? 0;
+    final postsAr = QuranTextFormatter.toArabicDigits(postsCount.toString());
+    final reactionsAr =
+        QuranTextFormatter.toArabicDigits(reactionsCount.toString());
+
+    final lines = <String>[
+      '📿 إجمالي تسبيحاتي: $tasbeehAr تسبيحة',
+      if (communityVM.isAuthenticated) ...[
+        '🕊️ خواطري المقبولة: $postsAr',
+        '🤲 الإعجابات والتأمينات: $reactionsAr',
+      ],
+    ];
+
+    showDialog<void>(
+      context: context,
+      builder: (_) => IslamicCardGeneratorDialog(
+        title: 'أثري في الخير',
+        content: lines.join('\n'),
+        subtitle: 'من تطبيق رفيق المسلم • خيركم من نفع غيره',
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final communityVM = Provider.of<CommunityViewModel>(context);
+    final isDark = widget.isDark;
+    final accent = context.primaryColor;
+    final impact = communityVM.myImpact;
+    final isLinked = communityVM.isAuthenticated;
+
+    final tasbeehAr =
+        QuranTextFormatter.toArabicDigits(widget.totalTasbeeh.toString());
+    final postsAr = isLinked
+        ? QuranTextFormatter.toArabicDigits(
+            (impact?.approvedPostsCount ?? 0).toString(),
+          )
+        : '—';
+    final reactionsAr = isLinked
+        ? QuranTextFormatter.toArabicDigits(
+            (impact?.totalReactionsReceived ?? 0).toString(),
+          )
+        : '—';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: isDark
+              ? const [Color(0xFF0A241D), Color(0xFF0E2B22)]
+              : const [Color(0xFFFFFDF7), Color(0xFFF6EED9)],
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.6 : 0.78),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: _gold.withValues(alpha: isDark ? 0.12 : 0.18),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: _gold.withValues(alpha: isDark ? 0.18 : 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _gold.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: Icon(
+                  Icons.volunteer_activism_rounded,
+                  size: 20,
+                  color: isDark ? _goldLight : const Color(0xFFB45309),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'أثرك في الخير',
+                      style: GoogleFonts.cairo(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? _goldLight : const Color(0xFF78350F),
+                      ),
+                    ),
+                    Text(
+                      'حصادك من التسبيح والخواطر والدعوات',
+                      style: GoogleFonts.cairo(
+                        fontSize: 11,
+                        color:
+                            isDark ? Colors.white60 : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (communityVM.isLoadingImpact)
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: isDark ? _goldLight : accent,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _buildImpactTile(
+                  label: 'تسبيحاتك',
+                  value: tasbeehAr,
+                  icon: Icons.fingerprint_rounded,
+                  valueColor: isDark ? _goldLight : const Color(0xFFB45309),
+                  isDark: isDark,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildImpactTile(
+                  label: 'خواطرك',
+                  value: postsAr,
+                  icon: Icons.auto_awesome_rounded,
+                  valueColor: isDark ? Colors.tealAccent : accent,
+                  isDark: isDark,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildImpactTile(
+                  label: 'تفاعل وآمين',
+                  value: reactionsAr,
+                  icon: Icons.favorite_rounded,
+                  valueColor:
+                      isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857),
+                  isDark: isDark,
+                ),
+              ),
+            ],
+          ),
+          if (!isLinked) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: communityVM.isLinkingAccount
+                  ? null
+                  : () => communityVM.linkGoogleAccount(),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.05)
+                      : Colors.white.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _gold.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.login_rounded,
+                      size: 16,
+                      color: isDark ? _goldLight : accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        communityVM.isLinkingAccount
+                            ? 'جاري ربط الحساب...'
+                            : 'اربط حساب Google لإظهار أثر خواطرك ودعواتك',
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.cairo(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? _goldLight : accent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              _openShareCard(communityVM);
+            },
+            icon: const Icon(Icons.image_rounded, size: 18),
+            label: Text(
+              'إنشاء بطاقة أثر للمشاركة',
+              style: GoogleFonts.cairo(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImpactTile({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color valueColor,
+    required bool isDark,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : Colors.white.withValues(alpha: 0.78),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.22 : 0.32),
+        ),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 16, color: valueColor),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: GoogleFonts.cairo(
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+              color: valueColor,
+            ),
+          ),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.cairo(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: isDark ? Colors.white70 : const Color(0xFF475569),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
