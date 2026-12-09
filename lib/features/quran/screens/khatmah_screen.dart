@@ -7,14 +7,19 @@ import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
+import 'package:religious_tasks_app/features/quran/screens/baqarah_section_reader_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_index_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
+import 'package:religious_tasks_app/features/quran/services/baqarah_daily_khatmah_service.dart';
 import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
+import 'package:religious_tasks_app/features/quran/services/quran_audio_service.dart';
 import 'package:religious_tasks_app/features/quran/widgets/khatmah_activity_tab.dart';
+import 'package:religious_tasks_app/features/quran/widgets/khatmah_baqarah_tab.dart';
 import 'package:religious_tasks_app/features/quran/widgets/khatmah_completion_dialog.dart';
 import 'package:religious_tasks_app/features/quran/widgets/khatmah_manual_juz_tab.dart';
 import 'package:religious_tasks_app/features/quran/widgets/khatmah_plan_tab.dart';
 import 'package:religious_tasks_app/features/quran/widgets/khatmah_planner_sheet.dart';
+import 'package:religious_tasks_app/features/quran/widgets/quran_audio_mini_player.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 
@@ -25,7 +30,8 @@ class KhatmahScreen extends StatefulWidget {
   State<KhatmahScreen> createState() => _KhatmahScreenState();
 }
 
-class _KhatmahScreenState extends State<KhatmahScreen> {
+class _KhatmahScreenState extends State<KhatmahScreen>
+    with WidgetsBindingObserver {
   Color get _emerald => context.primaryColor;
   Color get _emeraldDark => context.primaryDarkColor;
   static const Color _gold = Color(0xFFD4AF37);
@@ -60,6 +66,11 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
   );
   List<KhatmahCompletionRecord> _completedKhatmahs = const [];
   KhatmahReminderSettings _reminderSettings = const KhatmahReminderSettings();
+  BaqarahDailyState _baqarahDailyState = const BaqarahDailyState(
+    dateKey: '',
+    completedSections: <int>{},
+    totalCompletedCount: 0,
+  );
 
   bool _isSavingManual = false;
   String _todayRangeKey = '';
@@ -68,6 +79,7 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _pageController = TextEditingController(text: '1');
     QuranRepository.loadQuran();
     QuranRepository.loadPageMapping();
@@ -76,8 +88,16 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshBaqarahDailyState();
+    }
   }
 
   Future<void> _loadKhatmahState() async {
@@ -90,6 +110,7 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
       KhatmahPlannerService.loadDailyLog(),
       KhatmahPlannerService.loadCompletedKhatmahs(),
       KhatmahPlannerService.loadReminderSettings(),
+      BaqarahDailyKhatmahService.loadState(),
     ]);
     if (!mounted) return;
 
@@ -98,6 +119,7 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
     final dailyLog = results[2] as KhatmahDailyLog;
     final history = results[3] as List<KhatmahCompletionRecord>;
     final reminder = results[4] as KhatmahReminderSettings;
+    final baqarahState = results[5] as BaqarahDailyState;
 
     if (plan != null) {
       checks = await KhatmahPlannerService.syncPrayerChecksWithPage(
@@ -130,7 +152,96 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
       _dailyLog = dailyLog;
       _completedKhatmahs = history;
       _reminderSettings = reminder;
+      _baqarahDailyState = baqarahState;
     });
+  }
+
+  Future<void> _refreshBaqarahDailyState() async {
+    final nextState = await BaqarahDailyKhatmahService.loadState();
+    if (!mounted) return;
+    setState(() => _baqarahDailyState = nextState);
+  }
+
+  Future<void> _toggleBaqarahSection(
+    int sectionNumber,
+    bool completed,
+  ) async {
+    final res = await BaqarahDailyKhatmahService.setSectionCompleted(
+      sectionNumber,
+      completed,
+    );
+    if (!mounted) return;
+    setState(() => _baqarahDailyState = res.state);
+    if (res.justCompletedKhatmah) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF16A34A),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          content: Text(
+            'ما شاء الله! أتممت ختمة سورة البقرة في يوم واحد (الختمة رقم ${QuranTextFormatter.toArabicDigits(res.state.totalCompletedCount.toString())})',
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12.5,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _setBaqarahBookmark(int sectionNumber, int? ayahNumber) async {
+    final nextState = await BaqarahDailyKhatmahService.setSectionBookmark(
+      sectionNumber,
+      ayahNumber,
+    );
+    if (!mounted) return;
+    setState(() => _baqarahDailyState = nextState);
+  }
+
+  Future<void> _openBaqarahSection(BaqarahSection section) async {
+    await _refreshBaqarahDailyState();
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BaqarahSectionReaderScreen(
+          section: section,
+          completedSections: _baqarahDailyState.completedSections,
+          bookmarkedAyahs: _baqarahDailyState.bookmarkedAyahs,
+          onSectionCompletedChanged: _toggleBaqarahSection,
+          onBookmarkChanged: _setBaqarahBookmark,
+        ),
+      ),
+    );
+    if (mounted) {
+      await _refreshBaqarahDailyState();
+    }
+  }
+
+  Future<void> _playBaqarahSectionAudio(BaqarahSection section) async {
+    HapticFeedback.selectionClick();
+    final state = QuranAudioService.instance.currentState;
+    if (state.isPlayingRange(2, section.startAyah, section.endAyah)) {
+      await QuranAudioService.instance.togglePlayPause();
+      return;
+    }
+    await QuranAudioService.instance.playRange(
+      surahNumber: 2,
+      startAyah: section.startAyah,
+      endAyah: section.endAyah,
+    );
+  }
+
+  Future<void> _resetBaqarahToday() async {
+    HapticFeedback.selectionClick();
+    await BaqarahDailyKhatmahService.resetTodayAttempt();
+    await _refreshBaqarahDailyState();
   }
 
   Future<void> _resolveTodayRangeBoundary(KhatmahPlan plan) async {
@@ -1043,7 +1154,7 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                                     onOpenJuzStartPage: (startPage) =>
                                         _openKhatmahReader(startPage, tasksVm),
                                   )
-                                else
+                                else if (_selectedTabIndex == 2)
                                   KhatmahActivityTab(
                                     isDark: isDark,
                                     emerald: _emerald,
@@ -1062,6 +1173,24 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                                       daysTaken: 0,
                                       isDuaOnlyView: true,
                                     ),
+                                  )
+                                else
+                                  KhatmahBaqarahTab(
+                                    isDark: isDark,
+                                    emerald: _emerald,
+                                    emeraldDark: _emeraldDark,
+                                    gold: _gold,
+                                    dailyState: _baqarahDailyState,
+                                    onOpenSection: _openBaqarahSection,
+                                    onToggleSection: _toggleBaqarahSection,
+                                    onPlaySectionAudio:
+                                        _playBaqarahSectionAudio,
+                                    onPickReciter: () =>
+                                        showQuranReciterPickerSheet(
+                                      context,
+                                      isDark: isDark,
+                                    ),
+                                    onResetToday: _resetBaqarahToday,
                                   ),
                               ],
                             ),
@@ -1197,9 +1326,10 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
 
   Widget _buildSegmentedTabBar({required bool isDark}) {
     const tabs = <({String label, IconData icon})>[
-      (label: 'الخطة والورد', icon: Icons.today_rounded),
-      (label: 'التحديث والأجزاء', icon: Icons.grid_view_rounded),
-      (label: 'النشاط والسجل', icon: Icons.bar_chart_rounded),
+      (label: 'الخطة', icon: Icons.today_rounded),
+      (label: 'الأجزاء', icon: Icons.grid_view_rounded),
+      (label: 'النشاط', icon: Icons.bar_chart_rounded),
+      (label: 'ختمة البقرة', icon: Icons.auto_stories_rounded),
     ];
 
     return Container(
@@ -1223,6 +1353,9 @@ class _KhatmahScreenState extends State<KhatmahScreen> {
                 if (_selectedTabIndex == i) return;
                 HapticFeedback.selectionClick();
                 setState(() => _selectedTabIndex = i);
+                if (i == 3) {
+                  _refreshBaqarahDailyState();
+                }
               },
               borderRadius: BorderRadius.circular(12),
               child: AnimatedContainer(

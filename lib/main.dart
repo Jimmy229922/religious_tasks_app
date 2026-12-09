@@ -12,6 +12,7 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'app/religious_app.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'core/services/storage_service.dart';
+import 'core/constants/app_constants.dart';
 import 'core/theme/theme_provider.dart';
 import 'features/athkar/providers/athkar_view_model.dart';
 import 'features/tasbeeh/providers/tasbeeh_view_model.dart';
@@ -22,6 +23,7 @@ import 'shared/widgets/dhikr_overlay.dart';
 import 'shared/widgets/radio_overlay.dart';
 import 'shared/services/audio/radio_service.dart';
 import 'shared/services/updates/update_view_model.dart';
+import 'shared/services/seasonal/seasonal_campaign_service.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
 
@@ -67,6 +69,7 @@ void main() async {
       (StorageService.instance.prefs.getBool('onboarding_completed') ?? false);
 
   WidgetsBinding.instance.addPostFrameCallback((_) {
+    SeasonalCampaignService.beginSupabaseInit();
     unawaited(_initDeferredServices(onboardingCompleted: onboardingCompleted));
   });
 
@@ -93,14 +96,16 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
     () async {
       try {
         await Supabase.initialize(
-          url: 'https://kqjqqaqucsbwvlaourqy.supabase.co',
-          publishableKey: 'sb_publishable_xALekfH8optKoUUZkokBFQ_s0rzdW11',
+          url: kSupabaseUrl,
+          publishableKey: kSupabasePublishableKey,
           realtimeClientOptions: const RealtimeClientOptions(
             eventsPerSecond: 2,
           ),
         );
       } catch (e) {
         debugPrint("Supabase init failed: $e");
+      } finally {
+        SeasonalCampaignService.completeSupabaseInit();
       }
     }(),
     () async {

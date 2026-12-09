@@ -11,6 +11,7 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../../core/constants/strings.dart';
+import '../../../features/community/services/community_service.dart';
 import '../../../features/happiness_jar/data/happiness_jar_data.dart';
 import '../../../features/quran/services/khatmah_planner_service.dart';
 import '../audio/radio_service.dart';
@@ -79,8 +80,12 @@ class AppNotificationService {
   static const String salawatSound = 'salawat_sound';
   static const String happinessJarChannelId = 'happiness_jar_daily_v1';
   static const String khatmahChannelId = 'khatmah_daily_v1';
+  static const String communityChannelId = 'community_approved_v2';
+  static const String communityBannerChannelId = 'community_approved_banner_v1';
+  static const String communitySound = 'community_approved';
   static const String notificationChannelVersionKey =
       'notification_channels_v19';
+  static const int communityApprovalAlarmId = 5002;
 
   static const int _dhikrNotificationStartId = 4000;
   static const int _salawatNotificationStartId = 6000;
@@ -950,6 +955,46 @@ class AppNotificationService {
         ),
       );
     }
+
+    try {
+      await androidPlugin?.deleteNotificationChannel('community_approved_v1');
+    } catch (_) {}
+
+    try {
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          communityChannelId,
+          'خواطر الخير',
+          description: 'إشعارات قبول ونشر الخواطر في خواطر الخير',
+          importance: Importance.max,
+          sound: RawResourceAndroidNotificationSound(communitySound),
+          playSound: true,
+        ),
+      );
+    } catch (e) {
+      if (!_isInvalidSoundError(e)) rethrow;
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          communityChannelId,
+          'خواطر الخير',
+          description: 'إشعارات قبول ونشر الخواطر في خواطر الخير',
+          importance: Importance.max,
+          playSound: true,
+        ),
+      );
+    }
+
+    try {
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          communityBannerChannelId,
+          'تنبيهات خواطر الخير',
+          description: 'تنبيهات قبول ونشر الخواطر في خواطر الخير',
+          importance: Importance.max,
+          playSound: false,
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> _configureLocalTimeZone() async {
@@ -1279,6 +1324,126 @@ class AppNotificationService {
         visibility: NotificationVisibility.public,
       ),
     );
+  }
+
+  Future<void> showCommunityPostApprovedNotification({
+    required String postId,
+    required String contentSnippet,
+  }) async {
+    await _ensureInitialized();
+    const title = 'بُشرى خير ✨ تمت الموافقة على خاطرتك';
+    final clean = contentSnippet.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final preview =
+        clean.length > 90 ? '${clean.substring(0, 90)}...' : clean;
+    final body = preview.isEmpty
+        ? 'تم نشر خاطرتك بنجاح في صفحة خواطر الخير.'
+        : 'تم نشر خاطرتك في خواطر الخير: «$preview»';
+    final notifId = 9000 + (postId.hashCode.abs() % 900);
+
+    bool nativeChimePlayed = false;
+    try {
+      nativeChimePlayed = await _nativeAdhanChannel
+              .invokeMethod<bool>('playCommunityChime')
+              .timeout(const Duration(seconds: 2)) ??
+          false;
+    } catch (_) {}
+
+    if (nativeChimePlayed) {
+      await _plugin.show(
+        notifId,
+        title,
+        body,
+        _buildCommunityNotificationDetails(
+          channelId: communityBannerChannelId,
+          channelName: 'تنبيهات خواطر الخير',
+          title: title,
+          expandedBody: body,
+          useCustomSound: false,
+          playSound: false,
+        ),
+      );
+      return;
+    }
+
+    try {
+      await _plugin.show(
+        notifId,
+        title,
+        body,
+        _buildCommunityNotificationDetails(
+          channelId: communityChannelId,
+          channelName: 'خواطر الخير',
+          title: title,
+          expandedBody: body,
+        ),
+      );
+    } catch (e) {
+      if (!_isInvalidSoundError(e)) rethrow;
+      await _plugin.show(
+        notifId,
+        title,
+        body,
+        _buildCommunityNotificationDetails(
+          channelId: communityChannelId,
+          channelName: 'خواطر الخير',
+          title: title,
+          expandedBody: body,
+          useCustomSound: false,
+        ),
+      );
+    }
+  }
+
+  NotificationDetails _buildCommunityNotificationDetails({
+    required String channelId,
+    required String channelName,
+    required String title,
+    required String expandedBody,
+    bool useCustomSound = true,
+    bool playSound = true,
+  }) {
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        channelId,
+        channelName,
+        channelDescription: 'إشعارات قبول ونشر الخواطر في خواطر الخير',
+        importance: Importance.max,
+        priority: Priority.max,
+        sound: (playSound && useCustomSound)
+            ? const RawResourceAndroidNotificationSound(communitySound)
+            : null,
+        playSound: playSound,
+        styleInformation: BigTextStyleInformation(
+          expandedBody,
+          contentTitle: title,
+          summaryText: 'خواطر الخير 🤍',
+        ),
+        visibility: NotificationVisibility.public,
+      ),
+    );
+  }
+
+  Future<void> scheduleCommunityPendingCheckAlarm() async {
+    try {
+      await AndroidAlarmManager.periodic(
+        const Duration(minutes: 15),
+        communityApprovalAlarmId,
+        CommunityService.checkPendingApprovalsBackground,
+        exact: false,
+        wakeup: false,
+        rescheduleOnReboot: true,
+      );
+    } catch (e) {
+      debugPrint('Error scheduling community approval alarm: $e');
+    }
+  }
+
+  Future<void> cancelCommunityPendingCheckAlarm() async {
+    try {
+      await AndroidAlarmManager.cancel(communityApprovalAlarmId);
+    } catch (e) {
+      debugPrint('Error canceling community approval alarm: $e');
+    }
   }
 
   Future<void> _playNativeAdhanNow(String prayerKey, String prayerName,

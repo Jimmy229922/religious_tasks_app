@@ -12,3 +12,6 @@ const String kProphetPrayer = 'الصلاة على النبي';
 const String kQuranWird = 'ورد القرآن';
 const String kPrayerQiyam = 'قيام الليل';
 const String kCustomWird = 'ورد مخصص';
+const String kSupabaseUrl = 'https://kqjqqaqucsbwvlaourqy.supabase.co';
+const String kSupabasePublishableKey =
+    'sb_publishable_xALekfH8optKoUUZkokBFQ_s0rzdW11';

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
+import '../../../features/community/services/community_service.dart';
 import 'app_notification_service.dart';
 
 class DhikrBackgroundRefresher {
@@ -25,6 +26,7 @@ class DhikrBackgroundRefresher {
       await notificationService.scheduleHappinessJarNotifications();
       await notificationService
           .reschedulePrayerNotificationsFromSavedLocation();
+      await CommunityService.checkPendingApprovalsBackground();
 
       debugPrint("✅ Background Refresher Completed Successfully");
     } catch (e, stack) {

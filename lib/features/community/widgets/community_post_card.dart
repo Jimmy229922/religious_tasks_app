@@ -12,6 +12,7 @@ class CommunityPostCard extends StatelessWidget {
 
   final CommunityPost post;
   final bool showStatusBadge;
+  final bool showMostLikedBadge;
   final bool isLiking;
   final VoidCallback onToggleLike;
   final VoidCallback? onDelete;
@@ -21,6 +22,7 @@ class CommunityPostCard extends StatelessWidget {
     super.key,
     required this.post,
     required this.showStatusBadge,
+    this.showMostLikedBadge = false,
     required this.isLiking,
     required this.onToggleLike,
     this.onDelete,
@@ -175,13 +177,17 @@ class CommunityPostCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isPinned || showStatusBadge || post.daysRemaining > 0)
+              if (isPinned ||
+                  showMostLikedBadge ||
+                  showStatusBadge ||
+                  post.daysRemaining > 0)
                 Wrap(
                   spacing: 4,
                   runSpacing: 4,
                   alignment: WrapAlignment.end,
                   children: [
                     if (isPinned) _buildPinnedBadge(isDark),
+                    if (showMostLikedBadge) _buildMostLikedBadge(isDark),
                     if (showStatusBadge)
                       _buildStatusBadge(isDark)
                     else if (post.daysRemaining > 0)
@@ -404,6 +410,39 @@ class CommunityPostCard extends StatelessWidget {
               fontSize: 9.5,
               fontWeight: FontWeight.bold,
               color: isDark ? _goldLight : const Color(0xFF92400E),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMostLikedBadge(bool isDark) {
+    const roseAccent = Color(0xFFF43F5E);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: roseAccent.withValues(alpha: isDark ? 0.18 : 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: roseAccent.withValues(alpha: isDark ? 0.55 : 0.45),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.favorite_rounded,
+            size: 11,
+            color: isDark ? const Color(0xFFFDA4AF) : roseAccent,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            'الأكثر إعجاباً',
+            style: GoogleFonts.cairo(
+              fontSize: 9.5,
+              fontWeight: FontWeight.bold,
+              color: isDark ? const Color(0xFFFDA4AF) : const Color(0xFFBE123C),
             ),
           ),
         ],

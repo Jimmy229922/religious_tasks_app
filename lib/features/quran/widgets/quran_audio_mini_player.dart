@@ -138,14 +138,313 @@ Future<void> showQuranReciterPickerSheet(
   }
 }
 
+const List<int> kQuranRepeatOptions = <int>[1, 2, 3, 5, 0];
+
+String formatQuranRepeatLabel(int target, {bool compact = false}) {
+  if (target <= 0) return compact ? '∞' : 'دائم ∞';
+  final digits = QuranTextFormatter.toArabicDigits(target.toString());
+  if (compact) return '$digits×';
+  switch (target) {
+    case 1:
+      return 'مرة';
+    case 2:
+      return 'مرتين';
+    default:
+      return '$digits مرات';
+  }
+}
+
+Widget buildQuranRepeatChipRow({
+  required MushafReaderTheme theme,
+  required int selected,
+  required ValueChanged<int> onSelected,
+  bool compact = false,
+}) {
+  return Wrap(
+    spacing: 6,
+    runSpacing: 6,
+    children: kQuranRepeatOptions.map((value) {
+      final isSelected = selected == value;
+      return InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => onSelected(value),
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 9 : 11,
+            vertical: compact ? 5 : 6,
+          ),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? theme.indicatorAccent.withValues(alpha: 0.16)
+                : theme.chipUnselectedBackground,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected
+                  ? theme.indicatorAccent
+                  : theme.divider.withValues(alpha: 0.75),
+              width: isSelected ? 1.3 : 1,
+            ),
+          ),
+          child: Text(
+            formatQuranRepeatLabel(value, compact: compact),
+            style: GoogleFonts.cairo(
+              fontSize: compact ? 11.5 : 12,
+              fontWeight: FontWeight.bold,
+              color: isSelected ? theme.indicatorAccent : theme.primaryText,
+            ),
+          ),
+        ),
+      );
+    }).toList(growable: false),
+  );
+}
+
+Future<({QuranPlaybackScope scope, int ayahRepeat, int pageRepeat})?>
+    showQuranPlaybackOptionsSheet(
+  BuildContext context, {
+  required bool isDark,
+  required int pageNumber,
+  bool isLiveUpdate = false,
+  bool allowSingleAyahMode = false,
+  QuranPlaybackScope initialScope = QuranPlaybackScope.continuous,
+  int initialAyahRepeat = 1,
+  int initialPageRepeat = 1,
+}) {
+  final theme = MushafReaderTheme.of(isDark);
+  final surface = isDark ? const Color(0xFF15202B) : const Color(0xFFFFFBF2);
+  QuranPlaybackScope selectedScope = (!allowSingleAyahMode &&
+          initialScope == QuranPlaybackScope.singleAyah)
+      ? QuranPlaybackScope.continuous
+      : initialScope;
+  int selectedAyahRepeat = initialAyahRepeat;
+  int selectedPageRepeat = initialPageRepeat;
+  final arabicPage = QuranTextFormatter.toArabicDigits(pageNumber.toString());
+
+  Widget buildScopeChip({
+    required QuranPlaybackScope value,
+    required String label,
+    required IconData icon,
+    required void Function(VoidCallback) setSheetState,
+  }) {
+    final isSelected = selectedScope == value;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => setSheetState(() => selectedScope = value),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? theme.indicatorAccent.withValues(alpha: 0.16)
+                : theme.chipUnselectedBackground,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected
+                  ? theme.indicatorAccent
+                  : theme.divider.withValues(alpha: 0.75),
+              width: isSelected ? 1.4 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: isSelected ? theme.indicatorAccent : theme.secondaryText,
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.cairo(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color:
+                        isSelected ? theme.indicatorAccent : theme.primaryText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  return showModalBottomSheet<
+      ({QuranPlaybackScope scope, int ayahRepeat, int pageRepeat})>(
+    context: context,
+    backgroundColor: surface,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    ),
+    builder: (ctx) => Directionality(
+      textDirection: TextDirection.rtl,
+      child: SafeArea(
+        child: StatefulBuilder(
+          builder: (ctx, setSheetState) => SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.repeat_rounded,
+                      color: theme.indicatorAccent,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isLiveUpdate
+                            ? 'تعديل التكرار ونظام التلاوة'
+                            : 'خيارات الاستماع والحفظ (ص $arabicPage)',
+                        style: GoogleFonts.cairo(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.bold,
+                          color: theme.primaryText,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: theme.secondaryText,
+                      ),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+                Divider(color: theme.divider, height: 14),
+                Text(
+                  'نظام التلاوة',
+                  style: GoogleFonts.cairo(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: theme.secondaryText,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    if (allowSingleAyahMode) ...[
+                      buildScopeChip(
+                        value: QuranPlaybackScope.singleAyah,
+                        label: 'آية',
+                        icon: Icons.audiotrack_rounded,
+                        setSheetState: setSheetState,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    buildScopeChip(
+                      value: QuranPlaybackScope.pageLoop,
+                      label: 'تكرار الصفحة',
+                      icon: Icons.auto_stories_rounded,
+                      setSheetState: setSheetState,
+                    ),
+                    const SizedBox(width: 6),
+                    buildScopeChip(
+                      value: QuranPlaybackScope.continuous,
+                      label: 'متواصلة',
+                      icon: Icons.all_inclusive_rounded,
+                      setSheetState: setSheetState,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  selectedScope == QuranPlaybackScope.singleAyah
+                      ? 'تكرار الآية'
+                      : 'تكرار كل آية قبل الانتقال للتالية',
+                  style: GoogleFonts.cairo(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: theme.secondaryText,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                buildQuranRepeatChipRow(
+                  theme: theme,
+                  selected: selectedAyahRepeat,
+                  onSelected: (val) =>
+                      setSheetState(() => selectedAyahRepeat = val),
+                ),
+                if (selectedScope == QuranPlaybackScope.pageLoop) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    'تكرار الصفحة بالكامل (ص $arabicPage)',
+                    style: GoogleFonts.cairo(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.bold,
+                      color: theme.secondaryText,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  buildQuranRepeatChipRow(
+                    theme: theme,
+                    selected: selectedPageRepeat,
+                    onSelected: (val) =>
+                        setSheetState(() => selectedPageRepeat = val),
+                  ),
+                ],
+                const SizedBox(height: 18),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(
+                      ctx,
+                      (
+                        scope: selectedScope,
+                        ayahRepeat: selectedAyahRepeat,
+                        pageRepeat: selectedPageRepeat,
+                      ),
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: theme.indicatorAccent,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: Icon(
+                    isLiveUpdate
+                        ? Icons.check_rounded
+                        : Icons.play_arrow_rounded,
+                  ),
+                  label: Text(
+                    isLiveUpdate ? 'تطبيق الآن' : 'ابدأ التلاوة الآن',
+                    style: GoogleFonts.cairo(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class QuranAudioMiniPlayer extends StatelessWidget {
   final bool isDark;
   final Color accentColor;
+  final int? currentPage;
 
   const QuranAudioMiniPlayer({
     super.key,
     required this.isDark,
     required this.accentColor,
+    this.currentPage,
   });
 
   String _surahNameFor(int? surahNumber) {
@@ -154,6 +453,47 @@ class QuranAudioMiniPlayer extends StatelessWidget {
       if (s.number == surahNumber) return s.name;
     }
     return '';
+  }
+
+  String _scopeChipText(QuranPlaybackState state) {
+    switch (state.scope) {
+      case QuranPlaybackScope.singleAyah:
+        return 'آية';
+      case QuranPlaybackScope.continuous:
+        return 'متواصل';
+      case QuranPlaybackScope.pageLoop:
+        if (state.pageRepeatTarget <= 0) return 'صفحة ∞';
+        if (state.pageRepeatTarget == 1) return 'صفحة';
+        final cur = QuranTextFormatter.toArabicDigits(
+          state.currentPageRepeat.toString(),
+        );
+        final tot = QuranTextFormatter.toArabicDigits(
+          state.pageRepeatTarget.toString(),
+        );
+        return 'صفحة $cur/$tot';
+    }
+  }
+
+  String _ayahRepeatChipText(QuranPlaybackState state) {
+    if (state.ayahRepeatTarget <= 0) {
+      if (state.currentAyahRepeat > 1) {
+        final cur = QuranTextFormatter.toArabicDigits(
+          state.currentAyahRepeat.toString(),
+        );
+        return '$cur ∞';
+      }
+      return '∞';
+    }
+    if (state.ayahRepeatTarget == 1) {
+      return '${QuranTextFormatter.toArabicDigits('1')}×';
+    }
+    final cur = QuranTextFormatter.toArabicDigits(
+      state.currentAyahRepeat.toString(),
+    );
+    final tot = QuranTextFormatter.toArabicDigits(
+      state.ayahRepeatTarget.toString(),
+    );
+    return '$cur/$tot×';
   }
 
   @override
@@ -283,31 +623,92 @@ class QuranAudioMiniPlayer extends StatelessWidget {
                                 const SizedBox(width: 6),
                                 InkWell(
                                   borderRadius: BorderRadius.circular(8),
-                                  onTap: () => QuranAudioService.instance
-                                      .setContinuous(!state.continuous),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: state.continuous
-                                          ? theme.indicatorAccent
-                                              .withValues(alpha: 0.16)
-                                          : theme.divider
-                                              .withValues(alpha: 0.25),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      state.continuous ? 'متواصل' : 'آية',
-                                      style: GoogleFonts.cairo(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: state.continuous
-                                            ? theme.indicatorAccent
-                                            : theme.secondaryText,
+                                  onTap: () async {
+                                    final resolvedPage = currentPage ??
+                                        state.loopPageNumber ??
+                                        ((state.surahNumber != null &&
+                                                state.ayahNumber != null)
+                                            ? QuranAudioService.pageForVerse(
+                                                state.surahNumber!,
+                                                state.ayahNumber!,
+                                              )
+                                            : 1);
+                                    final chosen =
+                                        await showQuranPlaybackOptionsSheet(
+                                      context,
+                                      isDark: isDark,
+                                      pageNumber: resolvedPage,
+                                      isLiveUpdate: true,
+                                      allowSingleAyahMode: true,
+                                      initialScope: state.scope,
+                                      initialAyahRepeat: state.ayahRepeatTarget,
+                                      initialPageRepeat: state.pageRepeatTarget,
+                                    );
+                                    if (chosen != null) {
+                                      QuranAudioService.instance
+                                          .updatePlaybackOptions(
+                                        scope: chosen.scope,
+                                        ayahRepeatTarget: chosen.ayahRepeat,
+                                        pageRepeatTarget: chosen.pageRepeat,
+                                        currentPage: resolvedPage,
+                                      );
+                                    }
+                                  },
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: state.continuous
+                                              ? theme.indicatorAccent
+                                                  .withValues(alpha: 0.16)
+                                              : theme.divider
+                                                  .withValues(alpha: 0.25),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          _scopeChipText(state),
+                                          style: GoogleFonts.cairo(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: state.continuous
+                                                ? theme.indicatorAccent
+                                                : theme.secondaryText,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const SizedBox(width: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: state.ayahRepeatTarget != 1
+                                              ? theme.indicatorAccent
+                                                  .withValues(alpha: 0.16)
+                                              : theme.divider
+                                                  .withValues(alpha: 0.25),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          _ayahRepeatChipText(state),
+                                          style: GoogleFonts.cairo(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: state.ayahRepeatTarget != 1
+                                                ? theme.indicatorAccent
+                                                : theme.secondaryText,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],

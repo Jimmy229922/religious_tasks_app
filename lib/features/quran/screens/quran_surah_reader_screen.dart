@@ -225,6 +225,17 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
       await _audioService.togglePlayPause();
       return;
     }
+    final isDark =
+        Provider.of<ThemeProvider>(context, listen: false).isQuranDark(context);
+    final chosen = await showQuranPlaybackOptionsSheet(
+      context,
+      isDark: isDark,
+      pageNumber: _currentPage,
+      isLiveUpdate: false,
+      allowSingleAyahMode: false,
+    );
+    if (chosen == null || !mounted) return;
+
     final pageData = QcfMushafRepository.getCachedPage(
           _currentPage,
           onlySurahNumber: _onlySurahFilter,
@@ -250,8 +261,13 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
     await _audioService.playVerse(
       surahNumber: startSurah,
       ayahNumber: startAyah,
-      continuous: true,
+      continuous: chosen.scope != QuranPlaybackScope.singleAyah,
+      scope: chosen.scope,
       singleSurahOnly: widget.singleSurahOnly,
+      ayahRepeatTarget: chosen.ayahRepeat,
+      pageRepeatTarget: chosen.pageRepeat,
+      loopPageNumber:
+          chosen.scope == QuranPlaybackScope.pageLoop ? _currentPage : null,
     );
   }
 
@@ -877,139 +893,195 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
     });
 
     final sheetTitleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final readerTheme = MushafReaderTheme.of(isDark);
+    int selectedAyahRepeat = _audioService.currentState.isActive
+        ? _audioService.currentState.ayahRepeatTarget
+        : 1;
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: isDark ? const Color(0xFF15202B) : Colors.white,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        "سورة $surahName • آية $arabicAyah",
-                        style: GoogleFonts.cairo(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.bold,
-                          color: sheetTitleColor,
+          child: StatefulBuilder(
+            builder: (ctx, setSheetState) => SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          "سورة $surahName • آية $arabicAyah",
+                          style: GoogleFonts.cairo(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.bold,
+                            color: sheetTitleColor,
+                          ),
                         ),
                       ),
-                    ),
-                    ValueListenableBuilder<QuranReciter>(
-                      valueListenable: _audioService.reciterNotifier,
-                      builder: (_, reciter, __) => InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => showQuranReciterPickerSheet(
-                          ctx,
-                          isDark: isDark,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+                      ValueListenableBuilder<QuranReciter>(
+                        valueListenable: _audioService.reciterNotifier,
+                        builder: (_, reciter, __) => InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => showQuranReciterPickerSheet(
+                            ctx,
+                            isDark: isDark,
                           ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF10B981)
-                                .withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.record_voice_over_rounded,
-                                size: 13,
-                                color: Color(0xFF10B981),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                reciter.name.replaceFirst('الشيخ ', ''),
-                                style: GoogleFonts.cairo(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF10B981),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981)
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.record_voice_over_rounded,
+                                  size: 13,
+                                  color: Color(0xFF10B981),
                                 ),
-                              ),
-                              const Icon(
-                                Icons.arrow_drop_down_rounded,
-                                size: 16,
-                                color: Color(0xFF10B981),
-                              ),
-                            ],
+                                const SizedBox(width: 4),
+                                Text(
+                                  reciter.name.replaceFirst('الشيخ ', ''),
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF10B981),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.arrow_drop_down_rounded,
+                                  size: 16,
+                                  color: Color(0xFF10B981),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
                     ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ListTile(
-                  leading: const Icon(
-                    Icons.volume_up_rounded,
-                    color: Color(0xFF10B981),
-                  ),
-                  title: Text(
-                    "استماع لهذه الآية",
-                    style: GoogleFonts.cairo(
-                      fontWeight: FontWeight.bold,
-                      color: sheetTitleColor,
+                    decoration: BoxDecoration(
+                      color: readerTheme.chipUnselectedBackground,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: readerTheme.divider.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "تكرار الآية",
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: readerTheme.secondaryText,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        buildQuranRepeatChipRow(
+                          theme: readerTheme,
+                          selected: selectedAyahRepeat,
+                          compact: true,
+                          onSelected: (val) =>
+                              setSheetState(() => selectedAyahRepeat = val),
+                        ),
+                      ],
                     ),
                   ),
-                  onTap: () => Navigator.pop(ctx, 'play_single'),
-                ),
-                ListTile(
-                  leading: const Icon(
-                    Icons.play_circle_filled_rounded,
-                    color: Color(0xFF0EA5E9),
-                  ),
-                  title: Text(
-                    "تلاوة متواصلة من هنا",
-                    style: GoogleFonts.cairo(
-                      fontWeight: FontWeight.bold,
-                      color: sheetTitleColor,
-                    ),
-                  ),
-                  onTap: () => Navigator.pop(ctx, 'play_continuous'),
-                ),
-                if (!widget.khatmahMode)
+                  const SizedBox(height: 6),
                   ListTile(
-                    leading: Icon(
-                      isAlreadySelected
-                          ? Icons.bookmark_remove_rounded
-                          : Icons.highlight_alt_rounded,
-                      color: Colors.amber,
+                    leading: const Icon(
+                      Icons.volume_up_rounded,
+                      color: Color(0xFF10B981),
                     ),
                     title: Text(
-                      isAlreadySelected ? "إلغاء تحديد الآية" : "تحديد الآية",
+                      "استماع لهذه الآية",
                       style: GoogleFonts.cairo(
                         fontWeight: FontWeight.bold,
                         color: sheetTitleColor,
                       ),
                     ),
-                    onTap: () => Navigator.pop(ctx, 'select'),
+                    onTap: () => Navigator.pop(ctx, 'play_single'),
                   ),
-                ListTile(
-                  leading:
-                      const Icon(Icons.menu_book_rounded, color: Colors.teal),
-                  title: Text(
-                    "تفسير الآية",
-                    style: GoogleFonts.cairo(
-                      fontWeight: FontWeight.bold,
-                      color: sheetTitleColor,
+                  ListTile(
+                    leading: const Icon(
+                      Icons.auto_stories_rounded,
+                      color: Color(0xFFD97706),
                     ),
+                    title: Text(
+                      "تكرار هذه الصفحة من هنا",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'play_page_loop'),
                   ),
-                  onTap: () => Navigator.pop(ctx, 'tafsir'),
-                ),
-              ],
+                  ListTile(
+                    leading: const Icon(
+                      Icons.play_circle_filled_rounded,
+                      color: Color(0xFF0EA5E9),
+                    ),
+                    title: Text(
+                      "تلاوة متواصلة من هنا",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'play_continuous'),
+                  ),
+                  if (!widget.khatmahMode)
+                    ListTile(
+                      leading: Icon(
+                        isAlreadySelected
+                            ? Icons.bookmark_remove_rounded
+                            : Icons.highlight_alt_rounded,
+                        color: Colors.amber,
+                      ),
+                      title: Text(
+                        isAlreadySelected ? "إلغاء تحديد الآية" : "تحديد الآية",
+                        style: GoogleFonts.cairo(
+                          fontWeight: FontWeight.bold,
+                          color: sheetTitleColor,
+                        ),
+                      ),
+                      onTap: () => Navigator.pop(ctx, 'select'),
+                    ),
+                  ListTile(
+                    leading:
+                        const Icon(Icons.menu_book_rounded, color: Colors.teal),
+                    title: Text(
+                      "تفسير الآية",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'tafsir'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1028,7 +1100,43 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
           surahNumber: surahNumber,
           ayahNumber: ayahNumber,
           continuous: action == 'play_continuous',
+          scope: action == 'play_continuous'
+              ? QuranPlaybackScope.continuous
+              : QuranPlaybackScope.singleAyah,
           singleSurahOnly: widget.singleSurahOnly,
+          ayahRepeatTarget: selectedAyahRepeat,
+        ),
+      );
+      return;
+    }
+
+    if (action == 'play_page_loop') {
+      setState(() {
+        _inspectingVerse = null;
+        _inspectingPage = null;
+        _inspectingSurahNumber = null;
+      });
+      final chosen = await showQuranPlaybackOptionsSheet(
+        context,
+        isDark: isDark,
+        pageNumber: tappedPage,
+        isLiveUpdate: false,
+        allowSingleAyahMode: false,
+        initialScope: QuranPlaybackScope.pageLoop,
+        initialAyahRepeat: selectedAyahRepeat,
+      );
+      if (chosen == null || !mounted) return;
+      unawaited(
+        _audioService.playVerse(
+          surahNumber: surahNumber,
+          ayahNumber: ayahNumber,
+          continuous: chosen.scope != QuranPlaybackScope.singleAyah,
+          scope: chosen.scope,
+          singleSurahOnly: widget.singleSurahOnly,
+          ayahRepeatTarget: chosen.ayahRepeat,
+          pageRepeatTarget: chosen.pageRepeat,
+          loopPageNumber:
+              chosen.scope == QuranPlaybackScope.pageLoop ? tappedPage : null,
         ),
       );
       return;
@@ -1945,9 +2053,13 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                     bottom: bottomOffset,
                     child: SafeArea(
                       top: false,
-                      child: QuranAudioMiniPlayer(
-                        isDark: isDark,
-                        accentColor: accent,
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _currentPageNotifier,
+                        builder: (_, visiblePage, __) => QuranAudioMiniPlayer(
+                          isDark: isDark,
+                          accentColor: accent,
+                          currentPage: visiblePage,
+                        ),
                       ),
                     ),
                   );

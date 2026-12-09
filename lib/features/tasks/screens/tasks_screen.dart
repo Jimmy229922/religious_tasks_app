@@ -10,12 +10,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
 import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/update_view_model.dart';
+import 'package:religious_tasks_app/shared/services/seasonal/seasonal_campaign_service.dart';
 import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
+import 'package:religious_tasks_app/shared/widgets/seasonal_campaign_dialog.dart';
 import '../models/task_item.dart';
 import '../providers/tasks_view_model.dart';
 import '../widgets/daily_inspiration_card.dart';
@@ -26,6 +29,7 @@ import '../../athkar/screens/athkar_details_screen.dart';
 import '../../athkar/screens/prophet_prayers_screen.dart';
 import '../../athkar/screens/qiyam_layl_screen.dart';
 import '../../athkar/screens/surah_kahf_screen.dart';
+import '../../community/providers/community_view_model.dart';
 import '../../community/screens/community_posts_screen.dart';
 import '../../happiness_jar/screens/happiness_jar_screen.dart';
 import '../../prayers/screens/prayer_details_screen.dart';
@@ -65,6 +69,7 @@ class _TasksScreenState extends State<TasksScreen>
     super.initState();
     _tabPageController =
         PageController(initialPage: _currentTabIndexNotifier.value);
+    _currentTabIndexNotifier.addListener(_onTabChanged);
     WidgetsBinding.instance.addObserver(this);
     const MethodChannel('religious_tasks_app/native_adhan')
         .setMethodCallHandler((call) async {
@@ -80,8 +85,27 @@ class _TasksScreenState extends State<TasksScreen>
           .invokeMethod<void>('hideNativeSplash')
           .catchError((_) {});
       SystemNavigator.setFrameworkHandlesBack(true);
+      _syncCommunityBadgeOnStartup();
       _runStartupChecks();
     });
+  }
+
+  void _onTabChanged() {
+    if (!mounted) return;
+    try {
+      Provider.of<CommunityViewModel>(context, listen: false)
+          .setTabVisible(_currentTabIndexNotifier.value == 3);
+    } catch (_) {}
+  }
+
+  void _syncCommunityBadgeOnStartup() {
+    if (!mounted) return;
+    try {
+      final communityVm =
+          Provider.of<CommunityViewModel>(context, listen: false);
+      communityVm.setTabVisible(_currentTabIndexNotifier.value == 3);
+      unawaited(communityVm.refreshFeedIfStale());
+    } catch (_) {}
   }
 
   Future<void> _runStartupChecks() async {
@@ -92,6 +116,8 @@ class _TasksScreenState extends State<TasksScreen>
     await _refreshMoazzenSetupBanner();
     if (!mounted) return;
     await _checkAndShowAppUpdateNotice();
+    if (!mounted) return;
+    await _checkAndShowSeasonalCampaign();
   }
 
   Future<void> _checkAndShowAppUpdateNotice() async {
@@ -113,6 +139,23 @@ class _TasksScreenState extends State<TasksScreen>
         context,
         updateInfo: updateInfo,
         prefs: prefs,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _checkAndShowSeasonalCampaign() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final campaign = await SeasonalCampaignService.fetchActiveCampaign(prefs);
+      if (!mounted || campaign == null) return;
+      unawaited(SeasonalCampaignService.recordViewed(prefs, campaign.id));
+      await showSeasonalCampaignDialog(
+        context,
+        campaign: campaign,
+        onDismissed: () =>
+            SeasonalCampaignService.markDismissed(prefs, campaign.id),
+        onShared: () =>
+            SeasonalCampaignService.recordShared(prefs, campaign.id),
       );
     } catch (_) {}
   }
@@ -212,6 +255,7 @@ class _TasksScreenState extends State<TasksScreen>
 
   @override
   void dispose() {
+    _currentTabIndexNotifier.removeListener(_onTabChanged);
     _currentTabIndexNotifier.dispose();
     _tabPageController.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -225,6 +269,10 @@ class _TasksScreenState extends State<TasksScreen>
       SystemNavigator.setFrameworkHandlesBack(true);
       Provider.of<TasksViewModel>(context, listen: false)
           .syncWidgetTasbeehDelta();
+      try {
+        Provider.of<CommunityViewModel>(context, listen: false)
+            .refreshFeedIfStale();
+      } catch (_) {}
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           SystemNavigator.setFrameworkHandlesBack(true);
@@ -1004,15 +1052,22 @@ class _TasksScreenState extends State<TasksScreen>
                               scale: selected ? 1.1 : 1.0,
                               duration: const Duration(milliseconds: 220),
                               curve: Curves.easeOutBack,
-                              child: Icon(
-                                item.icon,
-                                size: 22,
-                                color: selected
-                                    ? const Color(0xFF041D16)
-                                    : (isDark
-                                        ? Colors.white60
-                                        : const Color(0xFF475569)),
-                              ),
+                              child: idx == 3
+                                  ? _buildCommunityNavIcon(
+                                      context,
+                                      icon: item.icon,
+                                      selected: selected,
+                                      isDark: isDark,
+                                    )
+                                  : Icon(
+                                      item.icon,
+                                      size: 22,
+                                      color: selected
+                                          ? const Color(0xFF041D16)
+                                          : (isDark
+                                              ? Colors.white60
+                                              : const Color(0xFF475569)),
+                                    ),
                             ),
                             const SizedBox(height: 3),
                             FittedBox(
@@ -1044,6 +1099,82 @@ class _TasksScreenState extends State<TasksScreen>
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildCommunityNavIcon(
+    BuildContext context, {
+    required IconData icon,
+    required bool selected,
+    required bool isDark,
+  }) {
+    final baseIcon = Icon(
+      icon,
+      size: 22,
+      color: selected
+          ? const Color(0xFF041D16)
+          : (isDark ? Colors.white60 : const Color(0xFF475569)),
+    );
+
+    CommunityViewModel? communityVm;
+    try {
+      communityVm = Provider.of<CommunityViewModel>(context, listen: false);
+    } catch (_) {
+      return baseIcon;
+    }
+
+    return ListenableBuilder(
+      listenable: communityVm,
+      builder: (context, child) {
+        final unread = communityVm!.unreadCount;
+        if (unread <= 0) return child!;
+        final display = unread > 99
+            ? '+${QuranTextFormatter.toArabicDigits('99')}'
+            : QuranTextFormatter.toArabicDigits(unread.toString());
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            child!,
+            PositionedDirectional(
+              top: -6,
+              end: -10,
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 17, minHeight: 17),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: selected
+                        ? const Color(0xFFFDE68A)
+                        : (isDark ? const Color(0xFF0F172A) : Colors.white),
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFFEF4444).withValues(alpha: 0.35),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  display,
+                  textDirection: TextDirection.ltr,
+                  style: GoogleFonts.cairo(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+      child: baseIcon,
     );
   }
 

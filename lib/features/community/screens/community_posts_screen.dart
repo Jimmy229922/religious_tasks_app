@@ -30,11 +30,26 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
   bool _isManualRefreshing = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (!widget.embedded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          Provider.of<CommunityViewModel>(context, listen: false)
+              .markFeedAsSeen();
+        } catch (_) {}
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = context.primaryColor;
     final vm = Provider.of<CommunityViewModel>(context);
     final posts = _selectedSegment == 0 ? vm.feedPosts : vm.myPosts;
+    final mostLikedId = _selectedSegment == 0 ? vm.mostLikedPostId : null;
     final isLoading =
         _selectedSegment == 0 ? vm.isLoadingFeed : vm.isLoadingMyPosts;
 
@@ -127,6 +142,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                               key: ValueKey<String>(post.id),
                               post: post,
                               showStatusBadge: _selectedSegment == 1,
+                              showMostLikedBadge:
+                                  mostLikedId != null && post.id == mostLikedId,
                               isLiking: vm.isLiking(post.id),
                               onToggleLike: () => _handleToggleLike(vm, post),
                               onDelete: post.isMine

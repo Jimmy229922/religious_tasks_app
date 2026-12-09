@@ -4,6 +4,8 @@ import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -20,6 +22,7 @@ class MainActivity : AudioServiceActivity() {
     private var methodChannel: MethodChannel? = null
     private var assetPackChannel: MethodChannel? = null
     private var pendingWidgetTarget: String? = null
+    private var communityChimePlayer: MediaPlayer? = null
     private val assetExecutor = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -252,12 +255,72 @@ class MainActivity : AudioServiceActivity() {
                         this@MainActivity.startActivity(intent)
                         result.success(null)
                     }
+                    "playCommunityChime" -> {
+                        result.success(playCommunityApprovedChime())
+                    }
                     else -> result.notImplemented()
                 }
             }
     }
 
+    private fun playCommunityApprovedChime(): Boolean {
+        return try {
+            val descriptor = resources.openRawResourceFd(R.raw.community_approved)
+                ?: return false
+            communityChimePlayer?.let { prev ->
+                try {
+                    if (prev.isPlaying) prev.stop()
+                    prev.release()
+                } catch (_: Exception) {}
+            }
+            communityChimePlayer = null
+            val player = MediaPlayer()
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            player.setAudioAttributes(attributes)
+            player.setVolume(1.0f, 1.0f)
+            player.setDataSource(
+                descriptor.fileDescriptor,
+                descriptor.startOffset,
+                descriptor.length
+            )
+            descriptor.close()
+            player.setOnCompletionListener { mp ->
+                try {
+                    mp.release()
+                } catch (_: Exception) {}
+                if (communityChimePlayer === mp) {
+                    communityChimePlayer = null
+                }
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                try {
+                    mp.release()
+                } catch (_: Exception) {}
+                if (communityChimePlayer === mp) {
+                    communityChimePlayer = null
+                }
+                true
+            }
+            player.prepare()
+            player.start()
+            communityChimePlayer = player
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun onDestroy() {
+        communityChimePlayer?.let { player ->
+            try {
+                if (player.isPlaying) player.stop()
+                player.release()
+            } catch (_: Exception) {}
+        }
+        communityChimePlayer = null
         assetExecutor.shutdown()
         super.onDestroy()
     }

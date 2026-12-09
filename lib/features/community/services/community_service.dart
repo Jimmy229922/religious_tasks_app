@@ -1,7 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:religious_tasks_app/core/constants/app_constants.dart';
+import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
 
 import '../models/community_post.dart';
 import '../models/community_quota.dart';
@@ -15,9 +21,16 @@ class CommunityException implements Exception {
 }
 
 class CommunityService {
+  static const String watchedPendingIdsKey =
+      'community_watched_pending_ids_v1';
+  static const String notifiedApprovedIdsKey =
+      'community_notified_approved_ids_v1';
+
   static final CommunityService _instance = CommunityService._internal();
   factory CommunityService() => _instance;
   CommunityService._internal();
+
+  RealtimeChannel? _postsChannel;
 
   SupabaseClient? get _client {
     try {
@@ -66,7 +79,7 @@ class CommunityService {
     final rows = results[0] as List<dynamic>;
     final likedIds = results[1] as Set<String>;
 
-    return rows
+    final posts = rows
         .whereType<Map>()
         .map(
           (row) => CommunityPost.fromMap(
@@ -77,6 +90,160 @@ class CommunityService {
         )
         .where((post) => !post.isExpired)
         .toList();
+    return sortApprovedFeed(posts);
+  }
+
+  static List<CommunityPost> sortApprovedFeed(List<CommunityPost> posts) {
+    if (posts.length <= 1) return List<CommunityPost>.from(posts);
+
+    final pinned = <CommunityPost>[];
+    final regular = <CommunityPost>[];
+    for (final post in posts) {
+      if (post.isPinned) {
+        pinned.add(post);
+      } else {
+        regular.add(post);
+      }
+    }
+
+    int compareDatesDesc(DateTime a, DateTime b) => b.compareTo(a);
+
+    pinned.sort((a, b) {
+      final pinA = a.pinnedAt ?? a.approvedAt ?? a.createdAt;
+      final pinB = b.pinnedAt ?? b.approvedAt ?? b.createdAt;
+      final byPinned = compareDatesDesc(pinA, pinB);
+      if (byPinned != 0) return byPinned;
+      return compareDatesDesc(
+        a.approvedAt ?? a.createdAt,
+        b.approvedAt ?? b.createdAt,
+      );
+    });
+
+    regular.sort(
+      (a, b) => compareDatesDesc(
+        a.approvedAt ?? a.createdAt,
+        b.approvedAt ?? b.createdAt,
+      ),
+    );
+
+    CommunityPost? topLiked;
+    for (final post in regular) {
+      if (post.likesCount <= 0) continue;
+      if (topLiked == null || post.likesCount > topLiked.likesCount) {
+        topLiked = post;
+      }
+    }
+
+    if (topLiked != null) {
+      regular.removeWhere((p) => p.id == topLiked!.id);
+      return <CommunityPost>[...pinned, topLiked, ...regular];
+    }
+    return <CommunityPost>[...pinned, ...regular];
+  }
+
+  void subscribeToPostsChanges(void Function() onChanged) {
+    final client = _client;
+    if (client == null) return;
+    _postsChannel?.unsubscribe();
+    _postsChannel = client
+        .channel('public:community_posts')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'community_posts',
+          callback: (_) => onChanged(),
+        )
+        .subscribe();
+  }
+
+  Future<void> unsubscribeFromPostsChanges() async {
+    final channel = _postsChannel;
+    _postsChannel = null;
+    if (channel != null) {
+      try {
+        await channel.unsubscribe();
+      } catch (_) {}
+    }
+  }
+
+  @pragma('vm:entry-point')
+  static Future<void> checkPendingApprovalsBackground() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      try {
+        await prefs.reload();
+      } catch (_) {}
+
+      final watched = prefs.getStringList(watchedPendingIdsKey) ?? const [];
+      final safeIds = watched
+          .where((id) => RegExp(r'^[0-9a-fA-F-]+$').hasMatch(id))
+          .toList(growable: false);
+      if (safeIds.isEmpty) {
+        await AppNotificationService().cancelCommunityPendingCheckAlarm();
+        return;
+      }
+
+      final notified =
+          (prefs.getStringList(notifiedApprovedIdsKey) ?? const []).toSet();
+      final queryIds = safeIds.map(Uri.encodeComponent).join(',');
+      final uri = Uri.parse(
+        '$kSupabaseUrl/rest/v1/community_posts'
+        '?id=in.($queryIds)'
+        '&status=eq.approved'
+        '&deleted_at=is.null'
+        '&select=id,content',
+      );
+      final response = await http.get(
+        uri,
+        headers: {
+          'apikey': kSupabasePublishableKey,
+          'Authorization': 'Bearer $kSupabasePublishableKey',
+        },
+      ).timeout(const Duration(seconds: 12));
+
+      if (response.statusCode != 200 || response.body.isEmpty) return;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List || decoded.isEmpty) return;
+
+      tz_data.initializeTimeZones();
+      final notifService = AppNotificationService();
+      final remainingWatched = safeIds.toSet();
+      bool changed = false;
+
+      for (final row in decoded) {
+        if (row is! Map) continue;
+        final id = row['id']?.toString() ?? '';
+        final content = row['content']?.toString() ?? '';
+        if (id.isEmpty) continue;
+
+        remainingWatched.remove(id);
+        changed = true;
+
+        if (notified.add(id)) {
+          await notifService.showCommunityPostApprovedNotification(
+            postId: id,
+            contentSnippet: content,
+          );
+        }
+      }
+
+      if (changed) {
+        await prefs.setStringList(
+          watchedPendingIdsKey,
+          remainingWatched.toList(growable: false),
+        );
+        await prefs.setStringList(
+          notifiedApprovedIdsKey,
+          notified.toList(growable: false),
+        );
+      }
+
+      if (remainingWatched.isEmpty) {
+        await notifService.cancelCommunityPendingCheckAlarm();
+      }
+    } catch (e) {
+      debugPrint('Background pending approvals check error: $e');
+    }
   }
 
   Future<Set<String>> _fetchMyLikedPostIds(

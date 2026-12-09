@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
+import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/models/quran_reciter.dart';
 import 'package:religious_tasks_app/features/athkar/services/athkar_audio_service.dart';
 import 'package:religious_tasks_app/shared/services/audio/radio_service.dart';
@@ -21,12 +22,25 @@ enum QuranPlaybackStatus {
   error,
 }
 
+enum QuranPlaybackScope {
+  singleAyah,
+  pageLoop,
+  continuous,
+}
+
 class QuranPlaybackState {
   final QuranPlaybackStatus status;
   final int? surahNumber;
   final int? ayahNumber;
-  final bool continuous;
+  final QuranPlaybackScope scope;
   final bool singleSurahOnly;
+  final int ayahRepeatTarget;
+  final int currentAyahRepeat;
+  final int pageRepeatTarget;
+  final int currentPageRepeat;
+  final int? loopPageNumber;
+  final int? rangeStartAyah;
+  final int? rangeEndAyah;
   final QuranReciter reciter;
   final String? errorMessage;
 
@@ -34,8 +48,15 @@ class QuranPlaybackState {
     required this.status,
     required this.surahNumber,
     required this.ayahNumber,
-    required this.continuous,
+    required this.scope,
     required this.singleSurahOnly,
+    this.ayahRepeatTarget = 1,
+    this.currentAyahRepeat = 1,
+    this.pageRepeatTarget = 1,
+    this.currentPageRepeat = 1,
+    this.loopPageNumber,
+    this.rangeStartAyah,
+    this.rangeEndAyah,
     required this.reciter,
     this.errorMessage,
   });
@@ -44,12 +65,28 @@ class QuranPlaybackState {
         status: QuranPlaybackStatus.idle,
         surahNumber: null,
         ayahNumber: null,
-        continuous: false,
+        scope: QuranPlaybackScope.singleAyah,
         singleSurahOnly: false,
+        ayahRepeatTarget: 1,
+        currentAyahRepeat: 1,
+        pageRepeatTarget: 1,
+        currentPageRepeat: 1,
+        loopPageNumber: null,
+        rangeStartAyah: null,
+        rangeEndAyah: null,
         reciter: reciter,
       );
 
+  bool get continuous => scope != QuranPlaybackScope.singleAyah;
+
   bool get isActive => status != QuranPlaybackStatus.idle;
+
+  bool isPlayingRange(int surah, int startAyah, int endAyah) {
+    return isActive &&
+        surahNumber == surah &&
+        rangeStartAyah == startAyah &&
+        rangeEndAyah == endAyah;
+  }
 
   String? get verseKey {
     if (surahNumber == null || ayahNumber == null) return null;
@@ -61,8 +98,17 @@ class QuranPlaybackState {
     int? surahNumber,
     int? ayahNumber,
     bool clearCoordinates = false,
-    bool? continuous,
+    QuranPlaybackScope? scope,
     bool? singleSurahOnly,
+    int? ayahRepeatTarget,
+    int? currentAyahRepeat,
+    int? pageRepeatTarget,
+    int? currentPageRepeat,
+    int? loopPageNumber,
+    bool clearLoopPageNumber = false,
+    int? rangeStartAyah,
+    int? rangeEndAyah,
+    bool clearRange = false,
     QuranReciter? reciter,
     String? errorMessage,
     bool clearError = false,
@@ -71,8 +117,18 @@ class QuranPlaybackState {
       status: status ?? this.status,
       surahNumber: clearCoordinates ? null : (surahNumber ?? this.surahNumber),
       ayahNumber: clearCoordinates ? null : (ayahNumber ?? this.ayahNumber),
-      continuous: continuous ?? this.continuous,
+      scope: scope ?? this.scope,
       singleSurahOnly: singleSurahOnly ?? this.singleSurahOnly,
+      ayahRepeatTarget: ayahRepeatTarget ?? this.ayahRepeatTarget,
+      currentAyahRepeat: currentAyahRepeat ?? this.currentAyahRepeat,
+      pageRepeatTarget: pageRepeatTarget ?? this.pageRepeatTarget,
+      currentPageRepeat: currentPageRepeat ?? this.currentPageRepeat,
+      loopPageNumber: clearLoopPageNumber
+          ? null
+          : (loopPageNumber ?? this.loopPageNumber),
+      rangeStartAyah:
+          clearRange ? null : (rangeStartAyah ?? this.rangeStartAyah),
+      rangeEndAyah: clearRange ? null : (rangeEndAyah ?? this.rangeEndAyah),
       reciter: reciter ?? this.reciter,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -110,6 +166,8 @@ class QuranAudioService {
   int _sourceReadyToken = 0;
   int _startedPlayingToken = 0;
   int _completedToken = 0;
+  bool _needsColdStartWarmup = false;
+  bool _isWarmingColdStart = false;
   bool _pruningCache = false;
   Directory? _cacheRootDir;
 
@@ -138,10 +196,11 @@ class QuranAudioService {
 
     final created = AudioPlayer();
     _player = created;
+    _needsColdStartWarmup = true;
 
     _playerStateSub = created.playerStateStream.listen((playerState) {
       final token = _playToken;
-      if (_sourceReadyToken != token) return;
+      if (_sourceReadyToken != token || _isWarmingColdStart) return;
 
       final state = stateNotifier.value;
       if (!state.isActive) return;
@@ -195,6 +254,10 @@ class QuranAudioService {
       },
     );
 
+    try {
+      await created.setVolume(1.0);
+    } catch (_) {}
+
     return created;
   }
 
@@ -243,6 +306,75 @@ class QuranAudioService {
     return (surah: prevSurah.number, ayah: prevSurah.ayahCount);
   }
 
+  static int _compareCoords(int s1, int a1, int s2, int a2) {
+    if (s1 != s2) return s1.compareTo(s2);
+    return a1.compareTo(a2);
+  }
+
+  static int pageForVerse(int surahNumber, int ayahNumber) {
+    int low = 1;
+    int high = 604;
+    while (low <= high) {
+      final mid = (low + high) >> 1;
+      final range = QuranPageMapping.getPageRange(mid);
+      if (_compareCoords(surahNumber, ayahNumber, range.startSurah, range.startAyah) < 0) {
+        high = mid - 1;
+      } else if (_compareCoords(surahNumber, ayahNumber, range.endSurah, range.endAyah) > 0) {
+        low = mid + 1;
+      } else {
+        return mid;
+      }
+    }
+    return 1;
+  }
+
+  static ({int surah, int ayah}) firstVerseOfPage(
+    int pageNumber, {
+    int? onlySurah,
+  }) {
+    final range = QuranPageMapping.getPageRange(pageNumber);
+    if (onlySurah == null || range.startSurah == onlySurah) {
+      return (surah: range.startSurah, ayah: range.startAyah);
+    }
+    return (surah: onlySurah, ayah: 1);
+  }
+
+  static ({int surah, int ayah}) lastVerseOfPage(
+    int pageNumber, {
+    int? onlySurah,
+  }) {
+    final range = QuranPageMapping.getPageRange(pageNumber);
+    if (onlySurah == null || range.endSurah == onlySurah) {
+      return (surah: range.endSurah, ayah: range.endAyah);
+    }
+    return (surah: onlySurah, ayah: _surahInfoFor(onlySurah).ayahCount);
+  }
+
+  static ({int surah, int ayah})? nextAyahWithinPage({
+    required int surahNumber,
+    required int ayahNumber,
+    required int pageNumber,
+    required bool singleSurahOnly,
+  }) {
+    final end = lastVerseOfPage(
+      pageNumber,
+      onlySurah: singleSurahOnly ? surahNumber : null,
+    );
+    if (_compareCoords(surahNumber, ayahNumber, end.surah, end.ayah) >= 0) {
+      return null;
+    }
+    final next = nextAyahCoordinates(
+      surahNumber,
+      ayahNumber,
+      singleSurahOnly: singleSurahOnly,
+    );
+    if (next == null) return null;
+    if (_compareCoords(next.surah, next.ayah, end.surah, end.ayah) > 0) {
+      return null;
+    }
+    return next;
+  }
+
   Future<void> _onAyahCompleted(int completedForToken) async {
     if (completedForToken != _playToken) return;
     final state = stateNotifier.value;
@@ -251,14 +383,98 @@ class QuranAudioService {
         state.ayahNumber == null) {
       return;
     }
-    if (!state.continuous) {
+
+    final surah = state.surahNumber!;
+    final ayah = state.ayahNumber!;
+    final infiniteAyah = state.ayahRepeatTarget <= 0;
+
+    if (infiniteAyah || state.currentAyahRepeat < state.ayahRepeatTarget) {
+      if (completedForToken == _playToken) {
+        await playVerse(
+          surahNumber: surah,
+          ayahNumber: ayah,
+          continuous: state.continuous,
+          scope: state.scope,
+          singleSurahOnly: state.singleSurahOnly,
+          ayahRepeatTarget: state.ayahRepeatTarget,
+          currentAyahRepeat: state.currentAyahRepeat + 1,
+          pageRepeatTarget: state.pageRepeatTarget,
+          currentPageRepeat: state.currentPageRepeat,
+          loopPageNumber: state.loopPageNumber,
+          rangeStartAyah: state.rangeStartAyah,
+          rangeEndAyah: state.rangeEndAyah,
+        );
+      }
+      return;
+    }
+
+    if (state.scope == QuranPlaybackScope.singleAyah) {
+      await stop();
+      return;
+    }
+
+    if (state.rangeEndAyah != null && ayah >= state.rangeEndAyah!) {
+      await stop();
+      return;
+    }
+
+    if (state.scope == QuranPlaybackScope.pageLoop) {
+      final page = state.loopPageNumber ?? pageForVerse(surah, ayah);
+      final nextInPage = nextAyahWithinPage(
+        surahNumber: surah,
+        ayahNumber: ayah,
+        pageNumber: page,
+        singleSurahOnly: state.singleSurahOnly,
+      );
+
+      if (nextInPage != null) {
+        if (completedForToken == _playToken) {
+          await playVerse(
+            surahNumber: nextInPage.surah,
+            ayahNumber: nextInPage.ayah,
+            continuous: true,
+            scope: QuranPlaybackScope.pageLoop,
+            singleSurahOnly: state.singleSurahOnly,
+            ayahRepeatTarget: state.ayahRepeatTarget,
+            currentAyahRepeat: 1,
+            pageRepeatTarget: state.pageRepeatTarget,
+            currentPageRepeat: state.currentPageRepeat,
+            loopPageNumber: page,
+          );
+        }
+        return;
+      }
+
+      final infinitePage = state.pageRepeatTarget <= 0;
+      if (infinitePage || state.currentPageRepeat < state.pageRepeatTarget) {
+        final first = firstVerseOfPage(
+          page,
+          onlySurah: state.singleSurahOnly ? surah : null,
+        );
+        if (completedForToken == _playToken) {
+          await playVerse(
+            surahNumber: first.surah,
+            ayahNumber: first.ayah,
+            continuous: true,
+            scope: QuranPlaybackScope.pageLoop,
+            singleSurahOnly: state.singleSurahOnly,
+            ayahRepeatTarget: state.ayahRepeatTarget,
+            currentAyahRepeat: 1,
+            pageRepeatTarget: state.pageRepeatTarget,
+            currentPageRepeat: state.currentPageRepeat + 1,
+            loopPageNumber: page,
+          );
+        }
+        return;
+      }
+
       await stop();
       return;
     }
 
     final next = nextAyahCoordinates(
-      state.surahNumber!,
-      state.ayahNumber!,
+      surah,
+      ayah,
       singleSurahOnly: state.singleSurahOnly,
     );
     if (next == null) {
@@ -271,30 +487,80 @@ class QuranAudioService {
         surahNumber: next.surah,
         ayahNumber: next.ayah,
         continuous: true,
+        scope: QuranPlaybackScope.continuous,
         singleSurahOnly: state.singleSurahOnly,
+        ayahRepeatTarget: state.ayahRepeatTarget,
+        currentAyahRepeat: 1,
+        pageRepeatTarget: state.pageRepeatTarget,
+        currentPageRepeat: state.currentPageRepeat,
+        loopPageNumber: state.loopPageNumber,
+        rangeStartAyah: state.rangeStartAyah,
+        rangeEndAyah: state.rangeEndAyah,
       );
     }
+  }
+
+  Future<void> playRange({
+    required int surahNumber,
+    required int startAyah,
+    required int endAyah,
+    int? initialAyah,
+  }) {
+    final start = initialAyah ?? startAyah;
+    return playVerse(
+      surahNumber: surahNumber,
+      ayahNumber: start.clamp(startAyah, endAyah),
+      continuous: true,
+      scope: QuranPlaybackScope.continuous,
+      singleSurahOnly: true,
+      rangeStartAyah: startAyah,
+      rangeEndAyah: endAyah,
+    );
   }
 
   Future<void> playVerse({
     required int surahNumber,
     required int ayahNumber,
     required bool continuous,
+    QuranPlaybackScope? scope,
     bool singleSurahOnly = false,
+    int ayahRepeatTarget = 1,
+    int currentAyahRepeat = 1,
+    int pageRepeatTarget = 1,
+    int currentPageRepeat = 1,
+    int? loopPageNumber,
+    int? rangeStartAyah,
+    int? rangeEndAyah,
   }) async {
     final token = ++_playToken;
     final reciter = reciterNotifier.value;
     final clampedSurah = surahNumber.clamp(1, 114);
     final maxAyah = _surahInfoFor(clampedSurah).ayahCount;
     final clampedAyah = ayahNumber.clamp(1, maxAyah);
+    final resolvedRangeStart = rangeStartAyah?.clamp(1, maxAyah);
+    final resolvedRangeEnd = rangeEndAyah?.clamp(1, maxAyah);
+    final resolvedScope = scope ??
+        (continuous
+            ? QuranPlaybackScope.continuous
+            : QuranPlaybackScope.singleAyah);
+    final resolvedLoopPage = resolvedScope == QuranPlaybackScope.pageLoop
+        ? (loopPageNumber ?? pageForVerse(clampedSurah, clampedAyah)).clamp(1, 604)
+        : null;
 
     _updateState(
       QuranPlaybackState(
         status: QuranPlaybackStatus.loading,
         surahNumber: clampedSurah,
         ayahNumber: clampedAyah,
-        continuous: continuous,
+        scope: resolvedScope,
         singleSurahOnly: singleSurahOnly,
+        ayahRepeatTarget: ayahRepeatTarget,
+        currentAyahRepeat: currentAyahRepeat,
+        pageRepeatTarget: pageRepeatTarget,
+        currentPageRepeat: currentPageRepeat,
+        loopPageNumber: resolvedLoopPage,
+        rangeStartAyah: resolvedRangeStart,
+        rangeEndAyah: resolvedRangeEnd,
         reciter: reciter,
       ),
     );
@@ -334,18 +600,6 @@ class QuranAudioService {
         source = AudioSource.file(cacheFile.path, tag: mediaItem);
       } else {
         source = AudioSource.uri(Uri.parse(url), tag: mediaItem);
-        if (cacheFile != null) {
-          unawaited(_downloadToCache(url, cacheFile));
-        }
-      }
-
-      if (continuous) {
-        _prefetchNextAyah(
-          reciter: reciter,
-          surahNumber: clampedSurah,
-          ayahNumber: clampedAyah,
-          singleSurahOnly: singleSurahOnly,
-        );
       }
 
       if (player.playing) {
@@ -353,36 +607,150 @@ class QuranAudioService {
         if (token != _playToken) return;
       }
 
-      await player
-          .setAudioSource(source, initialPosition: Duration.zero)
-          .timeout(_downloadTimeout);
-      if (token != _playToken) return;
+      final shouldWarmup = _needsColdStartWarmup;
+      if (shouldWarmup) {
+        _isWarmingColdStart = true;
+        try {
+          await player.setVolume(0.0);
+        } catch (_) {}
+      }
 
-      _sourceReadyToken = token;
-      unawaited(player.play());
-      _updateState(
-        QuranPlaybackState(
-          status: QuranPlaybackStatus.playing,
+      try {
+        await player
+            .setAudioSource(source, initialPosition: Duration.zero)
+            .timeout(_downloadTimeout);
+        if (token != _playToken) return;
+
+        _sourceReadyToken = token;
+        final started = await _startAndVerifyPlaying(player, token);
+        if (!started || token != _playToken) return;
+
+        if (shouldWarmup) {
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+          if (token != _playToken) return;
+          await player.pause();
+          if (token != _playToken) return;
+          await player.seek(Duration.zero);
+          if (token != _playToken) return;
+          await player.setVolume(1.0);
+          if (token != _playToken) return;
+          _needsColdStartWarmup = false;
+          _isWarmingColdStart = false;
+          _startedPlayingToken = 0;
+          final audibleStarted = await _startAndVerifyPlaying(player, token);
+          if (!audibleStarted || token != _playToken) return;
+        }
+      } finally {
+        if (_isWarmingColdStart && token == _playToken) {
+          _isWarmingColdStart = false;
+          try {
+            await player.setVolume(1.0);
+          } catch (_) {}
+        }
+      }
+
+      if (!hasCachedFile && cacheFile != null) {
+        unawaited(_downloadToCache(url, cacheFile));
+      }
+
+      if (resolvedScope != QuranPlaybackScope.singleAyah) {
+        _prefetchNextAyah(
+          reciter: reciter,
           surahNumber: clampedSurah,
           ayahNumber: clampedAyah,
-          continuous: continuous,
           singleSurahOnly: singleSurahOnly,
-          reciter: reciter,
-        ),
-      );
+          scope: resolvedScope,
+          loopPageNumber: resolvedLoopPage,
+          rangeEndAyah: resolvedRangeEnd,
+        );
+      }
+
+      if (player.processingState != ProcessingState.completed &&
+          stateNotifier.value.status != QuranPlaybackStatus.playing &&
+          token == _playToken) {
+        _updateState(
+          stateNotifier.value.copyWith(
+            status: QuranPlaybackStatus.playing,
+            clearError: true,
+          ),
+        );
+      }
     } catch (error) {
       if (token != _playToken) return;
       _updateState(
-        QuranPlaybackState(
+        stateNotifier.value.copyWith(
           status: QuranPlaybackStatus.error,
-          surahNumber: clampedSurah,
-          ayahNumber: clampedAyah,
-          continuous: continuous,
-          singleSurahOnly: singleSurahOnly,
-          reciter: reciter,
           errorMessage: _friendlyErrorMessage(error),
         ),
       );
+    }
+  }
+
+  Future<bool> _startAndVerifyPlaying(AudioPlayer player, int token) async {
+    if (token != _playToken) return false;
+    if ((player.playing &&
+            player.processingState == ProcessingState.ready) ||
+        player.processingState == ProcessingState.completed) {
+      _startedPlayingToken = token;
+      return true;
+    }
+
+    final readyCompleter = Completer<void>();
+    late final StreamSubscription<PlayerState> stateSub;
+    late final StreamSubscription<PlaybackEvent> eventSub;
+
+    stateSub = player.playerStateStream.listen((state) {
+      if (readyCompleter.isCompleted) return;
+      if (token != _playToken) {
+        readyCompleter.complete();
+        return;
+      }
+      if ((state.playing &&
+              state.processingState == ProcessingState.ready) ||
+          state.processingState == ProcessingState.completed) {
+        _startedPlayingToken = token;
+        readyCompleter.complete();
+      }
+    });
+
+    eventSub = player.playbackEventStream.listen(
+      (_) {},
+      onError: (Object err, StackTrace st) {
+        if (!readyCompleter.isCompleted) {
+          readyCompleter.completeError(err, st);
+        }
+      },
+    );
+
+    void triggerPlay() {
+      unawaited(
+        player.play().catchError((Object err, StackTrace st) {
+          if (!readyCompleter.isCompleted) {
+            readyCompleter.completeError(err, st);
+          }
+        }),
+      );
+    }
+
+    try {
+      triggerPlay();
+      try {
+        await readyCompleter.future.timeout(const Duration(milliseconds: 2200));
+      } on TimeoutException {
+        if (token != _playToken) return false;
+        if (!readyCompleter.isCompleted && !player.playing) {
+          await player.pause();
+          if (token != _playToken) return false;
+          await player.seek(Duration.zero);
+          if (token != _playToken) return false;
+          triggerPlay();
+        }
+        await readyCompleter.future.timeout(const Duration(seconds: 6));
+      }
+      return token == _playToken;
+    } finally {
+      await stateSub.cancel();
+      await eventSub.cancel();
     }
   }
 
@@ -403,6 +771,7 @@ class QuranAudioService {
       _updateState(state.copyWith(status: QuranPlaybackStatus.paused));
     } else {
       await RadioService().stop();
+      await AthkarAudioService.instance.stop();
       unawaited(player.play());
       _updateState(state.copyWith(status: QuranPlaybackStatus.playing));
     }
@@ -419,11 +788,36 @@ class QuranAudioService {
   Future<void> nextAyah() async {
     final state = stateNotifier.value;
     if (state.surahNumber == null || state.ayahNumber == null) return;
-    final next = nextAyahCoordinates(
-      state.surahNumber!,
-      state.ayahNumber!,
-      singleSurahOnly: state.singleSurahOnly,
-    );
+    final ({int surah, int ayah})? next;
+    if (state.scope == QuranPlaybackScope.pageLoop) {
+      final page =
+          state.loopPageNumber ?? pageForVerse(state.surahNumber!, state.ayahNumber!);
+      final inPage = nextAyahWithinPage(
+        surahNumber: state.surahNumber!,
+        ayahNumber: state.ayahNumber!,
+        pageNumber: page,
+        singleSurahOnly: state.singleSurahOnly,
+      );
+      if (inPage != null) {
+        next = inPage;
+      } else {
+        next = firstVerseOfPage(
+          page,
+          onlySurah: state.singleSurahOnly ? state.surahNumber : null,
+        );
+      }
+    } else {
+      next = nextAyahCoordinates(
+        state.surahNumber!,
+        state.ayahNumber!,
+        singleSurahOnly: state.singleSurahOnly,
+      );
+    }
+    if (state.rangeEndAyah != null &&
+        state.ayahNumber! >= state.rangeEndAyah!) {
+      await stop();
+      return;
+    }
     if (next == null) {
       await stop();
       return;
@@ -432,37 +826,111 @@ class QuranAudioService {
       surahNumber: next.surah,
       ayahNumber: next.ayah,
       continuous: state.continuous,
+      scope: state.scope,
       singleSurahOnly: state.singleSurahOnly,
+      ayahRepeatTarget: state.ayahRepeatTarget,
+      currentAyahRepeat: 1,
+      pageRepeatTarget: state.pageRepeatTarget,
+      currentPageRepeat: state.currentPageRepeat,
+      loopPageNumber: state.loopPageNumber,
+      rangeStartAyah: state.rangeStartAyah,
+      rangeEndAyah: state.rangeEndAyah,
     );
   }
 
   Future<void> previousAyah() async {
     final state = stateNotifier.value;
     if (state.surahNumber == null || state.ayahNumber == null) return;
+    if (state.rangeStartAyah != null &&
+        state.ayahNumber! <= state.rangeStartAyah!) {
+      return;
+    }
     final prev = previousAyahCoordinates(
       state.surahNumber!,
       state.ayahNumber!,
       singleSurahOnly: state.singleSurahOnly,
     );
     if (prev == null) return;
+    final int? updatedLoopPage = state.scope == QuranPlaybackScope.pageLoop
+        ? pageForVerse(prev.surah, prev.ayah)
+        : null;
     await playVerse(
       surahNumber: prev.surah,
       ayahNumber: prev.ayah,
       continuous: state.continuous,
+      scope: state.scope,
       singleSurahOnly: state.singleSurahOnly,
+      ayahRepeatTarget: state.ayahRepeatTarget,
+      currentAyahRepeat: 1,
+      pageRepeatTarget: state.pageRepeatTarget,
+      currentPageRepeat: state.currentPageRepeat,
+      loopPageNumber: updatedLoopPage,
+      rangeStartAyah: state.rangeStartAyah,
+      rangeEndAyah: state.rangeEndAyah,
     );
   }
 
   void setContinuous(bool value) {
+    final nextScope =
+        value ? QuranPlaybackScope.continuous : QuranPlaybackScope.singleAyah;
+    updatePlaybackOptions(scope: nextScope);
+  }
+
+  void updatePlaybackOptions({
+    QuranPlaybackScope? scope,
+    int? ayahRepeatTarget,
+    int? pageRepeatTarget,
+    int? currentPage,
+  }) {
     final state = stateNotifier.value;
-    if (!state.isActive || state.continuous == value) return;
-    _updateState(state.copyWith(continuous: value));
-    if (value && state.surahNumber != null && state.ayahNumber != null) {
+    if (!state.isActive) return;
+
+    final nextScope = scope ?? state.scope;
+    final nextAyahTarget = ayahRepeatTarget ?? state.ayahRepeatTarget;
+    final nextPageTarget = pageRepeatTarget ?? state.pageRepeatTarget;
+
+    int? nextLoopPage = state.loopPageNumber;
+    int nextPageRepeat = state.currentPageRepeat;
+    if (nextScope == QuranPlaybackScope.pageLoop) {
+      final versePage = (state.surahNumber != null && state.ayahNumber != null)
+          ? pageForVerse(state.surahNumber!, state.ayahNumber!)
+          : currentPage;
+      nextLoopPage = (versePage ?? nextLoopPage ?? 1).clamp(1, 604);
+      if (state.scope != QuranPlaybackScope.pageLoop) {
+        nextPageRepeat = 1;
+      }
+    } else {
+      nextLoopPage = null;
+    }
+
+    int nextAyahRepeat = state.currentAyahRepeat;
+    if (nextAyahTarget > 0 && nextAyahRepeat > nextAyahTarget) {
+      nextAyahRepeat = nextAyahTarget;
+    }
+
+    _updateState(
+      state.copyWith(
+        scope: nextScope,
+        ayahRepeatTarget: nextAyahTarget,
+        currentAyahRepeat: nextAyahRepeat,
+        pageRepeatTarget: nextPageTarget,
+        currentPageRepeat: nextPageRepeat,
+        loopPageNumber: nextLoopPage,
+        clearLoopPageNumber: nextLoopPage == null,
+      ),
+    );
+
+    if (nextScope != QuranPlaybackScope.singleAyah &&
+        state.surahNumber != null &&
+        state.ayahNumber != null) {
       _prefetchNextAyah(
         reciter: state.reciter,
         surahNumber: state.surahNumber!,
         ayahNumber: state.ayahNumber!,
         singleSurahOnly: state.singleSurahOnly,
+        scope: nextScope,
+        loopPageNumber: nextLoopPage,
+        rangeEndAyah: state.rangeEndAyah,
       );
     }
   }
@@ -484,7 +952,15 @@ class QuranAudioService {
       surahNumber: state.surahNumber!,
       ayahNumber: state.ayahNumber!,
       continuous: state.continuous,
+      scope: state.scope,
       singleSurahOnly: state.singleSurahOnly,
+      ayahRepeatTarget: state.ayahRepeatTarget,
+      currentAyahRepeat: state.currentAyahRepeat,
+      pageRepeatTarget: state.pageRepeatTarget,
+      currentPageRepeat: state.currentPageRepeat,
+      loopPageNumber: state.loopPageNumber,
+      rangeStartAyah: state.rangeStartAyah,
+      rangeEndAyah: state.rangeEndAyah,
     );
   }
 
@@ -495,7 +971,15 @@ class QuranAudioService {
       surahNumber: state.surahNumber!,
       ayahNumber: state.ayahNumber!,
       continuous: state.continuous,
+      scope: state.scope,
       singleSurahOnly: state.singleSurahOnly,
+      ayahRepeatTarget: state.ayahRepeatTarget,
+      currentAyahRepeat: state.currentAyahRepeat,
+      pageRepeatTarget: state.pageRepeatTarget,
+      currentPageRepeat: state.currentPageRepeat,
+      loopPageNumber: state.loopPageNumber,
+      rangeStartAyah: state.rangeStartAyah,
+      rangeEndAyah: state.rangeEndAyah,
     );
   }
 
@@ -504,10 +988,14 @@ class QuranAudioService {
     _sourceReadyToken = 0;
     _startedPlayingToken = 0;
     _completedToken = 0;
+    _isWarmingColdStart = false;
     final player = _player;
     if (player != null) {
       try {
         await player.stop();
+      } catch (_) {}
+      try {
+        await player.setVolume(1.0);
       } catch (_) {}
     }
     _updateState(QuranPlaybackState.idle(reciterNotifier.value));
@@ -566,12 +1054,31 @@ class QuranAudioService {
     required int surahNumber,
     required int ayahNumber,
     required bool singleSurahOnly,
+    QuranPlaybackScope scope = QuranPlaybackScope.continuous,
+    int? loopPageNumber,
+    int? rangeEndAyah,
   }) {
-    final next = nextAyahCoordinates(
-      surahNumber,
-      ayahNumber,
-      singleSurahOnly: singleSurahOnly,
-    );
+    if (rangeEndAyah != null && ayahNumber >= rangeEndAyah) return;
+    final ({int surah, int ayah})? next;
+    if (scope == QuranPlaybackScope.pageLoop) {
+      final page = loopPageNumber ?? pageForVerse(surahNumber, ayahNumber);
+      next = nextAyahWithinPage(
+            surahNumber: surahNumber,
+            ayahNumber: ayahNumber,
+            pageNumber: page,
+            singleSurahOnly: singleSurahOnly,
+          ) ??
+          firstVerseOfPage(
+            page,
+            onlySurah: singleSurahOnly ? surahNumber : null,
+          );
+    } else {
+      next = nextAyahCoordinates(
+        surahNumber,
+        ayahNumber,
+        singleSurahOnly: singleSurahOnly,
+      );
+    }
     if (next == null) return;
     unawaited(_prefetchCoordinates(reciter, next.surah, next.ayah));
   }
