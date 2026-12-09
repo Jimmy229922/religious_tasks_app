@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -53,6 +54,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
   bool _isNightMode = false;
   bool _manualThemeOverride = false;
   bool _hasCelebrated = false;
+  bool _isSwitchingPeriod = false;
   ThemeData? _cachedTheme;
   Color? _cachedSeed;
   int _focusIndex = 0;
@@ -464,23 +466,28 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
   }
 
   Future<void> _switchAthkarPeriod() async {
-    if (_isSleepAthkar) return;
+    if (_isSleepAthkar || _isSwitchingPeriod) return;
+    _isSwitchingPeriod = true;
     HapticFeedback.selectionClick();
     await _syncCurrentAthkarCompletion();
-    if (!mounted) return;
+    if (!mounted) {
+      _isSwitchingPeriod = false;
+      return;
+    }
     final nextIsMorning = !widget.isMorning;
     final nextTitle = nextIsMorning ? kAthkarMorning : kAthkarEvening;
+
     Navigator.pushReplacement(
       context,
       PageRouteBuilder<bool>(
-        pageBuilder: (_, __, ___) => AthkarDetailsScreen(
-          title: nextTitle,
-          isMorning: nextIsMorning,
+        pageBuilder: (_, __, ___) => _AthkarPeriodTransitionScreen(
+          nextTitle: nextTitle,
+          nextIsMorning: nextIsMorning,
+          isDark: _isNightMode,
         ),
-        transitionDuration: const Duration(milliseconds: 240),
+        transitionDuration: const Duration(milliseconds: 220),
         transitionsBuilder: (_, animation, __, child) => FadeTransition(
-          opacity:
-              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+          opacity: animation,
           child: child,
         ),
       ),
@@ -1082,6 +1089,182 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
           ),
         );
       }),
+    );
+  }
+}
+
+class _AthkarPeriodTransitionScreen extends StatefulWidget {
+  final String nextTitle;
+  final bool nextIsMorning;
+  final bool isDark;
+
+  const _AthkarPeriodTransitionScreen({
+    required this.nextTitle,
+    required this.nextIsMorning,
+    required this.isDark,
+  });
+
+  @override
+  State<_AthkarPeriodTransitionScreen> createState() =>
+      _AthkarPeriodTransitionScreenState();
+}
+
+class _AthkarPeriodTransitionScreenState
+    extends State<_AthkarPeriodTransitionScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  Timer? _navigationTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2000),
+    )..forward();
+    _navigationTimer = Timer(const Duration(milliseconds: 2000), () {
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        PageRouteBuilder<bool>(
+          pageBuilder: (_, __, ___) => AthkarDetailsScreen(
+            title: widget.nextTitle,
+            isMorning: widget.nextIsMorning,
+          ),
+          transitionDuration: const Duration(milliseconds: 350),
+          transitionsBuilder: (_, animation, __, child) => FadeTransition(
+            opacity: CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            ),
+            child: child,
+          ),
+        ),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _navigationTimer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const gold = Color(0xFFD4AF37);
+    const goldLight = Color(0xFFFDE68A);
+    final isMorning = widget.nextIsMorning;
+    final isDark = widget.isDark;
+
+    final screenColors = isMorning
+        ? (isDark
+            ? const [Color(0xFF1F1608), Color(0xFF11181C)]
+            : const [Color(0xFFFFFBEB), Color(0xFFFEF3C7)])
+        : (isDark
+            ? const [Color(0xFF070D19), Color(0xFF0F1E2E)]
+            : const [Color(0xFF0F172A), Color(0xFF1E3A5F)]);
+    final titleColor = isMorning
+        ? (isDark ? goldLight : const Color(0xFF78350F))
+        : Colors.white;
+    final subtitleColor = isMorning
+        ? (isDark ? Colors.white70 : const Color(0xFF92400E))
+        : Colors.white70;
+    final emblemColor = isMorning
+        ? (isDark ? goldLight : const Color(0xFFD97706))
+        : const Color(0xFF93C5FD);
+    final haloColor = isMorning
+        ? gold.withValues(alpha: 0.25)
+        : const Color(0xFF60A5FA).withValues(alpha: 0.22);
+
+    return PopScope(
+      canPop: false,
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: screenColors,
+              ),
+            ),
+            child: Center(
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.92, end: 1.04).animate(
+                  CurvedAnimation(
+                    parent: _controller,
+                    curve: Curves.easeOutCubic,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 118,
+                      height: 118,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: haloColor,
+                        border: Border.all(
+                          color: emblemColor.withValues(alpha: 0.6),
+                          width: 1.6,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: haloColor,
+                            blurRadius: 30,
+                            spreadRadius: 8,
+                          ),
+                        ],
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 86,
+                          height: 86,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: emblemColor.withValues(alpha: 0.16),
+                          ),
+                          child: Icon(
+                            isMorning
+                                ? Icons.wb_sunny_rounded
+                                : Icons.nights_stay_rounded,
+                            color: emblemColor,
+                            size: 48,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    Text(
+                      isMorning ? 'أذكار الصباح' : 'أذكار المساء',
+                      style: GoogleFonts.cairo(
+                        fontSize: 25,
+                        fontWeight: FontWeight.bold,
+                        color: titleColor,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      isMorning
+                          ? 'إشراق ويقين بذكر الله'
+                          : 'سكينة المساء وحفظ الرحمن',
+                      style: GoogleFonts.cairo(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: subtitleColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
