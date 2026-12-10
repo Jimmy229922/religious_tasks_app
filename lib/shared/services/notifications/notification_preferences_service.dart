@@ -28,6 +28,10 @@ class NotificationPreferencesService {
       'morning_athkar_reminder_enabled_v1';
   static const String eveningAthkarReminderEnabledKey =
       'evening_athkar_reminder_enabled_v1';
+  static const String morningAthkarHourKey = 'morning_athkar_hour_v1';
+  static const String morningAthkarMinuteKey = 'morning_athkar_minute_v1';
+  static const String eveningAthkarHourKey = 'evening_athkar_hour_v1';
+  static const String eveningAthkarMinuteKey = 'evening_athkar_minute_v1';
   static const String floatingDhikrEnabledKey = 'floating_dhikr_enabled_v1';
   static const String selectedMoazzenIdKey = 'selected_moazzen_id_v1';
   static const String salawatReminderEnabledKey = 'salawat_reminder_enabled_v1';
@@ -88,6 +92,10 @@ class NotificationPreferencesService {
       eveningAthkarReminderEnabled:
           prefs.getBool(eveningAthkarReminderEnabledKey) ??
               defaults.eveningAthkarReminderEnabled,
+      morningAthkarHour: prefs.getInt(morningAthkarHourKey)?.clamp(0, 23),
+      morningAthkarMinute: prefs.getInt(morningAthkarMinuteKey)?.clamp(0, 59),
+      eveningAthkarHour: prefs.getInt(eveningAthkarHourKey)?.clamp(0, 23),
+      eveningAthkarMinute: prefs.getInt(eveningAthkarMinuteKey)?.clamp(0, 59),
       hourlyDhikrEnabled:
           prefs.getBool(hourlyDhikrEnabledKey) ?? defaults.hourlyDhikrEnabled,
       hourlyDhikrIntervalMinutes: dhikrIntervalOptions.contains(storedInterval)
@@ -169,6 +177,28 @@ class NotificationPreferencesService {
   Future<void> setEveningAthkarReminderEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(eveningAthkarReminderEnabledKey, value);
+  }
+
+  Future<void> setMorningAthkarTime(int? hour, int? minute) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (hour == null || minute == null) {
+      await prefs.remove(morningAthkarHourKey);
+      await prefs.remove(morningAthkarMinuteKey);
+    } else {
+      await prefs.setInt(morningAthkarHourKey, hour.clamp(0, 23));
+      await prefs.setInt(morningAthkarMinuteKey, minute.clamp(0, 59));
+    }
+  }
+
+  Future<void> setEveningAthkarTime(int? hour, int? minute) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (hour == null || minute == null) {
+      await prefs.remove(eveningAthkarHourKey);
+      await prefs.remove(eveningAthkarMinuteKey);
+    } else {
+      await prefs.setInt(eveningAthkarHourKey, hour.clamp(0, 23));
+      await prefs.setInt(eveningAthkarMinuteKey, minute.clamp(0, 59));
+    }
   }
 
   Future<void> setHourlyDhikrEnabled(bool value) async {

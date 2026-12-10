@@ -3,31 +3,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
 class DhikrOverlay extends StatefulWidget {
-  const DhikrOverlay({super.key});
+  final String? initialText;
+
+  const DhikrOverlay({super.key, this.initialText});
 
   @override
   State<DhikrOverlay> createState() => _DhikrOverlayState();
 }
 
 class _DhikrOverlayState extends State<DhikrOverlay> {
-  String _dhikr = "سبحان الله";
+  late String _dhikr;
   Timer? _closeTimer;
-  StreamSubscription<dynamic>? _overlaySubscription;
 
   @override
   void initState() {
     super.initState();
-    _loadInitialData();
+    _dhikr = widget.initialText ?? "سبحان الله";
     _startAutoCloseTimer();
-    // Listen for data updates if we want to change the text dynamically
-    _overlaySubscription = FlutterOverlayWindow.overlayListener.listen((data) {
-      if (mounted && data is String) {
-        setState(() {
-          _dhikr = data;
-        });
-        _startAutoCloseTimer();
-      }
-    });
+  }
+
+  @override
+  void didUpdateWidget(covariant DhikrOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.initialText;
+    if (next != null && next != _dhikr) {
+      setState(() => _dhikr = next);
+      _startAutoCloseTimer();
+    }
   }
 
   void _startAutoCloseTimer() {
@@ -42,13 +44,7 @@ class _DhikrOverlayState extends State<DhikrOverlay> {
   @override
   void dispose() {
     _closeTimer?.cancel();
-    _overlaySubscription?.cancel();
     super.dispose();
-  }
-
-  Future<void> _loadInitialData() async {
-    // Some versions of the plugin might use a different way to get initial data
-    // but the listener should also receive it if shared right after showing.
   }
 
   @override

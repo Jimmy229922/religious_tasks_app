@@ -5,13 +5,17 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hijri/hijri_calendar.dart';
 import 'package:intl/intl.dart' as intl;
+import 'package:provider/provider.dart';
 
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/calendar_explorer_dialog.dart';
+import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
 import 'package:religious_tasks_app/features/athkar/screens/athkar_details_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
+import 'package:religious_tasks_app/features/notifications_center/providers/notifications_center_view_model.dart';
+import 'package:religious_tasks_app/features/notifications_center/widgets/notifications_inbox_sheet.dart';
 import 'package:religious_tasks_app/features/prayers/screens/prayer_details_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_index_screen.dart';
 import 'package:religious_tasks_app/features/settings/screens/settings_screen.dart';
@@ -24,6 +28,7 @@ class IslamicHomeDashboard extends StatefulWidget {
   final ThemeProvider themeProvider;
   final bool isDark;
   final VoidCallback onOpenServicesTab;
+  final void Function(int tabIndex)? onSwitchTab;
   final void Function(TaskItem task) onOpenPrayerDetails;
   final void Function(TaskItem task) onTogglePrayerCompletion;
   final Widget? bottomWidget;
@@ -35,6 +40,7 @@ class IslamicHomeDashboard extends StatefulWidget {
     required this.themeProvider,
     required this.isDark,
     required this.onOpenServicesTab,
+    this.onSwitchTab,
     required this.onOpenPrayerDetails,
     required this.onTogglePrayerCompletion,
     this.bottomWidget,
@@ -282,17 +288,24 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
                     ),
                   ),
                 ),
-                _buildCircleIconBtn(
-                  icon: isDark
-                      ? Icons.wb_sunny_rounded
-                      : Icons.nights_stay_rounded,
-                  tooltip: isDark ? 'الوضع الفاتح' : 'الوضع الداكن',
-                  isDark: isDark,
-                  accent: accent,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    widget.themeProvider.toggleTheme(!isDark);
-                  },
+                Selector<NotificationsCenterViewModel, int>(
+                  selector: (_, notifVm) => notifVm.unreadCount,
+                  builder: (context, unreadCount, _) => _buildCircleIconBtn(
+                    icon: unreadCount > 0
+                        ? Icons.notifications_active_rounded
+                        : Icons.notifications_outlined,
+                    tooltip: 'الإشعارات والتنبيهات',
+                    isDark: isDark,
+                    accent: accent,
+                    badgeCount: unreadCount,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      showNotificationsInboxSheet(
+                        context,
+                        onSwitchTab: widget.onSwitchTab,
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
@@ -343,28 +356,74 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
     required bool isDark,
     required Color accent,
     required VoidCallback onTap,
+    int badgeCount = 0,
   }) {
+    final badgeText = badgeCount > 99
+        ? '٩٩+'
+        : QuranTextFormatter.toArabicDigits(badgeCount.toString());
+
     return Tooltip(
       message: tooltip,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.07)
-                : Colors.white.withValues(alpha: 0.9),
-            border: Border.all(
-              color: _gold.withValues(alpha: isDark ? 0.45 : 0.6),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : Colors.white.withValues(alpha: 0.9),
+                border: Border.all(
+                  color: _gold.withValues(alpha: isDark ? 0.45 : 0.6),
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 20,
+                color: isDark ? _goldLight : accent,
+              ),
             ),
-          ),
-          child: Icon(
-            icon,
-            size: 20,
-            color: isDark ? _goldLight : accent,
-          ),
+            if (badgeCount > 0)
+              Positioned(
+                top: -4,
+                right: -4,
+                child: Container(
+                  constraints: const BoxConstraints(
+                    minWidth: 18,
+                    minHeight: 18,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4.5,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade600,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFF0A1916)
+                          : Colors.white,
+                      width: 1.4,
+                    ),
+                  ),
+                  child: Center(
+                    child: Text(
+                      badgeText,
+                      style: GoogleFonts.cairo(
+                        fontSize: 9.5,
+                        height: 1.1,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );

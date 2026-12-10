@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -8,13 +9,17 @@ import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/data/surah_kahf_data.dart';
+import 'package:religious_tasks_app/features/notifications_center/providers/notifications_center_view_model.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
+import 'package:religious_tasks_app/features/quran/models/quran_reciter.dart';
+import 'package:religious_tasks_app/features/quran/services/quran_audio_service.dart';
 import 'package:religious_tasks_app/features/quran/theme/mushaf_reader_theme.dart';
 import 'package:religious_tasks_app/features/quran/widgets/ayah_tafsir_sheet.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_marks_guide_sheet.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_page_side_indicator.dart';
 import 'package:religious_tasks_app/features/quran/widgets/mushaf_paged_reader.dart';
+import 'package:religious_tasks_app/features/quran/widgets/quran_audio_mini_player.dart';
 
 class SurahKahfScreen extends StatefulWidget {
   const SurahKahfScreen({super.key});
@@ -66,6 +71,8 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
   final List<GlobalKey> _sectionChipKeys =
       List<GlobalKey>.generate(5, (_) => GlobalKey());
   bool _isJumpingToSection = false;
+  final QuranAudioService _audioService = QuranAudioService.instance;
+  String? _lastAutoScrolledVerseKey;
 
   int _sectionIdForPageIndex(int pageIndex) {
     for (int i = _sectionStartPageIndexes.length - 1; i >= 0; i--) {
@@ -107,6 +114,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     super.initState();
     _initBookmarkAndController();
     _loadCompletionState();
+    _audioService.stateNotifier.addListener(_onAudioStateChanged);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
@@ -134,6 +142,12 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     setState(() {
       _isCompletedToday = true;
     });
+    try {
+      unawaited(
+        Provider.of<NotificationsCenterViewModel>(context, listen: false)
+            .recordKahfCompletedFromApp(),
+      );
+    } catch (_) {}
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -169,59 +183,195 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     });
 
     final sheetTitleColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final readerTheme = MushafReaderTheme.of(isDark);
+    int selectedAyahRepeat = _audioService.currentState.isActive
+        ? _audioService.currentState.ayahRepeatTarget
+        : 1;
+
     final action = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: isDark ? const Color(0xFF15202B) : Colors.white,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  "سورة الكهف • آية $arabicAyah",
-                  style: GoogleFonts.cairo(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.bold,
-                    color: sheetTitleColor,
+          child: StatefulBuilder(
+            builder: (ctx, setSheetState) => SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          "سورة الكهف • آية $arabicAyah",
+                          style: GoogleFonts.cairo(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.bold,
+                            color: sheetTitleColor,
+                          ),
+                        ),
+                      ),
+                      ValueListenableBuilder<QuranReciter>(
+                        valueListenable: _audioService.reciterNotifier,
+                        builder: (_, reciter, __) => InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => showQuranReciterPickerSheet(
+                            ctx,
+                            isDark: isDark,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981)
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.record_voice_over_rounded,
+                                  size: 13,
+                                  color: Color(0xFF10B981),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  reciter.name.replaceFirst('الشيخ ', ''),
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF10B981),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.arrow_drop_down_rounded,
+                                  size: 16,
+                                  color: Color(0xFF10B981),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                ListTile(
-                  leading: Icon(
-                    isAlreadySelected
-                        ? Icons.bookmark_remove_rounded
-                        : Icons.highlight_alt_rounded,
-                    color: Colors.amber,
-                  ),
-                  title: Text(
-                    isAlreadySelected ? "إلغاء تحديد الآية" : "تحديد الآية",
-                    style: GoogleFonts.cairo(
-                      fontWeight: FontWeight.bold,
-                      color: sheetTitleColor,
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: readerTheme.chipUnselectedBackground,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: readerTheme.divider.withValues(alpha: 0.7),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "تكرار الآية",
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: readerTheme.secondaryText,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        buildQuranRepeatChipRow(
+                          theme: readerTheme,
+                          selected: selectedAyahRepeat,
+                          compact: true,
+                          onSelected: (val) =>
+                              setSheetState(() => selectedAyahRepeat = val),
+                        ),
+                      ],
                     ),
                   ),
-                  onTap: () => Navigator.pop(ctx, 'select'),
-                ),
-                ListTile(
-                  leading:
-                      const Icon(Icons.menu_book_rounded, color: Colors.teal),
-                  title: Text(
-                    "تفسير الآية",
-                    style: GoogleFonts.cairo(
-                      fontWeight: FontWeight.bold,
-                      color: sheetTitleColor,
+                  const SizedBox(height: 6),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.volume_up_rounded,
+                      color: Color(0xFF10B981),
                     ),
+                    title: Text(
+                      "استماع لهذه الآية",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'play_single'),
                   ),
-                  onTap: () => Navigator.pop(ctx, 'tafsir'),
-                ),
-              ],
+                  ListTile(
+                    leading: const Icon(
+                      Icons.auto_stories_rounded,
+                      color: Color(0xFFD97706),
+                    ),
+                    title: Text(
+                      "تكرار هذه الصفحة من هنا",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'play_page_loop'),
+                  ),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.play_circle_filled_rounded,
+                      color: Color(0xFF0EA5E9),
+                    ),
+                    title: Text(
+                      "تلاوة متواصلة من هنا",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'play_continuous'),
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      isAlreadySelected
+                          ? Icons.bookmark_remove_rounded
+                          : Icons.highlight_alt_rounded,
+                      color: Colors.amber,
+                    ),
+                    title: Text(
+                      isAlreadySelected ? "إلغاء تحديد الآية" : "تحديد الآية",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'select'),
+                  ),
+                  ListTile(
+                    leading:
+                        const Icon(Icons.menu_book_rounded, color: Colors.teal),
+                    title: Text(
+                      "تفسير الآية",
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        color: sheetTitleColor,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'tafsir'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -229,6 +379,57 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     );
 
     if (!mounted) return;
+    if (action == 'play_single' || action == 'play_continuous') {
+      setState(() {
+        _inspectingVerse = null;
+        _inspectingPage = null;
+      });
+      unawaited(
+        _audioService.playVerse(
+          surahNumber: 18,
+          ayahNumber: ayahNumber,
+          continuous: action == 'play_continuous',
+          scope: action == 'play_continuous'
+              ? QuranPlaybackScope.continuous
+              : QuranPlaybackScope.singleAyah,
+          singleSurahOnly: true,
+          ayahRepeatTarget: selectedAyahRepeat,
+        ),
+      );
+      return;
+    }
+
+    if (action == 'play_page_loop') {
+      setState(() {
+        _inspectingVerse = null;
+        _inspectingPage = null;
+      });
+      final chosen = await showQuranPlaybackOptionsSheet(
+        context,
+        isDark: isDark,
+        pageNumber: absolutePage,
+        isLiveUpdate: false,
+        allowSingleAyahMode: false,
+        initialScope: QuranPlaybackScope.pageLoop,
+        initialAyahRepeat: selectedAyahRepeat,
+      );
+      if (chosen == null || !mounted) return;
+      unawaited(
+        _audioService.playVerse(
+          surahNumber: 18,
+          ayahNumber: ayahNumber,
+          continuous: chosen.scope != QuranPlaybackScope.singleAyah,
+          scope: chosen.scope,
+          singleSurahOnly: true,
+          ayahRepeatTarget: chosen.ayahRepeat,
+          pageRepeatTarget: chosen.pageRepeat,
+          loopPageNumber:
+              chosen.scope == QuranPlaybackScope.pageLoop ? absolutePage : null,
+        ),
+      );
+      return;
+    }
+
     if (action == 'select') {
       setState(() {
         _inspectingVerse = null;
@@ -258,8 +459,97 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     });
   }
 
+  Future<void> _onAudioStateChanged() async {
+    final state = _audioService.currentState;
+    if (!state.isActive ||
+        state.surahNumber != 18 ||
+        state.ayahNumber == null) {
+      _lastAutoScrolledVerseKey = null;
+      return;
+    }
+    if (state.status != QuranPlaybackStatus.loading &&
+        state.status != QuranPlaybackStatus.playing) {
+      return;
+    }
+    final key = state.verseKey;
+    if (key == null || key == _lastAutoScrolledVerseKey) return;
+    _lastAutoScrolledVerseKey = key;
+
+    final targetPage = await QuranRepository.getPageForAyah(
+      18,
+      state.ayahNumber!,
+    );
+    if (!mounted || _audioService.currentState.verseKey != key) return;
+    final currentAbsPage = _kahfStartPage + _currentPageIndex;
+    if (targetPage != currentAbsPage && _kahfAllowedPages.contains(targetPage)) {
+      _pageController.animateToPage(
+        targetPage - _kahfStartPage,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOutCubic,
+      );
+    }
+  }
+
+  Future<void> _playCurrentPageFromStart() async {
+    if (_audioService.currentState.isActive) {
+      await _audioService.togglePlayPause();
+      return;
+    }
+    final currentAbsPage = _kahfStartPage + _currentPageIndex;
+    final isDark =
+        Provider.of<ThemeProvider>(context, listen: false).isQuranDark(context);
+    final chosen = await showQuranPlaybackOptionsSheet(
+      context,
+      isDark: isDark,
+      pageNumber: currentAbsPage,
+      isLiveUpdate: false,
+      allowSingleAyahMode: false,
+    );
+    if (chosen == null || !mounted) return;
+
+    final pageData = QcfMushafRepository.getCachedPage(
+          currentAbsPage,
+          onlySurahNumber: 18,
+        ) ??
+        await QcfMushafRepository.loadPage(
+          currentAbsPage,
+          onlySurahNumber: 18,
+        );
+    int? startAyah;
+    for (final line in pageData.lines) {
+      if (line.type == 'text' && line.words.isNotEmpty) {
+        startAyah = line.words.first.ayahNumber;
+        break;
+      }
+    }
+    startAyah ??= 1;
+
+    await _audioService.playVerse(
+      surahNumber: 18,
+      ayahNumber: startAyah,
+      continuous: chosen.scope != QuranPlaybackScope.singleAyah,
+      scope: chosen.scope,
+      singleSurahOnly: true,
+      ayahRepeatTarget: chosen.ayahRepeat,
+      pageRepeatTarget: chosen.pageRepeat,
+      loopPageNumber:
+          chosen.scope == QuranPlaybackScope.pageLoop ? currentAbsPage : null,
+    );
+  }
+
+  bool _pageContainsVerse(QcfMushafPageData pageData, String verseKey) {
+    for (final line in pageData.lines) {
+      for (final word in line.words) {
+        if (word.verseKey == verseKey) return true;
+      }
+    }
+    return false;
+  }
+
   @override
   void dispose() {
+    _audioService.stateNotifier.removeListener(_onAudioStateChanged);
+    unawaited(_audioService.stop());
     _showControlsNotifier.dispose();
     _currentPageIndexNotifier.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -774,10 +1064,16 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                     _syncSectionWithPage(pageIndex);
                   }
                 },
-                highlightedVerseKeyBuilder: (absolutePage, _) {
+                highlightedVerseKeyBuilder: (absolutePage, pageData) {
                   if (_inspectingPage == absolutePage &&
                       _inspectingVerse != null) {
                     return '18:$_inspectingVerse';
+                  }
+                  final playbackKey =
+                      _audioService.activeVerseKeyNotifier.value;
+                  if (playbackKey != null &&
+                      _pageContainsVerse(pageData, playbackKey)) {
+                    return playbackKey;
                   }
                   if (_selectedPage == absolutePage &&
                       _selectedAyahNumber != null) {
@@ -794,6 +1090,8 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                   }
                   return null;
                 },
+                playbackHighlightListenable:
+                    _audioService.activeVerseKeyNotifier,
                 onLongPressVerse: (absolutePage, _, ayahNum) =>
                     _onVerseLongPressed(absolutePage, ayahNum),
               ),
@@ -888,6 +1186,43 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                                                     ),
                                                   ),
                                                 ],
+                                              ),
+                                            ),
+                                            ValueListenableBuilder<
+                                                QuranPlaybackState>(
+                                              valueListenable:
+                                                  _audioService.stateNotifier,
+                                              builder: (_, audioState, __) =>
+                                                  IconButton(
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                padding: EdgeInsets.zero,
+                                                constraints:
+                                                    const BoxConstraints(
+                                                  minWidth: 34,
+                                                  minHeight: 34,
+                                                ),
+                                                icon: Icon(
+                                                  audioState.isActive
+                                                      ? (audioState.status ==
+                                                              QuranPlaybackStatus
+                                                                  .playing
+                                                          ? Icons
+                                                              .pause_circle_filled_rounded
+                                                          : Icons
+                                                              .play_circle_filled_rounded)
+                                                      : Icons
+                                                          .play_circle_outline_rounded,
+                                                  color: audioState.isActive
+                                                      ? readerTheme
+                                                          .activeBookmark
+                                                      : readerTheme.actionIcon,
+                                                ),
+                                                tooltip: audioState.isActive
+                                                    ? "إيقاف أو متابعة التلاوة"
+                                                    : "الاستماع لتلاوة الصفحة",
+                                                onPressed:
+                                                    _playCurrentPageFromStart,
                                               ),
                                             ),
                                             IconButton(
@@ -1146,6 +1481,28 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                     ),
                   ),
                 ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: _showControlsNotifier,
+                builder: (_, showControls, __) {
+                  final bottomOffset = showControls ? 78.0 : 12.0;
+                  return Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: bottomOffset,
+                    child: SafeArea(
+                      top: false,
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _currentPageIndexNotifier,
+                        builder: (_, visibleIdx, __) => QuranAudioMiniPlayer(
+                          isDark: isDark,
+                          accentColor: accent,
+                          currentPage: _kahfStartPage + visibleIdx,
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ],
           ),

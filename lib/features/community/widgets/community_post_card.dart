@@ -269,25 +269,38 @@ class CommunityPostCard extends StatelessWidget {
             ),
           ),
           if (showStatusBadge &&
-              post.status == CommunityPostStatus.rejected &&
+              (post.status == CommunityPostStatus.rejected ||
+                  post.status == CommunityPostStatus.needsEdit) &&
               (post.rejectionReason ?? '').trim().isNotEmpty) ...[
             const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: Colors.red.withValues(alpha: isDark ? 0.14 : 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: Colors.red.withValues(alpha: 0.35),
-                ),
-              ),
-              child: Text(
-                'سبب الرفض: ${post.rejectionReason}',
-                style: GoogleFonts.cairo(
-                  fontSize: 11.5,
-                  color: isDark ? Colors.red.shade200 : Colors.red.shade800,
-                ),
-              ),
+            Builder(
+              builder: (_) {
+                final isNeedsEdit = post.status == CommunityPostStatus.needsEdit;
+                final noteColor = isNeedsEdit ? Colors.amber : Colors.red;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: noteColor.withValues(alpha: isDark ? 0.14 : 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: noteColor.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    isNeedsEdit
+                        ? 'تعديل مطلوب من الإدارة: ${post.rejectionReason}'
+                        : 'سبب الرفض: ${post.rejectionReason}',
+                    style: GoogleFonts.cairo(
+                      fontSize: 11.5,
+                      color: isDark
+                          ? (isNeedsEdit ? _goldLight : Colors.red.shade200)
+                          : (isNeedsEdit
+                              ? const Color(0xFF92400E)
+                              : Colors.red.shade800),
+                    ),
+                  ),
+                );
+              },
             ),
           ],
           SizedBox(height: isPinned ? 8 : 12),
@@ -548,6 +561,10 @@ class CommunityPostCard extends StatelessWidget {
       CommunityPostStatus.rejected => (
           'مرفوض',
           Colors.red.shade400,
+        ),
+      CommunityPostStatus.needsEdit => (
+          'مطلوب تعديل ✏️',
+          Colors.amber.shade600,
         ),
       CommunityPostStatus.pending => (
           'قيد المراجعة',

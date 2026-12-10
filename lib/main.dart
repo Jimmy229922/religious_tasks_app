@@ -6,6 +6,7 @@ import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
 import 'package:hijri/hijri_calendar.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
@@ -20,6 +21,8 @@ import 'features/tasbeeh/providers/tasbeeh_view_model.dart';
 import 'features/tasks/providers/tasks_view_model.dart';
 import 'features/radio/providers/radio_view_model.dart';
 import 'features/community/providers/community_view_model.dart';
+import 'features/notifications_center/providers/notifications_center_view_model.dart';
+import 'shared/widgets/athkar_bubble_overlay.dart';
 import 'shared/widgets/dhikr_overlay.dart';
 import 'shared/widgets/radio_overlay.dart';
 import 'shared/services/audio/radio_service.dart';
@@ -32,20 +35,87 @@ import 'package:religious_tasks_app/features/quran/services/khatmah_planner_serv
 void overlayMain() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
-    MaterialApp(
+    const MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: StreamBuilder(
-        stream: FlutterOverlayWindow.overlayListener,
-        builder: (context, snapshot) {
-          final data = snapshot.data;
-          if (data == "RADIO_MODE") {
-            return const RadioOverlay();
-          }
-          return const DhikrOverlay();
-        },
-      ),
+      home: _OverlayRoot(),
     ),
   );
+}
+
+class _OverlayRoot extends StatefulWidget {
+  const _OverlayRoot();
+
+  @override
+  State<_OverlayRoot> createState() => _OverlayRootState();
+}
+
+class _OverlayRootState extends State<_OverlayRoot>
+    with WidgetsBindingObserver {
+  String? _mode;
+  String? _dhikrText;
+  StreamSubscription<dynamic>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadInitialMode();
+    try {
+      _sub = FlutterOverlayWindow.overlayListener.listen((data) {
+        if (mounted && data is String) {
+          setState(() {
+            if (data == 'RADIO_MODE' ||
+                data == 'ATHKAR_MORNING' ||
+                data == 'ATHKAR_EVENING') {
+              _mode = data;
+            } else {
+              _mode = 'DHIKR';
+              _dhikrText = data;
+            }
+          });
+        }
+      });
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadInitialMode(overrideExisting: true);
+    }
+  }
+
+  Future<void> _loadInitialMode({bool overrideExisting = false}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final saved = prefs.getString('active_overlay_mode_v1');
+      if (mounted && saved != null && (overrideExisting || _mode == null)) {
+        if (_mode != saved) {
+          setState(() => _mode = saved);
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = _mode;
+    if (mode == 'RADIO_MODE') {
+      return const RadioOverlay();
+    }
+    if (mode == 'ATHKAR_MORNING' || mode == 'ATHKAR_EVENING') {
+      return AthkarBubbleOverlay(initialMode: mode!);
+    }
+    return DhikrOverlay(initialText: _dhikrText);
+  }
 }
 
 void main() async {
@@ -84,6 +154,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => TasbeehViewModel()),
         ChangeNotifierProvider(create: (_) => RadioViewModel()),
         ChangeNotifierProvider(create: (_) => CommunityViewModel()),
+        ChangeNotifierProvider(create: (_) => NotificationsCenterViewModel()),
         ChangeNotifierProvider(create: (_) => UpdateViewModel()),
       ],
       child: ReligiousApp(

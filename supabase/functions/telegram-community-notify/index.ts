@@ -1,4 +1,114 @@
 const TELEGRAM_API = 'https://api.telegram.org/bot';
+let commandsSynced = false;
+
+const BOT_COMMANDS = [
+  { command: 'notify', description: '📢 إرسال إشعار عام أو تفاعلي للتطبيق' },
+  { command: 'manage', description: '🛠️ إدارة وإخفاء الإشعارات النشطة (عامة وخاصة)' },
+  { command: 'stats', description: '📊 عرض إحصائيات التفاعل وسورة الكهف' },
+  { command: 'help', description: '🤖 عرض تفاصيل وأوامر البوت' },
+];
+
+async function buildManagePanelPayload(): Promise<{
+  text: string;
+  inlineKeyboard: Array<Array<Record<string, string>>>;
+}> {
+  const res = await supabaseRest(
+    'app_notifications?order=created_at.desc&limit=8&select=id,title,kind,target_user_id,is_active,response_status,clicks_count',
+  );
+  const items = res.ok
+    ? ((await res.json()) as Array<Record<string, unknown>>)
+    : [];
+
+  if (items.length === 0) {
+    return {
+      text: '🛠️ <b>إدارة الإشعارات</b>\n\nلا توجد إشعارات مسجلة حالياً.',
+      inlineKeyboard: [],
+    };
+  }
+
+  const lines: string[] = [
+    '🛠️ <b>إدارة الإشعارات (العامة والخاصة)</b>',
+    'اضغط على أي إشعار بالأسفل لإخفائه من التطبيق أو إعادة إظهاره:',
+    '',
+  ];
+  const keyboard: Array<Array<Record<string, string>>> = [];
+
+  items.forEach((item, idx) => {
+    const id = String(item.id ?? '');
+    const titleRaw = String(item.title ?? 'إشعار').trim();
+    const shortTitle =
+      titleRaw.length > 28 ? `${titleRaw.slice(0, 28)}...` : titleRaw;
+    const isActive = item.is_active === true;
+    const isPrivate = item.target_user_id != null;
+    const kindIcon = item.kind === 'community_edit_request'
+      ? '✏️ خاص'
+      : (isPrivate ? '👤 خاص' : '📢 عام');
+    const stateIcon = isActive ? 'ظاهر ✅' : 'مخفي 🚫';
+    const clicks = Number(item.clicks_count ?? 0);
+
+    lines.push(
+      `${idx + 1}. <b>${escapeHtml(shortTitle)}</b> (${kindIcon} • ${stateIcon} • 👆 ${clicks})`,
+    );
+
+    const nextActive = isActive ? '0' : '1';
+    const btnLabel = isActive
+      ? `🗑️ إخفاء ${idx + 1}: ${shortTitle}`
+      : `↩️ إظهار ${idx + 1}: ${shortTitle}`;
+    keyboard.push([
+      {
+        text: btnLabel,
+        callback_data: `mgr_toggle:${id}:${nextActive}`,
+      },
+    ]);
+  });
+
+  keyboard.push([{ text: '🔄 تحديث القائمة', callback_data: 'mgr_refresh:1' }]);
+
+  return {
+    text: lines.join('\n'),
+    inlineKeyboard: keyboard,
+  };
+}
+
+async function ensureTelegramCommands(
+  botToken: string,
+  allowedChatId: string,
+  force = false,
+): Promise<void> {
+  if (commandsSynced && !force) return;
+  try {
+    const parsedChatId = Number(allowedChatId);
+    const res = await fetch(`${TELEGRAM_API}${botToken}/setMyCommands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commands: BOT_COMMANDS,
+        scope: {
+          type: 'chat',
+          chat_id: Number.isNaN(parsedChatId) ? allowedChatId : parsedChatId,
+        },
+      }),
+    });
+    if (res.ok) {
+      commandsSynced = true;
+    }
+  } catch (_) {}
+}
+
+const ROUTE_LABELS: Record<string, string> = {
+  none: 'إشعار عام بدون فتح صفحة',
+  friday_sunan: 'يوم الجمعة وسننها',
+  surah_kahf: 'سورة الكهف',
+  quran: 'القرآن الكريم',
+  tasbeeh: 'التسبيح الإلكتروني',
+  community: 'خواطر الخير',
+  adhkar_morning: 'أذكار الصباح',
+  adhkar_evening: 'أذكار المساء',
+  radio: 'راديو القرآن الكريم',
+  happiness_jar: 'برطمان السعادة',
+  qibla: 'اتجاه القبلة',
+  statistics: 'الإحصائيات',
+};
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -73,6 +183,8 @@ async function handleDatabaseWebhook(
       });
     }
 
+    const isRevised =
+      eventType === 'UPDATE' && String(oldRecord.status ?? '') === 'needs_edit';
     const postId = String(record.id ?? '');
     const authorName = escapeHtml(record.author_name || 'مستخدم');
     const content = escapeHtml(record.content || '');
@@ -83,8 +195,12 @@ async function handleDatabaseWebhook(
         : categoryRaw === 'ayah'
           ? '📖 تدبّر آية'
           : '🕊️ خاطرة طيبة';
+    const headerLine = isRevised
+      ? '✏️ <b>خاطرة معدّلة بانتظار المراجعة</b>'
+      : '🕊️ <b>خاطرة جديدة بانتظار المراجعة</b>';
+
     const messageText = [
-      '🕊️ <b>خاطرة جديدة بانتظار المراجعة</b>',
+      headerLine,
       '',
       `🏷️ <b>التصنيف:</b> ${categoryLabel}`,
       `👤 <b>الكاتب:</b> ${authorName}`,
@@ -103,6 +219,9 @@ async function handleDatabaseWebhook(
           [
             { text: '✅ موافقة ونشر', callback_data: `approve:${postId}` },
             { text: '❌ رفض', callback_data: `reject:${postId}` },
+          ],
+          [
+            { text: '✏️ طلب تعديل من الكاتب', callback_data: `request_edit:${postId}` },
           ],
         ],
       },
@@ -182,11 +301,366 @@ async function handleDatabaseWebhook(
   });
 }
 
+async function handleTelegramMessage(
+  message: Record<string, unknown>,
+  botToken: string,
+  allowedChatId: string,
+): Promise<Response> {
+  const from = (message.from ?? {}) as Record<string, unknown>;
+  const chat = (message.chat ?? {}) as Record<string, unknown>;
+  if (
+    String(from.id ?? '') !== allowedChatId ||
+    String(chat.id ?? '') !== allowedChatId
+  ) {
+    return new Response(JSON.stringify({ ok: false }), { status: 403 });
+  }
+
+  const text = String(message.text ?? '').trim();
+  const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
+  const replyTo = (message.reply_to_message ?? null) as Record<string, unknown> | null;
+  const replyText = String(replyTo?.text ?? '');
+
+  await ensureTelegramCommands(
+    botToken,
+    allowedChatId,
+    cmd === '/help' || cmd === '/start' || text === '/',
+  );
+
+  if (cmd === '/notify' || cmd === '/broadcast' || cmd === '/اشعار') {
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: '📢 <b>إرسال إشعار جديد للتطبيق</b>\nاختر الصفحة التي سيفتحها الإشعار عند الضغط عليه:',
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '📢 إشعار عام بدون صفحة', callback_data: 'notif_route:none' }],
+          [
+            { text: '🕌 يوم الجمعة', callback_data: 'notif_route:friday_sunan' },
+            { text: '📖 سورة الكهف', callback_data: 'notif_route:surah_kahf' },
+          ],
+          [
+            { text: '📕 القرآن الكريم', callback_data: 'notif_route:quran' },
+            { text: '📿 التسبيح', callback_data: 'notif_route:tasbeeh' },
+          ],
+          [
+            { text: '🕊️ خواطر الخير', callback_data: 'notif_route:community' },
+            { text: '🎁 برطمان السعادة', callback_data: 'notif_route:happiness_jar' },
+          ],
+          [
+            { text: '🌅 أذكار الصباح', callback_data: 'notif_route:adhkar_morning' },
+            { text: '🌇 أذكار المساء', callback_data: 'notif_route:adhkar_evening' },
+          ],
+          [
+            { text: '📻 راديو القرآن', callback_data: 'notif_route:radio' },
+            { text: '🧭 اتجاه القبلة', callback_data: 'notif_route:qibla' },
+          ],
+        ],
+      },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/help' || cmd === '/start' || text === '/') {
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: [
+        '🤖 <b>أوامر بوت رفيق المسلم</b>',
+        '',
+        '• /notify — إرسال إشعار عام أو تفاعلي لكل المستخدمين',
+        '• /manage — إدارة وإخفاء الإشعارات العامة والخاصة',
+        '• /stats — عرض تفاعل وعدد من فتحوا الإشعارات أو أتمّوا سورة الكهف',
+        '• /help — عرض قائمة الأوامر والتفاصيل',
+        '• أزرار المراجعة على الخواطر: موافقة / رفض / طلب تعديل من الكاتب',
+      ].join('\n'),
+      parse_mode: 'HTML',
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/manage' || cmd === '/ادارة') {
+    const panel = await buildManagePanelPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: panel.inlineKeyboard.length > 0
+        ? { inline_keyboard: panel.inlineKeyboard }
+        : undefined,
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/stats' || cmd === '/احصائيات') {
+    const statsRes = await supabaseRest(
+      'app_notifications?is_active=eq.true&kind=neq.community_edit_request&order=created_at.desc&limit=5&select=id,title,clicks_count,completions_count,action_target',
+    );
+    const items = statsRes.ok
+      ? ((await statsRes.json()) as Array<Record<string, unknown>>)
+      : [];
+    if (items.length === 0) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '📊 لا توجد إشعارات نشطة حالياً.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const lines: string[] = ['📊 <b>إحصائيات آخر الإشعارات النشطة</b>', ''];
+    for (const item of items) {
+      const title = escapeHtml(item.title ?? 'إشعار');
+      const clicks = Number(item.clicks_count ?? 0);
+      const completions = Number(item.completions_count ?? 0);
+      const target = String(item.action_target ?? '');
+      const hasKahf =
+        target === 'surah_kahf' || target === 'friday_sunan' || completions > 0;
+      lines.push(`• <b>${title}</b>`);
+      lines.push(
+        `  👆 فتحوا الإشعار: <b>${clicks}</b>${hasKahf ? ` | 📖 أتمّوا الكهف: <b>${completions}</b>` : ''}`,
+      );
+      lines.push('');
+    }
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: lines.join('\n'),
+      parse_mode: 'HTML',
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const editMatch = replyText.match(/#edit_post:([0-9a-fA-F-]+):(\d+)/);
+  if (editMatch) {
+    const postId = editMatch[1];
+    const origMsgId = Number(editMatch[2]);
+    if (text.length < 2 || text.length > 500) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ يرجى كتابة ملاحظة التعديل بين حرفين و ٥٠٠ حرف.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    const postRes = await supabaseRest(
+      `community_posts?id=eq.${encodeURIComponent(postId)}&deleted_at=is.null&select=id,author_id,author_name,content,status&limit=1`,
+    );
+    const rows = postRes.ok
+      ? ((await postRes.json()) as Array<Record<string, unknown>>)
+      : [];
+    if (rows.length === 0) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ تعذر العثور على الخاطرة أو تم حذفها بالفعل.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    const post = rows[0];
+    const updateRes = await supabaseRest(
+      `community_posts?id=eq.${encodeURIComponent(postId)}&deleted_at=is.null`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          status: 'needs_edit',
+          rejection_reason: text,
+        }),
+      },
+    );
+
+    if (!updateRes.ok) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '❌ تعذر تحديث حالة الخاطرة في Supabase.',
+      });
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+
+    const notifRes = await supabaseRest('app_notifications', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        title: 'مطلوب تعديل على خاطرتك ✏️',
+        body: text,
+        kind: 'community_edit_request',
+        target_user_id: post.author_id,
+        action_type: 'community_edit',
+        action_target: 'community',
+        action_label: 'مراجعة التعديل',
+        related_post_id: post.id,
+        post_original_content: post.content,
+        edit_note: text,
+        response_status: 'pending',
+        is_active: true,
+      }),
+    });
+
+    if (!notifRes.ok) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '❌ تم تحديث البوست لكن تعذر إنشاء إشعار للمستخدم في app_notifications.',
+      });
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+
+    const notifRows = (await notifRes.json()) as Array<Record<string, unknown>>;
+    const createdNotifId = String(notifRows[0]?.id ?? '');
+
+    if (origMsgId > 0) {
+      await callTelegram(botToken, 'editMessageReplyMarkup', {
+        chat_id: allowedChatId,
+        message_id: origMsgId,
+        reply_markup: { inline_keyboard: [] },
+      });
+    }
+
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: `✏️ تم إرسال طلب التعديل للكاتب <b>${escapeHtml(post.author_name || 'مستخدم')}</b>:\n«${escapeHtml(text)}»\n\nسيصلك هنا تلقائياً للمراجعة إذا قام بتعديله وإرساله مجدداً.`,
+      parse_mode: 'HTML',
+      reply_markup: createdNotifId
+        ? {
+            inline_keyboard: [
+              [
+                {
+                  text: '🗑️ إخفاء الإشعار عن العميل',
+                  callback_data: `deactivate_notif:${createdNotifId}`,
+                },
+              ],
+            ],
+          }
+        : undefined,
+    });
+
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const composeMatch = replyText.match(/#notif_compose:([a-z_]+)/);
+  if (composeMatch) {
+    const route = composeMatch[1];
+    const rawLines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+
+    if (rawLines.length === 0) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ يرجى كتابة نص الإشعار.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    let targetUserId: string | null = null;
+    if (/^uid:[0-9a-fA-F-]+$/i.test(rawLines[0])) {
+      targetUserId = rawLines.shift()!.slice(4).trim();
+    }
+
+    if (rawLines.length === 0) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ يرجى كتابة عنوان ونص الإشعار بعد السطر المحدد للمستخدم.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+
+    const title = rawLines.length >= 2
+      ? rawLines[0].slice(0, 120)
+      : 'إشعار من إدارة رفيق المسلم';
+    const bodyText = (rawLines.length >= 2 ? rawLines.slice(1).join('\n') : rawLines[0]).slice(0, 1200);
+    const isInteractive = route !== 'none';
+    const routeLabel = ROUTE_LABELS[route] ?? route;
+
+    const expiresAt = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
+
+    const createRes = await supabaseRest('app_notifications', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        title,
+        body: bodyText,
+        kind: isInteractive ? 'interactive' : 'announcement',
+        target_user_id: targetUserId,
+        action_type: isInteractive ? 'open_route' : 'none',
+        action_target: isInteractive ? route : null,
+        action_label: isInteractive ? `فتح ${routeLabel}` : null,
+        response_status: 'none',
+        is_active: true,
+        expires_at: expiresAt,
+      }),
+    });
+
+    if (!createRes.ok) {
+      const errText = await createRes.text();
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: `❌ تعذر نشر الإشعار:\n<code>${escapeHtml(errText)}</code>`,
+        parse_mode: 'HTML',
+      });
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+
+    const insertedRows = (await createRes.json()) as Array<Record<string, unknown>>;
+    const createdId = String(insertedRows[0]?.id ?? '');
+
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: [
+        '✅ <b>تم نشر الإشعار بنجاح!</b>',
+        `📌 <b>العنوان:</b> ${escapeHtml(title)}`,
+        `📝 <b>النص:</b> ${escapeHtml(bodyText)}`,
+        `🔗 <b>الوجهة:</b> ${escapeHtml(routeLabel)}`,
+        `👥 <b>الفئة:</b> ${targetUserId ? `مستخدم محدد (<code>${escapeHtml(targetUserId)}</code>)` : 'جميع المستخدمين'}`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: createdId
+        ? {
+            inline_keyboard: [
+              [
+                {
+                  text: '📊 عرض الإحصائيات',
+                  callback_data: `notif_stats:${createdId}`,
+                },
+                {
+                  text: '🗑️ إيقاف وحذف',
+                  callback_data: `deactivate_notif:${createdId}`,
+                },
+              ],
+            ],
+          }
+        : undefined,
+    });
+
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 async function handleTelegramCallback(
   update: Record<string, unknown>,
   botToken: string,
   allowedChatId: string,
 ): Promise<Response> {
+  if (!update.callback_query && update.message) {
+    return handleTelegramMessage(
+      update.message as Record<string, unknown>,
+      botToken,
+      allowedChatId,
+    );
+  }
+
   const callback = update.callback_query as Record<string, unknown> | undefined;
   if (!callback) {
     return new Response(JSON.stringify({ ok: true }), {
@@ -227,16 +701,185 @@ async function handleTelegramCallback(
   }
 
   const action = rawData.slice(0, sepIndex);
-  const postId = rawData.slice(sepIndex + 1);
+  const targetId = rawData.slice(sepIndex + 1);
   const messageId = message.message_id;
   const originalText = String(message.text ?? '');
 
+  if (action === 'request_edit') {
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'اكتب التعديل المطلوب في الرد القادم ✏️',
+    });
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: [
+        '✏️ <b>إرسال طلب تعديل لصاحب الخاطرة</b>',
+        'اكتب الآن ملاحظة التعديل أو الكلام الذي تريد إرساله للمستخدم في ردك على هذه الرسالة:',
+        '',
+        `#edit_post:${targetId}:${messageId ?? 0}`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: 'اكتب التعديل المطلوب للكاتب...',
+      },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'notif_route') {
+    const routeLabel = ROUTE_LABELS[targetId] ?? targetId;
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: `تم اختيار: ${routeLabel}`,
+    });
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: [
+        '📢 <b>إنشاء إشعار جديد</b>',
+        `🔗 <b>الوجهة:</b> ${escapeHtml(routeLabel)}`,
+        '',
+        'اكتب الإشعار في الرد على هذه الرسالة:',
+        '• السطر الأول: العنوان',
+        '• باقي السطور: نص الإشعار',
+        '(اختياري: لو لمستخدم محدد ابدأ بأول سطر: <code>uid:USER_UUID</code>)',
+        '',
+        `#notif_compose:${targetId}`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: 'العنوان في سطر ثم نص الإشعار...',
+      },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'notif_stats') {
+    const res = await supabaseRest(
+      `app_notifications?id=eq.${encodeURIComponent(targetId)}&select=title,clicks_count,completions_count,action_target,is_active&limit=1`,
+    );
+    const rows = res.ok
+      ? ((await res.json()) as Array<Record<string, unknown>>)
+      : [];
+    if (rows.length === 0) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'لم يتم العثور على هذا الإشعار.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const row = rows[0];
+    const clicks = Number(row.clicks_count ?? 0);
+    const completions = Number(row.completions_count ?? 0);
+    const target = String(row.action_target ?? '');
+    const isKahf =
+      target === 'surah_kahf' || target === 'friday_sunan' || completions > 0;
+    const statsLine = isKahf
+      ? `📊 <b>الإحصائيات:</b> فتحوا الإشعار: ${clicks} • أتمّوا الكهف: ${completions}`
+      : `📊 <b>الإحصائيات:</b> فتحوا الإشعار: ${clicks}`;
+    const baseText = originalText.replace(/\n\n📊 الإحصائيات:.*$/s, '');
+
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: isKahf
+        ? `فتحوا الإشعار: ${clicks} | أتمّوا الكهف: ${completions}`
+        : `فتحوا الإشعار: ${clicks}`,
+    });
+
+    if (messageId != null) {
+      await callTelegram(botToken, 'editMessageText', {
+        chat_id: allowedChatId,
+        message_id: messageId,
+        text: `${escapeHtml(baseText)}\n\n${statsLine}`,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: '🔄 تحديث الإحصائيات',
+                callback_data: `notif_stats:${targetId}`,
+              },
+              {
+                text: '🗑️ إيقاف وحذف',
+                callback_data: `deactivate_notif:${targetId}`,
+              },
+            ],
+          ],
+        },
+      });
+    }
+
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'mgr_toggle' || action === 'mgr_refresh') {
+    if (action === 'mgr_toggle') {
+      const lastColon = targetId.lastIndexOf(':');
+      const notifId = lastColon > 0 ? targetId.slice(0, lastColon) : targetId;
+      const nextActive = lastColon > 0 ? targetId.slice(lastColon + 1) === '1' : false;
+      const res = await supabaseRest(
+        `app_notifications?id=eq.${encodeURIComponent(notifId)}`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ is_active: nextActive }),
+        },
+      );
+      if (!res.ok) {
+        await callTelegram(botToken, 'answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: 'تعذر تحديث حالة الإشعار.',
+          show_alert: true,
+        });
+        return new Response(JSON.stringify({ ok: false }), { status: 500 });
+      }
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: nextActive
+          ? 'تمت إعادة إظهار الإشعار ✅'
+          : 'تم إخفاء الإشعار من التطبيق 🗑️',
+      });
+    } else {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'تم تحديث القائمة 🔄',
+      });
+    }
+
+    if (messageId != null) {
+      const panel = await buildManagePanelPayload();
+      await callTelegram(botToken, 'editMessageText', {
+        chat_id: allowedChatId,
+        message_id: messageId,
+        text: panel.text,
+        parse_mode: 'HTML',
+        reply_markup: panel.inlineKeyboard.length > 0
+          ? { inline_keyboard: panel.inlineKeyboard }
+          : { inline_keyboard: [] },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   let answerText = 'تم التنفيذ';
   let statusBanner = '';
+  let nextInlineKeyboard: Array<Array<Record<string, string>>> = [];
 
   if (action === 'approve') {
     const res = await supabaseRest(
-      `community_posts?id=eq.${encodeURIComponent(postId)}&deleted_at=is.null`,
+      `community_posts?id=eq.${encodeURIComponent(targetId)}&deleted_at=is.null`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -255,7 +898,7 @@ async function handleTelegramCallback(
     statusBanner = '✅ <b>القرار: تمت الموافقة والنشر</b>';
   } else if (action === 'reject') {
     const res = await supabaseRest(
-      `community_posts?id=eq.${encodeURIComponent(postId)}&deleted_at=is.null`,
+      `community_posts?id=eq.${encodeURIComponent(targetId)}&deleted_at=is.null`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -277,7 +920,7 @@ async function handleTelegramCallback(
     statusBanner = '❌ <b>القرار: تم الرفض</b>';
   } else if (action === 'delete_reported') {
     const res = await supabaseRest(
-      `community_posts?id=eq.${encodeURIComponent(postId)}&deleted_at=is.null`,
+      `community_posts?id=eq.${encodeURIComponent(targetId)}&deleted_at=is.null`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -301,6 +944,60 @@ async function handleTelegramCallback(
   } else if (action === 'dismiss_report') {
     answerText = 'تم تجاهل البلاغ وإبقاء المنشور ✅';
     statusBanner = '✅ <b>القرار: تم إبقاء المنشور وتجاهل البلاغ</b>';
+  } else if (action === 'deactivate_notif') {
+    const res = await supabaseRest(
+      `app_notifications?id=eq.${encodeURIComponent(targetId)}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ is_active: false }),
+      },
+    );
+    if (!res.ok) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'تعذر حذف الإشعار.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+    answerText = 'تم إخفاء وحذف الإشعار من التطبيق 🗑️';
+    statusBanner = '🗑️ <b>تم إيقاف هذا الإشعار وإخفاؤه من التطبيق</b>';
+    nextInlineKeyboard = [
+      [
+        {
+          text: '↩️ إعادة إظهار الإشعار',
+          callback_data: `reactivate_notif:${targetId}`,
+        },
+      ],
+    ];
+  } else if (action === 'reactivate_notif') {
+    const res = await supabaseRest(
+      `app_notifications?id=eq.${encodeURIComponent(targetId)}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ is_active: true }),
+      },
+    );
+    if (!res.ok) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'تعذر إعادة إظهار الإشعار.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+    answerText = 'تمت إعادة إظهار الإشعار ✅';
+    statusBanner = '✅ <b>تمت إعادة إظهار الإشعار في التطبيق</b>';
+    nextInlineKeyboard = [
+      [
+        {
+          text: '🗑️ إخفاء الإشعار من التطبيق',
+          callback_data: `deactivate_notif:${targetId}`,
+        },
+      ],
+    ];
   }
 
   await callTelegram(botToken, 'answerCallbackQuery', {
@@ -309,12 +1006,15 @@ async function handleTelegramCallback(
   });
 
   if (messageId != null && statusBanner.length > 0) {
+    const cleanedOriginal = originalText
+      .replace(/\n\n🗑️ تم إيقاف هذا الإشعار وإخفاؤه من التطبيق$/s, '')
+      .replace(/\n\n✅ تمت إعادة إظهار الإشعار في التطبيق$/s, '');
     await callTelegram(botToken, 'editMessageText', {
       chat_id: allowedChatId,
       message_id: messageId,
-      text: `${escapeHtml(originalText)}\n\n${statusBanner}`,
+      text: `${escapeHtml(cleanedOriginal)}\n\n${statusBanner}`,
       parse_mode: 'HTML',
-      reply_markup: { inline_keyboard: [] },
+      reply_markup: { inline_keyboard: nextInlineKeyboard },
     });
   }
 

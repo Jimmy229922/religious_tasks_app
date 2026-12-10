@@ -30,6 +30,7 @@ import '../../athkar/screens/prophet_prayers_screen.dart';
 import '../../athkar/screens/qiyam_layl_screen.dart';
 import '../../athkar/screens/surah_kahf_screen.dart';
 import '../../community/providers/community_view_model.dart';
+import '../../notifications_center/providers/notifications_center_view_model.dart';
 import '../../community/screens/community_posts_screen.dart';
 import '../../happiness_jar/screens/happiness_jar_screen.dart';
 import '../../prayers/screens/prayer_details_screen.dart';
@@ -105,6 +106,14 @@ class _TasksScreenState extends State<TasksScreen>
           Provider.of<CommunityViewModel>(context, listen: false);
       communityVm.setTabVisible(_currentTabIndexNotifier.value == 3);
       unawaited(communityVm.refreshFeedIfStale());
+    } catch (_) {}
+    try {
+      final prayerTimes =
+          Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+      unawaited(
+        Provider.of<NotificationsCenterViewModel>(context, listen: false)
+            .refreshNotifications(prayerTimes: prayerTimes),
+      );
     } catch (_) {}
   }
 
@@ -242,6 +251,10 @@ class _TasksScreenState extends State<TasksScreen>
       if (mounted) {
         await vm.syncHomeWidgetsNow();
       }
+    } else if (target == 'athkar_morning') {
+      _openAthkarDetailsAndSync(context, vm, kAthkarMorning, true, false);
+    } else if (target == 'athkar_evening') {
+      _openAthkarDetailsAndSync(context, vm, kAthkarEvening, false, false);
     } else if (target == 'athkar') {
       final isMorning = AthkarTimeHelper.isMorningWindow(DateTime.now());
       final title = isMorning ? kAthkarMorning : kAthkarEvening;
@@ -272,6 +285,14 @@ class _TasksScreenState extends State<TasksScreen>
       try {
         Provider.of<CommunityViewModel>(context, listen: false)
             .refreshFeedIfStale();
+      } catch (_) {}
+      try {
+        final prayerTimes =
+            Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+        unawaited(
+          Provider.of<NotificationsCenterViewModel>(context, listen: false)
+              .refreshNotifications(prayerTimes: prayerTimes),
+        );
       } catch (_) {}
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -857,6 +878,7 @@ class _TasksScreenState extends State<TasksScreen>
                         themeProvider: widget.themeProvider,
                         isDark: isDark,
                         onOpenServicesTab: () => _switchToTab(2),
+                        onSwitchTab: _switchToTab,
                         onOpenPrayerDetails: (task) {
                           final idx = vm.tasks.indexOf(task);
                           if (idx != -1) {

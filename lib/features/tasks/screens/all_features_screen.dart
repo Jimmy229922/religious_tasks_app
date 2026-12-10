@@ -7,10 +7,10 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/calendar_explorer_dialog.dart';
 import 'package:religious_tasks_app/features/athkar/screens/custom_athkar_manager_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/duaa_safar_screen.dart';
+import 'package:religious_tasks_app/features/athkar/screens/friday_sunan_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/halqat_dhikr_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/prophet_prayers_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/qiyam_layl_screen.dart';
-import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/various_athkar_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/mosques/screens/nearby_mosques_screen.dart';
@@ -118,12 +118,15 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
                 context, MaterialPageRoute(builder: (_) => const HalqatDhikrScreen())),
           ),
           AppFeatureItem(
-            title: "سورة الكهف",
-            description: "قراءة سورة الكهف يوم الجمعة وتدبرها كاملة",
+            title: "يوم الجمعة",
+            description: "سنن وفضائل يوم الجمعة وقراءة سورة الكهف واستماعها",
             icon: Icons.auto_stories_rounded,
             color: const Color(0xFF2E7D32),
+            badge: DateTime.now().weekday == DateTime.friday ? "اليوم" : null,
             onTap: () => Navigator.push(
-                context, MaterialPageRoute(builder: (_) => const SurahKahfScreen())),
+              context,
+              MaterialPageRoute(builder: (_) => const FridaySunanScreen()),
+            ),
           ),
           AppFeatureItem(
             title: "قيام الليل",

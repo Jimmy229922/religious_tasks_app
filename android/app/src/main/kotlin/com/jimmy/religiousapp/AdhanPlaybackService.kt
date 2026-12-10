@@ -23,6 +23,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.util.concurrent.Executors
 
 @Suppress("NewApi")
 class AdhanPlaybackService : Service() {
@@ -33,6 +34,11 @@ class AdhanPlaybackService : Service() {
     private var activeAdhanKey: String = "fajr"
     private var activeAdhanName: String = "الصلاة"
     private val fadeHandler = Handler(Looper.getMainLooper())
+    private val audioPrepExecutor = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var playbackRequestToken: Int = 0
+    @Volatile
+    private var isInForeground: Boolean = false
     private var salawatFadeRunnable: Runnable? = null
     private lateinit var audioManager: AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -77,7 +83,30 @@ class AdhanPlaybackService : Service() {
         ensureChannels(this)
     }
 
+    private fun ensureForegroundStarted(prayerName: String, prayerKey: String): Boolean {
+        return try {
+            startForeground(
+                FOREGROUND_NOTIFICATION_ID,
+                buildPlayingNotification(this, prayerName, prayerKey)
+            )
+            isInForeground = true
+            true
+        } catch (e: Exception) {
+            isInForeground = false
+            Log.e("AdhanService", "startForeground failed: ${e.message}")
+            false
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prayerKey = intent?.getStringExtra(EXTRA_PRAYER_KEY) ?: "fajr"
+        val prayerName = intent?.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
+        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_IN_FOREGROUND, false) == true
+
+        if (startedAsForeground && !isInForeground) {
+            ensureForegroundStarted(prayerName, prayerKey)
+        }
+
         if (intent?.action == ACTION_STOP_ADHAN) {
             stopAll()
             stopForegroundAndRemove()
@@ -90,8 +119,6 @@ class AdhanPlaybackService : Service() {
             return START_NOT_STICKY
         }
 
-        val prayerKey = intent?.getStringExtra(EXTRA_PRAYER_KEY) ?: "fajr"
-        val prayerName = intent?.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
         val soundType = intent?.getIntExtra(EXTRA_SOUND_TYPE, 0) ?: 0 // 0: none, 1: short, 2: full, 99: salawat
         val moazzenId = intent?.getStringExtra(EXTRA_MOAZZEN_ID) ?: "default"
         val isSalawat = (soundType == 99 || prayerKey.lowercase() == "salawat")
@@ -105,12 +132,12 @@ class AdhanPlaybackService : Service() {
             return START_NOT_STICKY
         }
 
-        if (isSalawat && adhanPlayer?.isPlaying == true) {
-            // Keep active Adhan foreground notification intact, postpone Salawat until Adhan completes
-            startForeground(
-                FOREGROUND_NOTIFICATION_ID,
-                buildPlayingNotification(this, activeAdhanName, activeAdhanKey)
-            )
+        if (isSalawat && (isAdhanActive || adhanPlayer?.isPlaying == true)) {
+            if (!ensureForegroundStarted(activeAdhanName, activeAdhanKey)) {
+                postAlertNotification(this, activeAdhanKey, activeAdhanName, playSound = false)
+                stopSelf()
+                return START_NOT_STICKY
+            }
             salawatPendingAfterAdhan = true
             return START_NOT_STICKY
         }
@@ -120,10 +147,11 @@ class AdhanPlaybackService : Service() {
             activeAdhanName = prayerName
         }
 
-        startForeground(
-            FOREGROUND_NOTIFICATION_ID,
-            buildPlayingNotification(this, prayerName, prayerKey)
-        )
+        if (!ensureForegroundStarted(prayerName, prayerKey)) {
+            postAlertNotification(this, prayerKey, prayerName, playSound = true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         requestAudioFocus()
         registerVolumeReceiver()
@@ -181,6 +209,7 @@ class AdhanPlaybackService : Service() {
     }
 
     private fun stopForegroundAndRemove() {
+        isInForeground = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -193,6 +222,7 @@ class AdhanPlaybackService : Service() {
     }
 
     private fun stopAll() {
+        playbackRequestToken++
         cancelSalawatFadeIn()
         unregisterVolumeReceiver()
         salawatWasPausedForAdhan = false
@@ -261,6 +291,7 @@ class AdhanPlaybackService : Service() {
 
     override fun onDestroy() {
         stopAll()
+        audioPrepExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -346,16 +377,27 @@ class AdhanPlaybackService : Service() {
                 setOnErrorListener { player, _, _ ->
                     cancelSalawatFadeIn()
                     player.release()
-                    salawatPlayer = null
-                    isSalawatActive = false
-                    playSystemSalawatSound()
+                    if (salawatPlayer === player) {
+                        salawatPlayer = null
+                        isSalawatActive = false
+                        playSystemSalawatSound()
+                    }
                     true
                 }
-                prepare()
-                playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                setOnPreparedListener { player ->
+                    if (salawatPlayer !== player) {
+                        try {
+                            player.release()
+                        } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                    isSalawatActive = true
+                    player.start()
+                    startSalawatFadeIn(player)
+                }
                 isSalawatActive = true
-                start()
-                startSalawatFadeIn(this)
+                prepareAsync()
             }
         } catch (_: Exception) {
             isSalawatActive = false
@@ -393,16 +435,27 @@ class AdhanPlaybackService : Service() {
                 setOnErrorListener { player, _, _ ->
                     cancelSalawatFadeIn()
                     player.release()
-                    salawatPlayer = null
-                    isSalawatActive = false
-                    onSalawatAudioFinished()
+                    if (salawatPlayer === player) {
+                        salawatPlayer = null
+                        isSalawatActive = false
+                        onSalawatAudioFinished()
+                    }
                     true
                 }
-                prepare()
-                playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                setOnPreparedListener { player ->
+                    if (salawatPlayer !== player) {
+                        try {
+                            player.release()
+                        } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                    isSalawatActive = true
+                    player.start()
+                    startSalawatFadeIn(player)
+                }
                 isSalawatActive = true
-                start()
-                startSalawatFadeIn(this)
+                prepareAsync()
             }
         } catch (e: Exception) {
             isSalawatActive = false
@@ -464,32 +517,116 @@ class AdhanPlaybackService : Service() {
             return
         }
 
+        val downloadedFile = resolveDownloadedAdhanFile(prayerKey, moazzenId)
+        if (downloadedFile != null) {
+            try {
+                startAdhanMediaPlayer { player ->
+                    player.setDataSource(downloadedFile.absolutePath)
+                }
+            } catch (_: Exception) {
+                isAdhanActive = false
+                playBundledDefaultAdhan(prayerKey)
+            }
+            return
+        }
+
         val assetName = getAdhanAssetFileName(prayerKey, moazzenId)
         if (assetName == null) {
             playSystemAdhanSound()
             return
         }
 
+        playBundledOrFallbackAdhan(prayerKey, assetName)
+    }
+
+    private fun resolveDownloadedAdhanFile(prayerKey: String, moazzenId: String): File? {
+        if (moazzenId.isBlank() || moazzenId == "default" || moazzenId == "system") return null
+        val dir = File(filesDir, "adhan_audio")
+        if (!dir.exists()) return null
+        val isFajr = prayerKey.lowercase() == "fajr"
+        val candidates = if (isFajr) {
+            listOf("${moazzenId}_fajr.mp3", "${moazzenId}_unified.mp3")
+        } else {
+            listOf("${moazzenId}_others.mp3", "${moazzenId}_unified.mp3")
+        }
+        for (fileName in candidates) {
+            val file = File(dir, fileName)
+            if (file.exists() && file.length() > 20480L) {
+                return file
+            }
+        }
+        return null
+    }
+
+    private fun playBundledDefaultAdhan(prayerKey: String) {
+        val defaultName = if (prayerKey.lowercase() == "fajr") {
+            "default_fajr.mp3"
+        } else {
+            "default_others.mp3"
+        }
+        playBundledOrFallbackAdhan(prayerKey, defaultName)
+    }
+
+    private fun playBundledOrFallbackAdhan(prayerKey: String, assetName: String) {
+        val fallbackName = if (prayerKey.lowercase() == "fajr") {
+            "default_fajr.mp3"
+        } else {
+            "default_others.mp3"
+        }
         val assetPath = "adhan_audio/$assetName"
+        val fallbackAssetPath = "adhan_audio/$fallbackName"
+        val requestToken = ++playbackRequestToken
         try {
-            val descriptor = try {
+            val directDescriptor = try {
                 applicationContext.assets.openFd(assetPath)
             } catch (_: Exception) {
                 null
-            }
-            if (descriptor != null) {
-                startAdhanMediaPlayer { player ->
-                    player.setDataSource(
-                        descriptor.fileDescriptor,
-                        descriptor.startOffset,
-                        descriptor.length
-                    )
-                    descriptor.close()
+            } ?: if (assetPath != fallbackAssetPath) {
+                try {
+                    applicationContext.assets.openFd(fallbackAssetPath)
+                } catch (_: Exception) {
+                    null
                 }
             } else {
-                val cachedFile = resolveCachedAdhanFile(assetPath, assetName)
+                null
+            }
+
+            if (directDescriptor != null) {
                 startAdhanMediaPlayer { player ->
-                    player.setDataSource(cachedFile.absolutePath)
+                    player.setDataSource(
+                        directDescriptor.fileDescriptor,
+                        directDescriptor.startOffset,
+                        directDescriptor.length
+                    )
+                    directDescriptor.close()
+                }
+            } else {
+                isAdhanActive = true
+                audioPrepExecutor.execute {
+                    try {
+                        val cachedFile = try {
+                            resolveCachedAdhanFile(assetPath, assetName)
+                        } catch (_: Exception) {
+                            resolveCachedAdhanFile(fallbackAssetPath, fallbackName)
+                        }
+                        fadeHandler.post {
+                            if (requestToken != playbackRequestToken) return@post
+                            try {
+                                startAdhanMediaPlayer { player ->
+                                    player.setDataSource(cachedFile.absolutePath)
+                                }
+                            } catch (_: Exception) {
+                                isAdhanActive = false
+                                playSystemAdhanSound()
+                            }
+                        }
+                    } catch (_: Exception) {
+                        fadeHandler.post {
+                            if (requestToken != playbackRequestToken) return@post
+                            isAdhanActive = false
+                            playSystemAdhanSound()
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -516,16 +653,28 @@ class AdhanPlaybackService : Service() {
                 isAdhanActive = false
                 onAdhanAudioFinished()
             }
-            setOnErrorListener { _, _, _ ->
-                adhanPlayer = null
-                isAdhanActive = false
-                playSystemAdhanSound()
+            setOnErrorListener { player, _, _ ->
+                player.release()
+                if (adhanPlayer === player) {
+                    adhanPlayer = null
+                    isAdhanActive = false
+                    playSystemAdhanSound()
+                }
                 true
             }
-            prepare()
-            playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+            setOnPreparedListener { player ->
+                if (adhanPlayer !== player) {
+                    try {
+                        player.release()
+                    } catch (_: Exception) {}
+                    return@setOnPreparedListener
+                }
+                playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                isAdhanActive = true
+                player.start()
+            }
             isAdhanActive = true
-            start()
+            prepareAsync()
         }
     }
 
@@ -568,16 +717,28 @@ class AdhanPlaybackService : Service() {
                     isAdhanActive = false
                     onAdhanAudioFinished()
                 }
-                setOnErrorListener { _, _, _ ->
-                    adhanPlayer = null
-                    isAdhanActive = false
-                    onAdhanAudioFinished()
+                setOnErrorListener { player, _, _ ->
+                    player.release()
+                    if (adhanPlayer === player) {
+                        adhanPlayer = null
+                        isAdhanActive = false
+                        onAdhanAudioFinished()
+                    }
                     true
                 }
-                prepare()
-                playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                setOnPreparedListener { player ->
+                    if (adhanPlayer !== player) {
+                        try {
+                            player.release()
+                        } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                    isAdhanActive = true
+                    player.start()
+                }
                 isAdhanActive = true
-                start()
+                prepareAsync()
             }
         } catch (e: Exception) {
             isAdhanActive = false
@@ -616,11 +777,12 @@ class AdhanPlaybackService : Service() {
         } else if (salawatPendingAfterAdhan) {
             salawatPendingAfterAdhan = false
             Log.d("AdhanService", "Adhan completed, starting pending Salawat.")
-            startForeground(
-                FOREGROUND_NOTIFICATION_ID,
-                buildPlayingNotification(this, "الصلاة على النبي", "salawat")
-            )
-            playSalawat()
+            if (ensureForegroundStarted("الصلاة على النبي", "salawat")) {
+                playSalawat()
+            } else {
+                stopForegroundAndRemove()
+                stopSelf()
+            }
         } else {
             stopForegroundAndRemove()
             stopSelf()
@@ -630,14 +792,7 @@ class AdhanPlaybackService : Service() {
     private fun getAdhanAssetFileName(prayerKey: String, moazzenId: String): String? {
         if (moazzenId == "system") return null
         val isFajr = prayerKey.lowercase() == "fajr"
-        return when (moazzenId) {
-            "afasy" -> if (isFajr) "afasy_fajr.mp3" else "afasy_others.mp3"
-            "basit" -> if (isFajr) "basit_fajr.mp3" else "basit_others.mp3"
-            "minshawi" -> if (isFajr) "minshawi_fajr.mp3" else "minshawi_others.mp3"
-            "muaiqly" -> if (isFajr) "muaiqly_fajr.mp3" else "muaiqly_others.mp3"
-            "dosari" -> if (isFajr) "dosari_fajr.mp3" else "dosari_others.mp3"
-            else -> if (isFajr) "default_fajr.mp3" else "default_others.mp3"
-        }
+        return if (isFajr) "default_fajr.mp3" else "default_others.mp3"
     }
 
     companion object {
@@ -645,6 +800,7 @@ class AdhanPlaybackService : Service() {
         const val EXTRA_PRAYER_NAME = "prayer_name"
         const val EXTRA_SOUND_TYPE = "sound_type"
         const val EXTRA_MOAZZEN_ID = "moazzen_id"
+        const val EXTRA_STARTED_IN_FOREGROUND = "started_in_foreground"
         const val ACTION_STOP_ADHAN = "com.jimmy.religiousapp.STOP_ADHAN"
         const val ACTION_VOLUME_STOP = "com.jimmy.religiousapp.VOLUME_STOP"
         private const val CHANNEL_ID = "native_adhan_playback_v3"

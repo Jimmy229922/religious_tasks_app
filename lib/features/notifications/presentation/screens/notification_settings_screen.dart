@@ -151,32 +151,6 @@ class _NotificationSettingsScreenState
     });
   }
 
-  Future<void> _updateMorningReminder(bool value) async {
-    setState(() {
-      _preferences = _preferences.copyWith(
-        morningAthkarReminderEnabled: value,
-      );
-    });
-
-    await _preferencesService.setMorningAthkarReminderEnabled(value);
-    await _rescheduleRecurringNotifications(
-      successMessage: 'تم تحديث تذكير أذكار الصباح',
-    );
-  }
-
-  Future<void> _updateEveningReminder(bool value) async {
-    setState(() {
-      _preferences = _preferences.copyWith(
-        eveningAthkarReminderEnabled: value,
-      );
-    });
-
-    await _preferencesService.setEveningAthkarReminderEnabled(value);
-    await _rescheduleRecurringNotifications(
-      successMessage: 'تم تحديث تذكير أذكار المساء',
-    );
-  }
-
   Future<void> _updateHourlyDhikrEnabled(bool value) async {
     setState(() {
       _preferences = _preferences.copyWith(hourlyDhikrEnabled: value);
@@ -497,24 +471,6 @@ class _NotificationSettingsScreenState
                   _buildSectionHeader(
                     Icons.notifications_active_rounded,
                     'تذكيرات الأذكار والصلاة على النبي ﷺ',
-                  ),
-                  _buildReminderCard(
-                    isDark: isDark,
-                    icon: Icons.wb_sunny_rounded,
-                    accent: const Color(0xFFD97706),
-                    title: 'أذكار الصباح',
-                    subtitle: 'إشعار يومي ثابت في وقت الصباح',
-                    value: _preferences.morningAthkarReminderEnabled,
-                    onChanged: _updateMorningReminder,
-                  ),
-                  _buildReminderCard(
-                    isDark: isDark,
-                    icon: Icons.nights_stay_rounded,
-                    accent: const Color(0xFF6366F1),
-                    title: 'أذكار المساء',
-                    subtitle: 'إشعار يومي ثابت في وقت المساء',
-                    value: _preferences.eveningAthkarReminderEnabled,
-                    onChanged: _updateEveningReminder,
                   ),
                   _buildReminderCard(
                     isDark: isDark,
@@ -972,8 +928,8 @@ class _NotificationSettingsScreenState
                             showDialog(
                               context: context,
                               builder: (_) => const FullAdhanOverlayDialog(
-                                prayerName: "العَصْر",
-                                prayerKey: "asr",
+                                prayerName: "الفَجْر",
+                                prayerKey: "fajr",
                               ),
                             );
                           },

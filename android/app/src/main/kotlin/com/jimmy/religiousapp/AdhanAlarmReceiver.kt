@@ -25,15 +25,17 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
             return
         }
 
+        val isOreoOrHigher = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
         val serviceIntent = Intent(context, AdhanPlaybackService::class.java).apply {
             putExtra(AdhanPlaybackService.EXTRA_PRAYER_KEY, prayerKey)
             putExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME, prayerName)
             putExtra(AdhanPlaybackService.EXTRA_SOUND_TYPE, soundType)
             putExtra(AdhanPlaybackService.EXTRA_MOAZZEN_ID, moazzenId)
+            putExtra(AdhanPlaybackService.EXTRA_STARTED_IN_FOREGROUND, isOreoOrHigher)
         }
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (isOreoOrHigher) {
                 context.startForegroundService(serviceIntent)
             } else {
                 context.startService(serviceIntent)

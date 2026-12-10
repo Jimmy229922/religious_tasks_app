@@ -11,9 +11,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
@@ -32,24 +34,58 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.decorView.isForceDarkAllowed = false
         }
         extractWidgetTarget(intent)
+        deliverPendingWidgetTarget()
+    }
+
+    private fun deliverPendingWidgetTarget() {
+        val target = pendingWidgetTarget ?: return
+        mainHandler.postDelayed({
+            if (pendingWidgetTarget != target) return@postDelayed
+            methodChannel?.invokeMethod("openWidgetTarget", target, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    if (pendingWidgetTarget == target) {
+                        pendingWidgetTarget = null
+                    }
+                }
+
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {}
+
+                override fun notImplemented() {}
+            })
+        }, 700)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val target = intent.getStringExtra("widget_target")
+        val target = resolveWidgetTarget(intent)
         if (!target.isNullOrBlank()) {
             pendingWidgetTarget = target
             methodChannel?.invokeMethod("openWidgetTarget", target)
         }
     }
 
+    private fun resolveWidgetTarget(intent: Intent?): String? {
+        val explicit = intent?.getStringExtra("widget_target")
+        if (!explicit.isNullOrBlank()) return explicit
+        val data = intent?.data ?: return null
+        if (data.scheme == "rafiq" && data.host == "athkar") {
+            return when (data.path) {
+                "/morning" -> "athkar_morning"
+                "/evening" -> "athkar_evening"
+                else -> "athkar"
+            }
+        }
+        return null
+    }
+
     private fun extractWidgetTarget(intent: Intent?) {
-        val target = intent?.getStringExtra("widget_target")
+        val target = resolveWidgetTarget(intent)
         if (!target.isNullOrBlank()) {
             pendingWidgetTarget = target
         }
@@ -61,10 +97,12 @@ class MainActivity : AudioServiceActivity() {
                 event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
         ) {
             if (AdhanPlaybackService.shouldStopOnVolumeKey(this)) {
-                val intent = Intent(this, AdhanPlaybackService::class.java).apply {
-                    action = AdhanPlaybackService.ACTION_VOLUME_STOP
-                }
-                startService(intent)
+                try {
+                    val intent = Intent(this, AdhanPlaybackService::class.java).apply {
+                        action = AdhanPlaybackService.ACTION_VOLUME_STOP
+                    }
+                    startService(intent)
+                } catch (_: Exception) {}
                 return true
             }
         }
@@ -208,10 +246,14 @@ class MainActivity : AudioServiceActivity() {
                         result.success(null)
                     }
                     "stopPlayback" -> {
-                        val intent = Intent(this@MainActivity, AdhanPlaybackService::class.java).apply {
-                            action = AdhanPlaybackService.ACTION_STOP_ADHAN
+                        if (AdhanPlaybackService.isAdhanActive || AdhanPlaybackService.isSalawatActive) {
+                            try {
+                                val intent = Intent(this@MainActivity, AdhanPlaybackService::class.java).apply {
+                                    action = AdhanPlaybackService.ACTION_STOP_ADHAN
+                                }
+                                this@MainActivity.startService(intent)
+                            } catch (_: Exception) {}
                         }
-                        this@MainActivity.startService(intent)
                         result.success(null)
                     }
                     "playNow" -> {
@@ -220,32 +262,65 @@ class MainActivity : AudioServiceActivity() {
                         val soundType = call.argument<Int>("soundType") ?: 0
                         val moazzenId = call.argument<String>("moazzenId") ?: "default"
 
+                        if (soundType == 0) {
+                            AdhanPlaybackService.postAlertNotification(
+                                context = this@MainActivity,
+                                prayerKey = prayerKey,
+                                prayerName = prayerName,
+                                playSound = false
+                            )
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+
+                        val isOreoOrHigher = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                         val intent = Intent(this@MainActivity, AdhanPlaybackService::class.java).apply {
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_KEY, prayerKey)
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME, prayerName)
                             putExtra(AdhanPlaybackService.EXTRA_SOUND_TYPE, soundType)
                             putExtra(AdhanPlaybackService.EXTRA_MOAZZEN_ID, moazzenId)
+                            putExtra(AdhanPlaybackService.EXTRA_STARTED_IN_FOREGROUND, isOreoOrHigher)
                         }
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            this@MainActivity.startForegroundService(intent)
-                        } else {
-                            this@MainActivity.startService(intent)
+                        try {
+                            if (isOreoOrHigher) {
+                                this@MainActivity.startForegroundService(intent)
+                            } else {
+                                this@MainActivity.startService(intent)
+                            }
+                        } catch (_: Exception) {
+                            AdhanPlaybackService.postAlertNotification(
+                                context = this@MainActivity,
+                                prayerKey = prayerKey,
+                                prayerName = prayerName,
+                                playSound = true
+                            )
                         }
                         result.success(null)
                     }
                     "playSalawatNow" -> {
+                        val isOreoOrHigher = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                         val intent = Intent(this@MainActivity, AdhanPlaybackService::class.java).apply {
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_KEY, "salawat")
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME, "الصلاة على النبي")
                             putExtra(AdhanPlaybackService.EXTRA_SOUND_TYPE, 99)
                             putExtra(AdhanPlaybackService.EXTRA_MOAZZEN_ID, "default")
+                            putExtra(AdhanPlaybackService.EXTRA_STARTED_IN_FOREGROUND, isOreoOrHigher)
                         }
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            this@MainActivity.startForegroundService(intent)
-                        } else {
-                            this@MainActivity.startService(intent)
+                        try {
+                            if (isOreoOrHigher) {
+                                this@MainActivity.startForegroundService(intent)
+                            } else {
+                                this@MainActivity.startService(intent)
+                            }
+                        } catch (_: Exception) {
+                            AdhanPlaybackService.postAlertNotification(
+                                context = this@MainActivity,
+                                prayerKey = "salawat",
+                                prayerName = "الصلاة على النبي",
+                                playSound = true
+                            )
                         }
                         result.success(null)
                     }
@@ -257,6 +332,13 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "playCommunityChime" -> {
                         result.success(playCommunityApprovedChime())
+                    }
+                    "getAdhanAudioDir" -> {
+                        val dir = File(filesDir, "adhan_audio")
+                        if (!dir.exists()) {
+                            dir.mkdirs()
+                        }
+                        result.success(dir.absolutePath)
                     }
                     else -> result.notImplemented()
                 }

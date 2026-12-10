@@ -10,6 +10,10 @@ class NotificationPreferences {
   final AdhanSoundType adhanSoundType;
   final bool morningAthkarReminderEnabled;
   final bool eveningAthkarReminderEnabled;
+  final int? morningAthkarHour;
+  final int? morningAthkarMinute;
+  final int? eveningAthkarHour;
+  final int? eveningAthkarMinute;
   final bool hourlyDhikrEnabled;
   final int hourlyDhikrIntervalMinutes;
   final bool floatingDhikrEnabled;
@@ -31,6 +35,10 @@ class NotificationPreferences {
     required this.adhanSoundType,
     required this.morningAthkarReminderEnabled,
     required this.eveningAthkarReminderEnabled,
+    this.morningAthkarHour,
+    this.morningAthkarMinute,
+    this.eveningAthkarHour,
+    this.eveningAthkarMinute,
     required this.hourlyDhikrEnabled,
     required this.hourlyDhikrIntervalMinutes,
     required this.floatingDhikrEnabled,
@@ -71,7 +79,7 @@ class NotificationPreferences {
       hourlyDhikrEnabled: true,
       hourlyDhikrIntervalMinutes: 10,
       floatingDhikrEnabled: false,
-      selectedMoazzenId: 'system',
+      selectedMoazzenId: 'default',
       salawatReminderEnabled: true,
       salawatIntervalMinutes: 15,
       stopAdhanOnVolumeButton: false,
@@ -91,6 +99,12 @@ class NotificationPreferences {
     AdhanSoundType? adhanSoundType,
     bool? morningAthkarReminderEnabled,
     bool? eveningAthkarReminderEnabled,
+    int? morningAthkarHour,
+    int? morningAthkarMinute,
+    int? eveningAthkarHour,
+    int? eveningAthkarMinute,
+    bool clearMorningTime = false,
+    bool clearEveningTime = false,
     bool? hourlyDhikrEnabled,
     int? hourlyDhikrIntervalMinutes,
     bool? floatingDhikrEnabled,
@@ -114,6 +128,16 @@ class NotificationPreferences {
           morningAthkarReminderEnabled ?? this.morningAthkarReminderEnabled,
       eveningAthkarReminderEnabled:
           eveningAthkarReminderEnabled ?? this.eveningAthkarReminderEnabled,
+      morningAthkarHour:
+          clearMorningTime ? null : (morningAthkarHour ?? this.morningAthkarHour),
+      morningAthkarMinute: clearMorningTime
+          ? null
+          : (morningAthkarMinute ?? this.morningAthkarMinute),
+      eveningAthkarHour:
+          clearEveningTime ? null : (eveningAthkarHour ?? this.eveningAthkarHour),
+      eveningAthkarMinute: clearEveningTime
+          ? null
+          : (eveningAthkarMinute ?? this.eveningAthkarMinute),
       hourlyDhikrEnabled: hourlyDhikrEnabled ?? this.hourlyDhikrEnabled,
       hourlyDhikrIntervalMinutes:
           hourlyDhikrIntervalMinutes ?? this.hourlyDhikrIntervalMinutes,

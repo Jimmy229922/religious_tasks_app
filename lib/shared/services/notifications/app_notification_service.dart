@@ -86,6 +86,8 @@ class AppNotificationService {
   static const String notificationChannelVersionKey =
       'notification_channels_v19';
   static const int communityApprovalAlarmId = 5002;
+  static const int _morningBubbleAlarmId = 7101;
+  static const int _eveningBubbleAlarmId = 7102;
 
   static const int _dhikrNotificationStartId = 4000;
   static const int _salawatNotificationStartId = 6000;
@@ -176,49 +178,8 @@ class AppNotificationService {
     NotificationPreferences? settings,
   }) async {
     await _ensureInitialized();
-    final preferences = settings ?? await _preferencesService.load();
-    final now = tz.TZDateTime.now(tz.local);
-
     await _plugin.cancel(_morningAthkarNotificationId);
     await _plugin.cancel(_eveningAthkarNotificationId);
-
-    final details = _buildDhikrNotificationDetails();
-
-    if (preferences.morningAthkarReminderEnabled) {
-      var morningDate =
-          tz.TZDateTime(tz.local, now.year, now.month, now.day, 5);
-      if (morningDate.isBefore(now)) {
-        morningDate = morningDate.add(const Duration(days: 1));
-      }
-
-      await _safeZonedSchedule(
-        _morningAthkarNotificationId,
-        'أَذْكَارُ الصَّبَاحِ',
-        'حَانَ الْآنَ مَوْعِدُ أَذْكَارِ الصَّبَاحِ',
-        morningDate,
-        details,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        matchDateTimeComponents: DateTimeComponents.time,
-      );
-    }
-
-    if (preferences.eveningAthkarReminderEnabled) {
-      var eveningDate =
-          tz.TZDateTime(tz.local, now.year, now.month, now.day, 18, 50);
-      if (eveningDate.isBefore(now)) {
-        eveningDate = eveningDate.add(const Duration(days: 1));
-      }
-
-      await _safeZonedSchedule(
-        _eveningAthkarNotificationId,
-        'أَذْكَارُ الْمَسَاءِ',
-        'حَانَ الْآنَ مَوْعِدُ أَذْكَارِ الْمَسَاءِ',
-        eveningDate,
-        details,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        matchDateTimeComponents: DateTimeComponents.time,
-      );
-    }
   }
 
   Future<void> reschedulePrayerNotificationsFromSavedLocation() async {
@@ -440,6 +401,76 @@ class AppNotificationService {
         );
       }
     }
+
+    await _scheduleAthkarBubbleAlarms(
+      today: today,
+      tomorrow: tomorrow,
+      preferences: preferences,
+    );
+  }
+
+  Future<void> _scheduleAthkarBubbleAlarms({
+    required PrayerTimes today,
+    required PrayerTimes tomorrow,
+    required NotificationPreferences preferences,
+  }) async {
+    try {
+      final now = DateTime.now();
+      await AndroidAlarmManager.cancel(_morningBubbleAlarmId);
+      await AndroidAlarmManager.cancel(_eveningBubbleAlarmId);
+
+      DateTime morningAt;
+      if (preferences.morningAthkarHour != null &&
+          preferences.morningAthkarMinute != null) {
+        morningAt = DateTime(
+          now.year,
+          now.month,
+          now.day,
+          preferences.morningAthkarHour!,
+          preferences.morningAthkarMinute!,
+        );
+        if (!morningAt.isAfter(now)) {
+          morningAt = morningAt.add(const Duration(days: 1));
+        }
+      } else {
+        morningAt = today.fajr.isAfter(now) ? today.fajr : tomorrow.fajr;
+      }
+      await AndroidAlarmManager.oneShotAt(
+        morningAt,
+        _morningBubbleAlarmId,
+        morningAthkarBubbleAlarmCallback,
+        exact: true,
+        wakeup: true,
+        rescheduleOnReboot: true,
+      );
+
+      DateTime eveningAt;
+      if (preferences.eveningAthkarHour != null &&
+          preferences.eveningAthkarMinute != null) {
+        eveningAt = DateTime(
+          now.year,
+          now.month,
+          now.day,
+          preferences.eveningAthkarHour!,
+          preferences.eveningAthkarMinute!,
+        );
+        if (!eveningAt.isAfter(now)) {
+          eveningAt = eveningAt.add(const Duration(days: 1));
+        }
+      } else {
+        eveningAt = today.asr.isAfter(now) ? today.asr : tomorrow.asr;
+      }
+      await AndroidAlarmManager.oneShotAt(
+        eveningAt,
+        _eveningBubbleAlarmId,
+        eveningAthkarBubbleAlarmCallback,
+        exact: true,
+        wakeup: true,
+        rescheduleOnReboot: true,
+      );
+    } catch (e) {
+      debugPrint('Error scheduling Athkar bubble alarms: $e');
+    }
   }
 
   Future<void> scheduleDhikrNotifications({
@@ -612,6 +643,9 @@ class AppNotificationService {
   static Future<void> _showFloatingDhikrText(String text) async {
     if (!(await overlay.FlutterOverlayWindow.isPermissionGranted())) return;
 
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('active_overlay_mode_v1', 'DHIKR');
+
     if (await overlay.FlutterOverlayWindow.isActive()) {
       await overlay.FlutterOverlayWindow.shareData(text);
       return;
@@ -634,12 +668,59 @@ class AppNotificationService {
     await overlay.FlutterOverlayWindow.shareData(text);
   }
 
+  static Future<void> showAthkarBubbleOverlay(String mode) async {
+    try {
+      if (!(await overlay.FlutterOverlayWindow.isPermissionGranted())) return;
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('active_overlay_mode_v1', mode);
+
+      if (await overlay.FlutterOverlayWindow.isActive()) {
+        await overlay.FlutterOverlayWindow.closeOverlay();
+        await Future.delayed(const Duration(milliseconds: 250));
+      }
+
+      try {
+        await overlay.FlutterOverlayWindow.shareData(mode);
+      } catch (_) {}
+
+      await overlay.FlutterOverlayWindow.showOverlay(
+        enableDrag: true,
+        overlayTitle: mode == 'ATHKAR_MORNING' ? 'أذكار الصباح' : 'أذكار المساء',
+        overlayContent: mode,
+        flag: overlay.OverlayFlag.defaultFlag,
+        alignment: overlay.OverlayAlignment.topRight,
+        visibility: overlay.NotificationVisibility.visibilityPublic,
+        positionGravity: overlay.PositionGravity.none,
+        startPosition: const overlay.OverlayPosition(2, 90),
+        height: 320,
+        width: 220,
+      );
+
+      await Future.delayed(const Duration(milliseconds: 50));
+      await overlay.FlutterOverlayWindow.shareData(mode);
+    } catch (e) {
+      debugPrint('Error showing Athkar bubble overlay: $e');
+    }
+  }
+
   Future<void> testAdhanNotification(
-      String prayerKey, String prayerName) async {
+    String prayerKey,
+    String prayerName, {
+    String? moazzenId,
+    bool forceFullAdhan = false,
+  }) async {
     await _ensureInitialized();
     final preferences = await _preferencesService.load();
-    await _playNativeAdhanNow(prayerKey, prayerName,
-        preferences.adhanSoundType.index, preferences.selectedMoazzenId);
+    final effectiveSoundType =
+        forceFullAdhan ? 2 : preferences.adhanSoundType.index;
+    final effectiveMoazzenId = moazzenId ?? preferences.selectedMoazzenId;
+    await _playNativeAdhanNow(
+      prayerKey,
+      prayerName,
+      effectiveSoundType,
+      effectiveMoazzenId,
+    );
   }
 
   Future<void> testDhikrNotification() async {
@@ -1330,7 +1411,6 @@ class AppNotificationService {
     required String postId,
     required String contentSnippet,
   }) async {
-    await _ensureInitialized();
     const title = 'بُشرى خير ✨ تمت الموافقة على خاطرتك';
     final clean = contentSnippet.replaceAll(RegExp(r'\s+'), ' ').trim();
     final preview =
@@ -1340,6 +1420,39 @@ class AppNotificationService {
         : 'تم نشر خاطرتك في خواطر الخير: «$preview»';
     final notifId = 9000 + (postId.hashCode.abs() % 900);
 
+    await _showChimeNotification(
+      notifId: notifId,
+      title: title,
+      body: body,
+      channelName: 'خواطر الخير',
+      bannerChannelName: 'تنبيهات خواطر الخير',
+    );
+  }
+
+  Future<void> showInboxNotificationAlert({
+    required String notificationId,
+    required String title,
+    required String body,
+  }) async {
+    final cleanBody = body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final notifId = 10000 + (notificationId.hashCode.abs() % 900);
+    await _showChimeNotification(
+      notifId: notifId,
+      title: title,
+      body: cleanBody,
+      channelName: 'إشعارات رفيق المسلم',
+      bannerChannelName: 'تنبيهات رفيق المسلم',
+    );
+  }
+
+  Future<void> _showChimeNotification({
+    required int notifId,
+    required String title,
+    required String body,
+    required String channelName,
+    required String bannerChannelName,
+  }) async {
+    await _ensureInitialized();
     bool nativeChimePlayed = false;
     try {
       nativeChimePlayed = await _nativeAdhanChannel
@@ -1355,7 +1468,7 @@ class AppNotificationService {
         body,
         _buildCommunityNotificationDetails(
           channelId: communityBannerChannelId,
-          channelName: 'تنبيهات خواطر الخير',
+          channelName: bannerChannelName,
           title: title,
           expandedBody: body,
           useCustomSound: false,
@@ -1372,7 +1485,7 @@ class AppNotificationService {
         body,
         _buildCommunityNotificationDetails(
           channelId: communityChannelId,
-          channelName: 'خواطر الخير',
+          channelName: channelName,
           title: title,
           expandedBody: body,
         ),
@@ -1385,7 +1498,7 @@ class AppNotificationService {
         body,
         _buildCommunityNotificationDetails(
           channelId: communityChannelId,
-          channelName: 'خواطر الخير',
+          channelName: channelName,
           title: title,
           expandedBody: body,
           useCustomSound: false,
@@ -1458,4 +1571,16 @@ class AppNotificationService {
       'moazzenId': moazzenId,
     });
   }
+}
+
+@pragma('vm:entry-point')
+Future<void> morningAthkarBubbleAlarmCallback() async {
+  await AppNotificationService.showAthkarBubbleOverlay('ATHKAR_MORNING');
+  await AppNotificationService().reschedulePrayerNotificationsFromSavedLocation();
+}
+
+@pragma('vm:entry-point')
+Future<void> eveningAthkarBubbleAlarmCallback() async {
+  await AppNotificationService.showAthkarBubbleOverlay('ATHKAR_EVENING');
+  await AppNotificationService().reschedulePrayerNotificationsFromSavedLocation();
 }

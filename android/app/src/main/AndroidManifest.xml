@@ -42,6 +42,12 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="rafiq" android:host="athkar"/>
+            </intent-filter>
             <meta-data
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
@@ -92,6 +98,10 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/dhikr_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".AthkarOverlayLaunchReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".VerseWidgetProvider"

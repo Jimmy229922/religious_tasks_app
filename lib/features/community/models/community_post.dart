@@ -1,4 +1,4 @@
-enum CommunityPostStatus { pending, approved, rejected }
+enum CommunityPostStatus { pending, approved, rejected, needsEdit }
 
 enum CommunityPostCategory {
   thought,
@@ -144,6 +144,7 @@ class CommunityPost {
     final status = switch (rawStatus) {
       'approved' => CommunityPostStatus.approved,
       'rejected' => CommunityPostStatus.rejected,
+      'needs_edit' => CommunityPostStatus.needsEdit,
       _ => CommunityPostStatus.pending,
     };
 
