@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "84728157458",
+    "project_id": "rafiq-almuslim-517021",
+    "storage_bucket": "rafiq-almuslim-517021.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:84728157458:android:5d63f1059d24fcc9074fcb",
+        "android_client_info": {
+          "package_name": "com.jimmy.religiousapp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "84728157458-of471dh59h2922nlcltndchoniqfvvr8.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyArCloGWjS6ZF0X9hDwe7aUL1rZ2yZXQ10"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "84728157458-of471dh59h2922nlcltndchoniqfvvr8.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:84728157458:android:b7d8b63d00140307074fcb",
+        "android_client_info": {
+          "package_name": "com.jimmy.religiousapp.debug"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "84728157458-of471dh59h2922nlcltndchoniqfvvr8.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyArCloGWjS6ZF0X9hDwe7aUL1rZ2yZXQ10"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "84728157458-of471dh59h2922nlcltndchoniqfvvr8.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

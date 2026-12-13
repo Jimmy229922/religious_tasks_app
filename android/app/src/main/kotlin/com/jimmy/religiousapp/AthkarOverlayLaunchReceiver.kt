@@ -5,10 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import flutter.overlay.window.flutter_overlay_window.OverlayService
 
 class AthkarOverlayLaunchReceiver : BroadcastReceiver() {
@@ -16,13 +13,22 @@ class AthkarOverlayLaunchReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences("HomeWidgetPreferences", Context.MODE_PRIVATE)
         val mode = prefs.getString("athkar_overlay_launch_mode", "ATHKAR_MORNING")
-        val isMorning = mode != "ATHKAR_EVENING"
-        val deepLink = if (isMorning) "rafiq://athkar/morning" else "rafiq://athkar/evening"
-        val target = if (isMorning) "athkar_morning" else "athkar_evening"
+        val target = when (mode) {
+            "SURAH_MULK" -> "surah_mulk"
+            "ATHKAR_EVENING" -> "athkar_evening"
+            else -> "athkar_morning"
+        }
+        val activityReqCode = when (mode) {
+            "SURAH_MULK" -> 9073
+            "ATHKAR_EVENING" -> 9072
+            else -> 9071
+        }
+
+        try {
+            appContext.stopService(Intent(appContext, OverlayService::class.java))
+        } catch (_: Exception) {}
 
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse(deepLink)
             putExtra("widget_target", target)
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -35,7 +41,7 @@ class AthkarOverlayLaunchReceiver : BroadcastReceiver() {
         try {
             val pendingIntent = PendingIntent.getActivity(
                 appContext,
-                if (isMorning) 9071 else 9072,
+                activityReqCode,
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -57,13 +63,5 @@ class AthkarOverlayLaunchReceiver : BroadcastReceiver() {
                 appContext.startActivity(launchIntent)
             } catch (_: Exception) {}
         }
-
-        val pending = goAsync()
-        Handler(Looper.getMainLooper()).postDelayed({
-            try {
-                appContext.stopService(Intent(appContext, OverlayService::class.java))
-            } catch (_: Exception) {}
-            pending.finish()
-        }, 700)
     }
 }

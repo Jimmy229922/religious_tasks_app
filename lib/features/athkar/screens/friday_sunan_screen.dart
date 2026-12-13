@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/screens/prophet_prayers_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
@@ -790,6 +791,45 @@ class _FridaySunanScreenState extends State<FridaySunanScreen>
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(13),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                showDialog<void>(
+                  context: context,
+                  builder: (_) => IslamicCardGeneratorDialog(
+                    title: 'جمعة مباركة • سنن الجمعة 🕌',
+                    content: isKahfDone
+                        ? 'أتممت قراءة سورة الكهف اليوم بحمد الله 🌿\n«مَنْ قَرَأَ سُورَةَ الْكَهْفِ فِي يَوْمِ الْجُمُعَةِ أَضَاءَ لَهُ مِنَ النُّورِ مَا بَيْنَ الْجُمُعَتَيْنِ»'
+                        : 'لا تنسَ سورة الكهف، وكثرة الصلاة على النبي ﷺ، وتحري ساعة الاستجابة قبل المغرب 🤲',
+                    subtitle: 'ذكّر غيرك بسنن يوم الجمعة • رفيق المسلم',
+                  ),
+                );
+              },
+              icon: const Icon(
+                Icons.style_rounded,
+                size: 17,
+                color: _goldLight,
+              ),
+              label: Text(
+                'شارك بطاقة تذكير بسورة الكهف والجمعة 🎨',
+                style: GoogleFonts.cairo(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: _goldLight,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: _goldLight.withValues(alpha: 0.65)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
                 ),
               ),
             ),

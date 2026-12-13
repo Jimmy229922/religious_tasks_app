@@ -13,6 +13,8 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
 import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
+import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
+import 'package:religious_tasks_app/shared/services/notifications/fcm_push_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/update_view_model.dart';
@@ -28,11 +30,17 @@ import '../widgets/task_item_widget.dart';
 import '../../athkar/screens/athkar_details_screen.dart';
 import '../../athkar/screens/prophet_prayers_screen.dart';
 import '../../athkar/screens/qiyam_layl_screen.dart';
+import '../../athkar/screens/shared_dhikr_circles_screen.dart';
 import '../../athkar/screens/surah_kahf_screen.dart';
 import '../../community/providers/community_view_model.dart';
+import '../../community/services/referral_verification_service.dart';
+import '../../notifications_center/models/app_inbox_notification.dart';
 import '../../notifications_center/providers/notifications_center_view_model.dart';
+import '../../notifications_center/widgets/community_edit_request_sheet.dart';
+import '../../notifications_center/widgets/notifications_inbox_sheet.dart';
 import '../../community/screens/community_posts_screen.dart';
 import '../../happiness_jar/screens/happiness_jar_screen.dart';
+import '../../athkar/screens/full_athkar_audio_screen.dart';
 import '../../prayers/screens/prayer_details_screen.dart';
 import '../../quran/data/quran_data.dart';
 import '../../quran/data/quran_page_mapping.dart';
@@ -55,15 +63,18 @@ class TasksScreen extends StatefulWidget {
 class _TasksScreenState extends State<TasksScreen>
     with WidgetsBindingObserver {
   static const double _maxContentWidth = 1040.0;
-  static const String _moazzenTipDismissedKey = 'moazzen_setup_banner_dismissed';
 
   bool _showRemainingSunnahOnly = false;
   bool _showMoazzenSetupBanner = false;
+  bool _showGoogleLinkBanner = false;
+  bool _isLinkingGoogleBanner = false;
+  static const String _googleLinkSnoozeKey = 'google_link_banner_snoozed_at_ms_v1';
   final ValueNotifier<int> _currentTabIndexNotifier = ValueNotifier<int>(0);
   int? _programmaticTargetTab;
   late final PageController _tabPageController;
   int _lanternReplayTick = 0;
   DateTime? _lastBackPressTime;
+  bool _isAutoAthkarOpen = false;
 
   @override
   void initState() {
@@ -72,6 +83,12 @@ class _TasksScreenState extends State<TasksScreen>
         PageController(initialPage: _currentTabIndexNotifier.value);
     _currentTabIndexNotifier.addListener(_onTabChanged);
     WidgetsBinding.instance.addObserver(this);
+    FcmPushService.instance.pendingTapDataNotifier.addListener(
+      _onFcmNotificationTapped,
+    );
+    FcmPushService.instance.incomingPushDataNotifier.addListener(
+      _onIncomingForegroundPush,
+    );
     const MethodChannel('religious_tasks_app/native_adhan')
         .setMethodCallHandler((call) async {
       if (call.method == 'openWidgetTarget') {
@@ -88,6 +105,121 @@ class _TasksScreenState extends State<TasksScreen>
       SystemNavigator.setFrameworkHandlesBack(true);
       _syncCommunityBadgeOnStartup();
       _runStartupChecks();
+      if (FcmPushService.instance.pendingTapDataNotifier.value != null) {
+        _onFcmNotificationTapped();
+      }
+    });
+  }
+
+  void _onIncomingForegroundPush() {
+    final data = FcmPushService.instance.incomingPushDataNotifier.value;
+    if (data == null || !mounted) return;
+    FcmPushService.instance.consumeIncomingPushData();
+    final eventType = data['event_type']?.toString() ?? '';
+    final postId = data['related_post_id']?.toString() ?? '';
+    final snippet = data['snippet']?.toString() ?? data['body']?.toString() ?? '';
+    final title = data['title']?.toString() ?? 'رفيق المسلم';
+
+    Future<void>(() async {
+      if (!mounted) return;
+      try {
+        if (eventType == 'athkar_wake') {
+          await AppNotificationService().showInboxNotificationAlert(
+            notificationId:
+                'athkar_wake_${data['wake_bubble_mode'] ?? 'morning'}',
+            title: title,
+            body: snippet,
+          );
+          return;
+        }
+        final communityVm =
+            Provider.of<CommunityViewModel>(context, listen: false);
+        if (eventType == 'community_approved') {
+          await communityVm.markPostApprovalNotified(postId);
+          await AppNotificationService().showCommunityPostApprovedNotification(
+            postId: postId,
+            contentSnippet: snippet,
+          );
+        } else if (eventType == 'community_likes_milestone') {
+          await AppNotificationService().showInboxNotificationAlert(
+            notificationId: 'likes_${postId}_${data['likes_count'] ?? ''}',
+            title: title,
+            body: snippet,
+          );
+        }
+        await communityVm.refreshAll();
+      } catch (_) {}
+    });
+  }
+
+  void _onFcmNotificationTapped() {
+    final data = FcmPushService.instance.pendingTapDataNotifier.value;
+    if (data == null || !mounted) return;
+    FcmPushService.instance.consumePendingTap();
+
+    final notificationId = data['notification_id']?.toString().trim() ?? '';
+    final kind = data['kind']?.toString().trim() ?? '';
+    final actionType = data['action_type']?.toString().trim() ?? 'none';
+    final actionTarget = data['action_target']?.toString().trim() ?? '';
+
+    Future<void>(() async {
+      if (!mounted) return;
+      final notifVm =
+          Provider.of<NotificationsCenterViewModel>(context, listen: false);
+      final prayerTimes =
+          Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+
+      if (notificationId.isNotEmpty) {
+        unawaited(notifVm.markAsRead(notificationId));
+        unawaited(notifVm.trackRemoteClickById(notificationId));
+      }
+
+      if (actionType == 'community_edit' ||
+          kind == 'community_edit_request') {
+        try {
+          await notifVm.refreshNotifications(
+            prayerTimes: prayerTimes,
+            force: true,
+          );
+        } catch (_) {}
+        if (!mounted) return;
+        AppInboxNotification? matched;
+        for (final item in notifVm.notifications) {
+          if (item.id == notificationId) {
+            matched = item;
+            break;
+          }
+        }
+        if (matched != null) {
+          await showCommunityEditRequestSheet(context, notification: matched);
+          return;
+        }
+      } else if (actionType == 'open_route' &&
+          actionTarget.isNotEmpty &&
+          actionTarget != 'none') {
+        unawaited(
+          notifVm.refreshNotifications(prayerTimes: prayerTimes, force: true),
+        );
+        final opened = await openAppInboxRouteTarget(
+          context,
+          target: actionTarget,
+          onSwitchTab: _switchToTab,
+        );
+        if (opened) return;
+      } else {
+        try {
+          await notifVm.refreshNotifications(
+            prayerTimes: prayerTimes,
+            force: true,
+          );
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+      showNotificationsInboxSheet(
+        context,
+        onSwitchTab: _switchToTab,
+      );
     });
   }
 
@@ -123,6 +255,10 @@ class _TasksScreenState extends State<TasksScreen>
     await _checkInitialWidgetTarget();
     if (!mounted) return;
     await _refreshMoazzenSetupBanner();
+    if (!mounted) return;
+    await _refreshGoogleLinkBanner();
+    if (!mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
     if (!mounted) return;
     await _checkAndShowAppUpdateNotice();
     if (!mounted) return;
@@ -172,29 +308,22 @@ class _TasksScreenState extends State<TasksScreen>
   Future<void> _refreshMoazzenSetupBanner() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final dismissed = prefs.getBool(_moazzenTipDismissedKey) ?? false;
-      if (dismissed) {
+      final userSelected =
+          prefs.getBool(NotificationPreferencesService.moazzenUserSelectedKey) ??
+              false;
+      if (userSelected) {
         if (mounted && _showMoazzenSetupBanner) {
           setState(() => _showMoazzenSetupBanner = false);
         }
         return;
       }
       final notifPrefs = await NotificationPreferencesService().load();
-      final shouldShow = notifPrefs.selectedMoazzenId == 'system';
+      final shouldShow = notifPrefs.selectedMoazzenId == 'default' ||
+          notifPrefs.selectedMoazzenId == 'system';
       if (mounted && shouldShow != _showMoazzenSetupBanner) {
         setState(() => _showMoazzenSetupBanner = shouldShow);
       }
     } catch (_) {}
-  }
-
-  Future<void> _dismissMoazzenSetupBanner() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_moazzenTipDismissedKey, true);
-    } catch (_) {}
-    if (mounted) {
-      setState(() => _showMoazzenSetupBanner = false);
-    }
   }
 
   Future<void> _openSettingsForMoazzen({bool highlightMoazzen = true}) async {
@@ -206,6 +335,129 @@ class _TasksScreenState extends State<TasksScreen>
     );
     if (mounted) {
       await _refreshMoazzenSetupBanner();
+      await _refreshGoogleLinkBanner();
+    }
+  }
+
+  Future<void> _refreshGoogleLinkBanner() async {
+    try {
+      final email = await BackupService.getSavedGoogleAccount();
+      if (email != null && email.isNotEmpty) {
+        if (mounted && _showGoogleLinkBanner) {
+          setState(() => _showGoogleLinkBanner = false);
+        }
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final snoozedAt = prefs.getInt(_googleLinkSnoozeKey) ?? 0;
+      const snoozeDurationMs = 2 * 24 * 60 * 60 * 1000;
+      final isSnoozed = snoozedAt > 0 &&
+          DateTime.now().millisecondsSinceEpoch - snoozedAt < snoozeDurationMs;
+      final shouldShow = !isSnoozed;
+      if (mounted && shouldShow != _showGoogleLinkBanner) {
+        setState(() => _showGoogleLinkBanner = shouldShow);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _snoozeGoogleLinkBanner() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+        _googleLinkSnoozeKey,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    } catch (_) {}
+    if (mounted) {
+      setState(() => _showGoogleLinkBanner = false);
+    }
+  }
+
+  Future<void> _handleQuickGoogleLink() async {
+    if (_isLinkingGoogleBanner) return;
+    setState(() => _isLinkingGoogleBanner = true);
+    try {
+      final email = await BackupService.selectGoogleAccount();
+      if (!mounted) return;
+      if (email == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'تعذر ربط حساب Google. تحقق من الاتصال أو افتح الإعدادات.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final existingCloud = await BackupService.getCloudBackupMetadata(email);
+      if (!mounted) return;
+      if (existingCloud != null) {
+        final restore = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: const Text('تم العثور على نسخة سحابية سابقة'),
+              content: Text(
+                'تم ربط حسابك ($email) ووجدنا نسخة محفوظة بتاريخ (${existingCloud['formattedDate']}).\n\nهل تريد استعادتها إلى هذا الهاتف؟',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('الاحتفاظ بالبيانات الحالية'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('استعادة النسخة'),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (!mounted) return;
+        if (restore == true) {
+          await BackupService.restoreFromCloud(email);
+        } else {
+          await BackupService.uploadToCloud(email);
+        }
+      } else {
+        await BackupService.uploadToCloud(email);
+      }
+
+      unawaited(ReferralVerificationService.instance.fetchMyProfile());
+      if (mounted) {
+        setState(() => _showGoogleLinkBanner = false);
+        try {
+          unawaited(
+            Provider.of<NotificationsCenterViewModel>(context, listen: false)
+                .refreshNotifications(force: true),
+          );
+        } catch (_) {}
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'تم ربط حساب Gmail وتفعيل رمز دعوتك وعلامة التوثيق ✓☁️',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLinkingGoogleBanner = false);
+      }
+    }
+  }
+
+  Future<void> _openSettingsAccountTab() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const SettingsScreen(initialTabIndex: 3),
+      ),
+    );
+    if (mounted) {
+      await _refreshGoogleLinkBanner();
     }
   }
 
@@ -251,6 +503,43 @@ class _TasksScreenState extends State<TasksScreen>
       if (mounted) {
         await vm.syncHomeWidgetsNow();
       }
+    } else if (target == 'surah_mulk') {
+      final surahMulk = QuranData.surahs.firstWhere(
+        (s) => s.number == 67,
+        orElse: () => QuranData.surahs.first,
+      );
+      final startPage = QuranPageMapping.surahStartPage[67] ?? 562;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => QuranSurahReaderScreen(
+            surah: surahMulk,
+            initialPage: startPage,
+            singleSurahOnly: true,
+          ),
+        ),
+      );
+    } else if (target == 'athkar_auto_morning' ||
+        target == 'athkar_auto_evening') {
+      if (_isAutoAthkarOpen) return;
+      _isAutoAthkarOpen = true;
+      final isMorning = target == 'athkar_auto_morning';
+      try {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => FullAthkarAudioScreen(isMorning: isMorning),
+          ),
+        );
+      } finally {
+        _isAutoAthkarOpen = false;
+      }
+      if (mounted) {
+        try {
+          await Provider.of<AthkarViewModel>(context, listen: false)
+              .loadDailyData();
+        } catch (_) {}
+      }
     } else if (target == 'athkar_morning') {
       _openAthkarDetailsAndSync(context, vm, kAthkarMorning, true, false);
     } else if (target == 'athkar_evening') {
@@ -259,6 +548,18 @@ class _TasksScreenState extends State<TasksScreen>
       final isMorning = AthkarTimeHelper.isMorningWindow(DateTime.now());
       final title = isMorning ? kAthkarMorning : kAthkarEvening;
       _openAthkarDetailsAndSync(context, vm, title, isMorning, false);
+    } else if (target == 'circle' || target.startsWith('circle:')) {
+      final code = target.startsWith('circle:')
+          ? target.substring('circle:'.length).trim()
+          : '';
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => SharedDhikrCirclesScreen(
+            initialCircleCode: code.isNotEmpty ? code : null,
+          ),
+        ),
+      );
     } else if (target == 'prayer' || target == 'verse') {
       if (_currentTabIndexNotifier.value != 0 && _tabPageController.hasClients) {
         _tabPageController.jumpToPage(0);
@@ -268,6 +569,12 @@ class _TasksScreenState extends State<TasksScreen>
 
   @override
   void dispose() {
+    FcmPushService.instance.pendingTapDataNotifier.removeListener(
+      _onFcmNotificationTapped,
+    );
+    FcmPushService.instance.incomingPushDataNotifier.removeListener(
+      _onIncomingForegroundPush,
+    );
     _currentTabIndexNotifier.removeListener(_onTabChanged);
     _currentTabIndexNotifier.dispose();
     _tabPageController.dispose();
@@ -868,6 +1175,16 @@ class _TasksScreenState extends State<TasksScreen>
                         accent: context.primaryColor,
                       ),
                     ),
+                  )
+                else if (_showGoogleLinkBanner)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 6),
+                      child: _buildGoogleLinkBanner(
+                        isDark: isDark,
+                        accent: context.primaryColor,
+                      ),
+                    ),
                   ),
                 SliverToBoxAdapter(
                   child: RepaintBoundary(
@@ -1200,111 +1517,268 @@ class _TasksScreenState extends State<TasksScreen>
     );
   }
 
+  Widget _buildGoogleLinkBanner({
+    required bool isDark,
+    required Color accent,
+  }) {
+    const gold = Color(0xFFD4AF37);
+    const goldLight = Color(0xFFFDE68A);
+    const blueVerified = Color(0xFF1D9BF0);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: _isLinkingGoogleBanner ? null : _handleQuickGoogleLink,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF13222E) : const Color(0xFFF0F9FF),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: blueVerified.withValues(alpha: isDark ? 0.45 : 0.5),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: (isDark ? Colors.black : blueVerified)
+                    .withValues(alpha: 0.08),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: blueVerified.withValues(alpha: isDark ? 0.2 : 0.14),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.verified_user_rounded,
+                      size: 18,
+                      color: blueVerified,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'اربط حساب Gmail لتوثيق حسابك وحفظ عباداتك',
+                          style: GoogleFonts.cairo(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? goldLight : const Color(0xFF0C4A6E),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'سجّل بحساب Google لاستخراج رمز الدعوة، الحصول على العلامة الزرقاء، وحفظ بياناتك سحابياً.',
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.2,
+                            height: 1.45,
+                            color: isDark
+                                ? const Color(0xFFCBD5E1)
+                                : const Color(0xFF334155),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: _snoozeGoogleLinkBanner,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: isDark ? Colors.white54 : Colors.grey.shade600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed:
+                          _isLinkingGoogleBanner ? null : _handleQuickGoogleLink,
+                      icon: _isLinkingGoogleBanner
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.login_rounded, size: 17),
+                      label: Text(
+                        _isLinkingGoogleBanner
+                            ? 'جاري فتح حسابات Gmail...'
+                            : 'اختيار حساب Gmail الآن',
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _openSettingsAccountTab,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      side: BorderSide(
+                        color: gold.withValues(alpha: 0.6),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: Text(
+                      'الإعدادات',
+                      style: GoogleFonts.cairo(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? goldLight : accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMoazzenSetupBanner({
     required bool isDark,
     required Color accent,
   }) {
     const gold = Color(0xFFD4AF37);
     const goldLight = Color(0xFFFDE68A);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF172231) : const Color(0xFFFFFBEB),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: gold.withValues(alpha: isDark ? 0.55 : 0.7),
-          width: 1.2,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: (isDark ? Colors.black : gold).withValues(alpha: 0.1),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+        onTap: _openSettingsForMoazzen,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF172231) : const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: gold.withValues(alpha: isDark ? 0.55 : 0.7),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: (isDark ? Colors.black : gold).withValues(alpha: 0.1),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: gold.withValues(alpha: isDark ? 0.2 : 0.18),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.record_voice_over_rounded,
-                  size: 18,
-                  color: isDark ? goldLight : const Color(0xFF92400E),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'اختر صوت الشيخ لوقت الأذان',
-                      style: GoogleFonts.cairo(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? goldLight : const Color(0xFF78350F),
-                      ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: gold.withValues(alpha: isDark ? 0.2 : 0.18),
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'الوضع الافتراضي للأذان الآن هو صوت الجهاز العادي. افتح الإعدادات لاختيار صوت الشيخ المفضل لك.',
-                      style: GoogleFonts.cairo(
-                        fontSize: 11.5,
-                        height: 1.45,
-                        color: isDark
-                            ? const Color(0xFFCBD5E1)
-                            : const Color(0xFF78350F),
-                      ),
+                    child: Icon(
+                      Icons.record_voice_over_rounded,
+                      size: 18,
+                      color: isDark ? goldLight : const Color(0xFF92400E),
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'اختر صوت الشيخ لوقت الأذان',
+                          style: GoogleFonts.cairo(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? goldLight : const Color(0xFF78350F),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'الأذان مضبوط حالياً على الصوت الافتراضي. افتح الإعدادات لاختيار وتحميل صوت الشيخ المفضل لك.',
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.5,
+                            height: 1.45,
+                            color: isDark
+                                ? const Color(0xFFCBD5E1)
+                                : const Color(0xFF78350F),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              IconButton(
-                onPressed: _dismissMoazzenSetupBanner,
-                tooltip: 'إغلاق',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  Icons.close_rounded,
-                  size: 18,
-                  color: isDark ? Colors.white54 : const Color(0xFF92400E),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _openSettingsForMoazzen,
+                  icon: const Icon(Icons.settings_rounded, size: 17),
+                  label: Text(
+                    'الانتقال للإعدادات واختيار الشيخ',
+                    style: GoogleFonts.cairo(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _openSettingsForMoazzen,
-              icon: const Icon(Icons.settings_rounded, size: 17),
-              label: Text(
-                'الانتقال للإعدادات واختيار الشيخ',
-                style: GoogleFonts.cairo(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: accent,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

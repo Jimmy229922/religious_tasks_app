@@ -10,11 +10,15 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/screens/athkar_details_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/friday_sunan_screen.dart';
+import 'package:religious_tasks_app/features/athkar/screens/full_athkar_audio_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
 import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/qibla/screens/qibla_screen.dart';
+import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
+import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_index_screen.dart';
+import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
 import 'package:religious_tasks_app/features/radio/screens/radio_screen.dart';
 import 'package:religious_tasks_app/features/settings/screens/settings_screen.dart';
 import 'package:religious_tasks_app/features/statistics/screens/statistics_screen.dart';
@@ -37,6 +41,82 @@ Future<void> showNotificationsInboxSheet(
   );
 }
 
+Future<bool> openAppInboxRouteTarget(
+  BuildContext context, {
+  required String target,
+  void Function(int tabIndex)? onSwitchTab,
+  bool popCurrentRoute = false,
+}) async {
+  if (target.isEmpty || target == 'none') return false;
+
+  final rootNav = Navigator.of(context);
+  final tasksVm = Provider.of<TasksViewModel>(context, listen: false);
+  final coords =
+      tasksVm.prayerTimes?.coordinates ?? Coordinates(21.4225, 39.8262);
+
+  if (popCurrentRoute) {
+    rootNav.pop();
+  }
+
+  if (target == 'community' && onSwitchTab != null) {
+    onSwitchTab(3);
+    return true;
+  }
+  if (target == 'statistics' && onSwitchTab != null) {
+    onSwitchTab(4);
+    return true;
+  }
+  if (target == 'services' && onSwitchTab != null) {
+    onSwitchTab(2);
+    return true;
+  }
+
+  final Widget? destination = switch (target) {
+    'friday_sunan' => const FridaySunanScreen(),
+    'surah_kahf' => const SurahKahfScreen(),
+    'surah_mulk' => QuranSurahReaderScreen(
+        surah: QuranData.surahs.firstWhere(
+          (s) => s.number == 67,
+          orElse: () => QuranData.surahs.first,
+        ),
+        initialPage: QuranPageMapping.surahStartPage[67] ?? 562,
+        singleSurahOnly: true,
+      ),
+    'quran' => const QuranIndexScreen(openLastReadOnStart: true),
+    'tasbeeh' => const CustomTasbeehScreen(),
+    'community' => const CommunityPostsScreen(),
+    'adhkar_morning' => const AthkarDetailsScreen(
+        title: 'أذكار الصباح',
+        isMorning: true,
+      ),
+    'adhkar_evening' => const AthkarDetailsScreen(
+        title: 'أذكار المساء',
+        isMorning: false,
+      ),
+    'athkar_auto_morning' => const FullAthkarAudioScreen(isMorning: true),
+    'athkar_auto_evening' => const FullAthkarAudioScreen(isMorning: false),
+    'radio' => const RadioScreen(),
+    'happiness_jar' => const HappinessJarScreen(),
+    'qibla' => QiblaScreen(coordinates: coords),
+    'statistics' => StatisticsScreen(
+        morningStreak: tasksVm.morningStreak,
+        eveningStreak: tasksVm.eveningStreak,
+        sleepStreak: tasksVm.sleepStreak,
+      ),
+    'settings' => const SettingsScreen(),
+    'settings_account' => const SettingsScreen(initialTabIndex: 3),
+    _ => null,
+  };
+
+  if (destination != null) {
+    unawaited(
+      rootNav.push(MaterialPageRoute(builder: (_) => destination)),
+    );
+    return true;
+  }
+  return false;
+}
+
 class _NotificationsInboxSheet extends StatefulWidget {
   final void Function(int tabIndex)? onSwitchTab;
 
@@ -52,18 +132,29 @@ class _NotificationsInboxSheetState extends State<_NotificationsInboxSheet> {
   static const Color _goldLight = Color(0xFFFDE68A);
   static const Color _emerald = Color(0xFF10B981);
 
+  NotificationsCenterViewModel? _notifVm;
+
   @override
   void initState() {
     super.initState();
+    _notifVm = Provider.of<NotificationsCenterViewModel>(context, listen: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final prayerTimes =
           Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+      final notifVm = _notifVm ??
+          Provider.of<NotificationsCenterViewModel>(context, listen: false);
+      notifVm.setInboxVisible(true);
       unawaited(
-        Provider.of<NotificationsCenterViewModel>(context, listen: false)
-            .refreshNotifications(prayerTimes: prayerTimes),
+        notifVm.refreshNotifications(prayerTimes: prayerTimes, force: true),
       );
     });
+  }
+
+  @override
+  void dispose() {
+    _notifVm?.setInboxVisible(false);
+    super.dispose();
   }
 
   String _formatRelativeTime(DateTime dt) {
@@ -101,57 +192,12 @@ class _NotificationsInboxSheetState extends State<_NotificationsInboxSheet> {
 
     if (item.actionType == AppNotificationActionType.openRoute &&
         (item.actionTarget ?? '').isNotEmpty) {
-      final rootNav = Navigator.of(context);
-      final target = item.actionTarget!;
-      final tasksVm = Provider.of<TasksViewModel>(context, listen: false);
-      final coords = tasksVm.prayerTimes?.coordinates ??
-          Coordinates(21.4225, 39.8262);
-      rootNav.pop();
-
-      if (target == 'community' && widget.onSwitchTab != null) {
-        widget.onSwitchTab!(3);
-        return;
-      }
-      if (target == 'statistics' && widget.onSwitchTab != null) {
-        widget.onSwitchTab!(4);
-        return;
-      }
-      if (target == 'services' && widget.onSwitchTab != null) {
-        widget.onSwitchTab!(2);
-        return;
-      }
-
-      final Widget? destination = switch (target) {
-        'friday_sunan' => const FridaySunanScreen(),
-        'surah_kahf' => const SurahKahfScreen(),
-        'quran' => const QuranIndexScreen(openLastReadOnStart: true),
-        'tasbeeh' => const CustomTasbeehScreen(),
-        'community' => const CommunityPostsScreen(),
-        'adhkar_morning' => const AthkarDetailsScreen(
-            title: 'أذكار الصباح',
-            isMorning: true,
-          ),
-        'adhkar_evening' => const AthkarDetailsScreen(
-            title: 'أذكار المساء',
-            isMorning: false,
-          ),
-        'radio' => const RadioScreen(),
-        'happiness_jar' => const HappinessJarScreen(),
-        'qibla' => QiblaScreen(coordinates: coords),
-        'statistics' => StatisticsScreen(
-            morningStreak: tasksVm.morningStreak,
-            eveningStreak: tasksVm.eveningStreak,
-            sleepStreak: tasksVm.sleepStreak,
-          ),
-        'settings' => const SettingsScreen(),
-        _ => null,
-      };
-
-      if (destination != null) {
-        unawaited(
-          rootNav.push(MaterialPageRoute(builder: (_) => destination)),
-        );
-      }
+      await openAppInboxRouteTarget(
+        context,
+        target: item.actionTarget!,
+        onSwitchTab: widget.onSwitchTab,
+        popCurrentRoute: true,
+      );
     }
   }
 
@@ -380,7 +426,9 @@ class _NotificationsInboxSheetState extends State<_NotificationsInboxSheet> {
                 ? 'أذكار الصباح ☀️'
                 : item.actionTarget == 'adhkar_evening'
                     ? 'أذكار المساء 🌆'
-                    : 'سنة الجمعة 🕌')
+                    : item.actionTarget == 'surah_mulk'
+                        ? 'وقت النوم 🌙'
+                        : 'سنة الجمعة 🕌')
             : (isInteractive ? 'إشعار تفاعلي ⚡' : 'إشعار عام 📢'));
 
     final iconData = isEditReq

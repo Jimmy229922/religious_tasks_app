@@ -11,6 +11,7 @@ import 'package:religious_tasks_app/features/athkar/screens/friday_sunan_screen.
 import 'package:religious_tasks_app/features/athkar/screens/halqat_dhikr_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/prophet_prayers_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/qiyam_layl_screen.dart';
+import 'package:religious_tasks_app/features/athkar/screens/shared_dhikr_circles_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/various_athkar_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/mosques/screens/nearby_mosques_screen.dart';
@@ -108,6 +109,19 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
             color: const Color(0xFFD4AF37),
             onTap: () => Navigator.push(
                 context, MaterialPageRoute(builder: (_) => const KhatmahScreen())),
+          ),
+          AppFeatureItem(
+            title: "حلقات الصدقة الجارية",
+            description: "أنشئ حلقة تسبيح جماعي بالرابط يشارك فيها أهلك وأحبابك لحظة بلحظة",
+            icon: Icons.volunteer_activism_rounded,
+            color: const Color(0xFFD4AF37),
+            badge: "تفاعلي",
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const SharedDhikrCirclesScreen(),
+              ),
+            ),
           ),
           AppFeatureItem(
             title: "حلقة الذكر",

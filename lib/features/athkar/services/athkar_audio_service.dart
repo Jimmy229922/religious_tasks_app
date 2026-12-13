@@ -3,15 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:religious_tasks_app/core/services/athkar_tracking_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/features/athkar/models/dhikr_item.dart';
-import 'package:religious_tasks_app/features/quran/services/quran_audio_service.dart';
-import 'package:religious_tasks_app/shared/services/audio/radio_service.dart';
+import 'package:religious_tasks_app/shared/services/audio/shared_audio_player_service.dart';
 
 enum AthkarPlaybackStatus {
   idle,
@@ -89,6 +87,7 @@ class AthkarAudioService {
 
   static final AthkarAudioService instance = AthkarAudioService._();
 
+  static const String _ownerId = 'athkar';
   static const String _cacheFolderName = 'athkar_audio_cache';
   static const int _maxCacheBytes = 30 * 1024 * 1024;
   static const Duration _downloadTimeout = Duration(seconds: 15);
@@ -103,16 +102,11 @@ class AthkarAudioService {
       counterIncrementNotifier =
       ValueNotifier<({String categoryKey, int allIndex, int current})?>(null);
 
-  AudioPlayer? _player;
-  StreamSubscription<PlayerState>? _playerStateSub;
   bool _disposed = false;
   int _playToken = 0;
   int _sourceReadyToken = -1;
   int _startedPlayingToken = -1;
   int _completedToken = -1;
-  final http.Client _httpClient = http.Client();
-  final Map<String, Future<File?>> _inflightDownloads =
-      <String, Future<File?>>{};
 
   List<DhikrItem> _playlist = const <DhikrItem>[];
   String? _activeCategoryKey;
@@ -174,48 +168,57 @@ class AthkarAudioService {
     }
   }
 
-  Future<AudioPlayer> _ensurePlayerInitialized() async {
-    await RadioService.ensureBackgroundConfigured();
-    if (_player != null) return _player!;
+  void _handlePlayerState(PlayerState playerState) {
+    if (_disposed || !SharedAudioPlayerService.instance.isOwner(_ownerId)) {
+      return;
+    }
+    final token = _playToken;
+    final current = stateNotifier.value;
+    if (!current.isActive) return;
 
-    final player = AudioPlayer();
-    _playerStateSub = player.playerStateStream.listen((playerState) {
-      if (_disposed) return;
-      final token = _playToken;
-      final current = stateNotifier.value;
-      if (!current.isActive) return;
+    if (playerState.processingState == ProcessingState.ready) {
+      _sourceReadyToken = token;
+    }
 
-      if (playerState.processingState == ProcessingState.ready) {
-        _sourceReadyToken = token;
-      }
-
-      if (playerState.playing) {
-        if (token == _sourceReadyToken) {
-          _startedPlayingToken = token;
-          if (current.status != AthkarPlaybackStatus.playing) {
-            _emitState(current.copyWith(
-              status: AthkarPlaybackStatus.playing,
-              clearError: true,
-            ));
-          }
-        }
-      } else {
-        if (token == _startedPlayingToken &&
-            playerState.processingState != ProcessingState.completed &&
-            current.status == AthkarPlaybackStatus.playing) {
-          _emitState(current.copyWith(status: AthkarPlaybackStatus.paused));
+    if (playerState.playing) {
+      if (token == _sourceReadyToken) {
+        _startedPlayingToken = token;
+        if (current.status != AthkarPlaybackStatus.playing) {
+          _emitState(current.copyWith(
+            status: AthkarPlaybackStatus.playing,
+            clearError: true,
+          ));
         }
       }
-
-      if (playerState.processingState == ProcessingState.completed) {
-        if (token != _sourceReadyToken || _completedToken == token) return;
-        _completedToken = token;
-        unawaited(_handleTrackCompleted(token));
+    } else {
+      if (token == _startedPlayingToken &&
+          playerState.processingState != ProcessingState.completed &&
+          current.status == AthkarPlaybackStatus.playing) {
+        _emitState(current.copyWith(status: AthkarPlaybackStatus.paused));
       }
-    });
+    }
 
-    _player = player;
-    return player;
+    if (playerState.processingState == ProcessingState.completed) {
+      if (token != _sourceReadyToken || _completedToken == token) return;
+      _completedToken = token;
+      unawaited(_handleTrackCompleted(token));
+    }
+  }
+
+  Future<void> _releaseOwnershipToIdle() async {
+    _playToken++;
+    _sourceReadyToken = -1;
+    _startedPlayingToken = -1;
+    _completedToken = -1;
+    _emitState(AthkarPlaybackState.idle);
+  }
+
+  Future<AudioPlayer> _ensurePlayerInitialized() {
+    return SharedAudioPlayerService.instance.acquirePlayer(
+      ownerId: _ownerId,
+      onOwnershipLost: _releaseOwnershipToIdle,
+      onPlayerState: _handlePlayerState,
+    );
   }
 
   void syncItemProgress(String categoryKey, int allIndex, int current) {
@@ -352,7 +355,10 @@ class AthkarAudioService {
     await _startCurrentRepeat(continuous: continuous);
   }
 
-  Future<void> _startCurrentRepeat({required bool continuous}) async {
+  Future<void> _startCurrentRepeat({
+    required bool continuous,
+    int attempt = 0,
+  }) async {
     final categoryKey = _activeCategoryKey;
     final categoryTitle = _activeCategoryTitle;
     if (categoryKey == null ||
@@ -385,11 +391,6 @@ class AthkarAudioService {
     );
 
     try {
-      await RadioService().stop();
-      if (_disposed || token != _playToken) return;
-      await QuranAudioService.instance.stop();
-      if (_disposed || token != _playToken) return;
-
       final player = await _ensurePlayerInitialized();
       if (_disposed || token != _playToken) return;
 
@@ -400,19 +401,34 @@ class AthkarAudioService {
         artist: 'رفيق المسلم',
       );
 
-      final loaded = await _loadWithFallback(
+      final started = await _loadAndPlayWithFallback(
         player: player,
         token: token,
         primaryUrl: primaryUrl,
         fallbackUrl: item.fallbackAudioUrl,
         mediaItem: mediaItem,
       );
-      if (!loaded || _disposed || token != _playToken) return;
+      if (_disposed || token != _playToken) return;
+      if (!started) {
+        throw TimeoutException('athkar audio did not start');
+      }
 
-      unawaited(player.play());
+      _sourceReadyToken = token;
+      _startedPlayingToken = token;
+      _emitState(
+        stateNotifier.value.copyWith(
+          status: AthkarPlaybackStatus.playing,
+          clearError: true,
+        ),
+      );
       _prefetchNextInPlaylist(_activeAllIndex);
     } catch (_) {
       if (_disposed || token != _playToken) return;
+      if (attempt == 0) {
+        if (_disposed || token != _playToken) return;
+        await _startCurrentRepeat(continuous: continuous, attempt: 1);
+        return;
+      }
       _emitState(
         stateNotifier.value.copyWith(
           status: AthkarPlaybackStatus.error,
@@ -422,59 +438,77 @@ class AthkarAudioService {
     }
   }
 
-  Future<bool> _loadWithFallback({
+  Future<bool> _loadAndPlayWithFallback({
     required AudioPlayer player,
     required int token,
     required String primaryUrl,
     required String? fallbackUrl,
     required MediaItem mediaItem,
   }) async {
+    bool isCancelled() => _disposed || token != _playToken;
+
     final primaryCached = await _getCachedFile(primaryUrl);
-    if (_disposed || token != _playToken) return false;
+    if (isCancelled()) return false;
 
     if (primaryCached != null) {
       try {
-        await player.setAudioSource(
-          AudioSource.file(primaryCached.path, tag: mediaItem),
-          initialPosition: Duration.zero,
+        final started = await SharedAudioPlayerService.instance.loadAndPlay(
+          ownerId: _ownerId,
+          player: player,
+          source: AudioSource.file(primaryCached.path, tag: mediaItem),
+          isCancelled: isCancelled,
         );
-        return true;
+        if (started) return true;
       } catch (_) {}
+      if (isCancelled()) return false;
     }
 
     if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
       final fallbackCached = await _getCachedFile(fallbackUrl);
-      if (_disposed || token != _playToken) return false;
+      if (isCancelled()) return false;
       if (fallbackCached != null) {
         try {
-          await player.setAudioSource(
-            AudioSource.file(fallbackCached.path, tag: mediaItem),
-            initialPosition: Duration.zero,
+          final started = await SharedAudioPlayerService.instance.loadAndPlay(
+            ownerId: _ownerId,
+            player: player,
+            source: AudioSource.file(fallbackCached.path, tag: mediaItem),
+            isCancelled: isCancelled,
           );
-          return true;
+          if (started) return true;
         } catch (_) {}
+        if (isCancelled()) return false;
       }
     }
 
     try {
-      await player.setAudioSource(
-        AudioSource.uri(Uri.parse(primaryUrl), tag: mediaItem),
-        initialPosition: Duration.zero,
+      final started = await SharedAudioPlayerService.instance.loadAndPlay(
+        ownerId: _ownerId,
+        player: player,
+        source: AudioSource.uri(Uri.parse(primaryUrl), tag: mediaItem),
+        isCancelled: isCancelled,
       );
-      unawaited(_downloadToCache(primaryUrl));
-      return true;
+      if (started) {
+        unawaited(_downloadToCache(primaryUrl));
+        return true;
+      }
     } catch (_) {
-      if (_disposed || token != _playToken) return false;
-      if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
-        await player.setAudioSource(
-          AudioSource.uri(Uri.parse(fallbackUrl), tag: mediaItem),
-          initialPosition: Duration.zero,
-        );
+      if (isCancelled()) return false;
+    }
+
+    if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
+      final started = await SharedAudioPlayerService.instance.loadAndPlay(
+        ownerId: _ownerId,
+        player: player,
+        source: AudioSource.uri(Uri.parse(fallbackUrl), tag: mediaItem),
+        isCancelled: isCancelled,
+      );
+      if (started) {
         unawaited(_downloadToCache(fallbackUrl));
         return true;
       }
-      rethrow;
     }
+
+    return false;
   }
 
   Future<void> _handleTrackCompleted(int token) async {
@@ -583,15 +617,13 @@ class AthkarAudioService {
     _sourceReadyToken = -1;
     _startedPlayingToken = -1;
     _completedToken = -1;
-    try {
-      await _player?.stop();
-    } catch (_) {}
+    await SharedAudioPlayerService.instance.releaseOwner(_ownerId);
     _emitState(AthkarPlaybackState.idle);
   }
 
   Future<void> pause() async {
     try {
-      await _player?.pause();
+      await SharedAudioPlayerService.instance.playerIfOwner(_ownerId)?.pause();
     } catch (_) {}
     final current = stateNotifier.value;
     if (current.isActive && current.status != AthkarPlaybackStatus.paused) {
@@ -607,15 +639,25 @@ class AthkarAudioService {
       return;
     }
     try {
-      final player = await _ensurePlayerInitialized();
-      if (_disposed) return;
+      final player = SharedAudioPlayerService.instance.playerIfOwner(_ownerId);
+      if (player == null) {
+        await retry();
+        return;
+      }
+      final resumedToken = _playToken;
+      final started =
+          await SharedAudioPlayerService.instance.startAndVerifyPlaying(
+        ownerId: _ownerId,
+        player: player,
+        isCancelled: () => _disposed || resumedToken != _playToken,
+      );
+      if (_disposed || resumedToken != _playToken || !started) return;
       _emitState(
         current.copyWith(
           status: AthkarPlaybackStatus.playing,
           clearError: true,
         ),
       );
-      unawaited(player.play());
     } catch (_) {
       _emitState(
         current.copyWith(
@@ -671,7 +713,10 @@ class AthkarAudioService {
   }
 
   Future<void> stop() async {
-    if (!stateNotifier.value.isActive && _player == null) return;
+    if (!stateNotifier.value.isActive &&
+        !SharedAudioPlayerService.instance.isOwner(_ownerId)) {
+      return;
+    }
     await _finishToIdle();
   }
 
@@ -729,75 +774,27 @@ class AthkarAudioService {
     return null;
   }
 
-  Future<File?> _downloadToCache(String url) {
-    final existing = _inflightDownloads[url];
-    if (existing != null) return existing;
-
-    final future = _performDownloadToCache(url).whenComplete(() {
-      _inflightDownloads.remove(url);
-    });
-    _inflightDownloads[url] = future;
-    return future;
-  }
-
-  Future<File?> _performDownloadToCache(String url) async {
-    try {
-      final cached = await _getCachedFile(url);
-      if (cached != null) return cached;
-
-      final response = await _httpClient
-          .get(Uri.parse(url))
-          .timeout(_downloadTimeout);
-      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
-        return null;
-      }
-
-      final dir = await _cacheDirectory();
-      final fileName = _cacheFileNameForUrl(url);
-      final targetFile = File('${dir.path}/$fileName');
-      final tmpFile = File('${dir.path}/$fileName.tmp');
-      await tmpFile.writeAsBytes(response.bodyBytes, flush: true);
-      if (await targetFile.exists()) {
-        await targetFile.delete();
-      }
-      await tmpFile.rename(targetFile.path);
-      unawaited(_pruneCacheIfNeeded(dir));
-      return targetFile;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> _pruneCacheIfNeeded(Directory dir) async {
-    try {
-      final entities = await dir.list().toList();
-      final files = <({File file, int size, DateTime modified})>[];
-      int totalBytes = 0;
-
-      for (final entity in entities) {
-        if (entity is! File || entity.path.endsWith('.tmp')) continue;
-        final stat = await entity.stat();
-        totalBytes += stat.size;
-        files.add((file: entity, size: stat.size, modified: stat.modified));
-      }
-
-      if (totalBytes <= _maxCacheBytes) return;
-
-      files.sort((a, b) => a.modified.compareTo(b.modified));
-      for (final entry in files) {
-        if (totalBytes <= _maxCacheBytes) break;
-        await entry.file.delete();
-        totalBytes -= entry.size;
-      }
-    } catch (_) {}
+  Future<File?> _downloadToCache(String url) async {
+    final dir = await _cacheDirectory();
+    final targetFile = File('${dir.path}/${_cacheFileNameForUrl(url)}');
+    return SharedAudioCache.instance.downloadToFile(
+      url: url,
+      targetFile: targetFile,
+      minValidBytes: 0,
+      timeout: _downloadTimeout,
+      onStored: () {
+        unawaited(
+          SharedAudioCache.instance.pruneDirectory(
+            rootDir: dir,
+            maxBytes: _maxCacheBytes,
+          ),
+        );
+      },
+    );
   }
 
   Future<void> dispose() async {
     _disposed = true;
-    await _playerStateSub?.cancel();
-    _playerStateSub = null;
-    await _player?.dispose();
-    _player = null;
-    _httpClient.close();
+    await SharedAudioPlayerService.instance.releaseOwner(_ownerId);
   }
 }

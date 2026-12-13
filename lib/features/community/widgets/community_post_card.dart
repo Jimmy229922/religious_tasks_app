@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 
 import '../models/community_post.dart';
+import '../models/verification_badge.dart';
 
 class CommunityPostCard extends StatelessWidget {
   static const Color _gold = Color(0xFFD4AF37);
@@ -143,6 +145,13 @@ class CommunityPostCard extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (post.authorBadge != AccountBadgeStatus.none) ...[
+                          const SizedBox(width: 4),
+                          VerificationBadgeIcon(
+                            status: post.authorBadge,
+                            size: isPinned ? 14 : 16,
+                          ),
+                        ],
                         if (post.isMine) ...[
                           const SizedBox(width: 6),
                           Container(
@@ -396,6 +405,57 @@ class CommunityPostCard extends StatelessWidget {
                 },
               ),
               const Spacer(),
+              if (post.status == CommunityPostStatus.approved)
+                InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    showDialog<void>(
+                      context: context,
+                      builder: (_) => IslamicCardGeneratorDialog(
+                        title: post.category.label,
+                        content: post.content,
+                        subtitle: 'بقلم: ${post.authorName} • خواطر الخير',
+                      ),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: isPinned
+                        ? const EdgeInsets.symmetric(horizontal: 9, vertical: 4)
+                        : const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 6,
+                          ),
+                    decoration: BoxDecoration(
+                      color: _gold.withValues(alpha: isDark ? 0.14 : 0.1),
+                      borderRadius: BorderRadius.circular(isPinned ? 11 : 14),
+                      border: Border.all(
+                        color: _gold.withValues(alpha: isDark ? 0.45 : 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.ios_share_rounded,
+                          size: isPinned ? 14 : 16,
+                          color: isDark ? _goldLight : const Color(0xFF92400E),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'مشاركة كصورة',
+                          style: GoogleFonts.cairo(
+                            fontSize: isPinned ? 10 : 11,
+                            fontWeight: FontWeight.bold,
+                            color: isDark
+                                ? _goldLight
+                                : const Color(0xFF92400E),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               if (showStatusBadge && post.status == CommunityPostStatus.pending)
                 Text(
                   'بانتظار الموافقة',

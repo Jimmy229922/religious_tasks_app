@@ -6,8 +6,10 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 
 import '../models/community_post.dart';
+import '../models/verification_badge.dart';
 import '../providers/community_view_model.dart';
 import '../services/community_service.dart';
+import '../services/referral_verification_service.dart';
 import '../widgets/community_post_card.dart';
 
 class CommunityPostsScreen extends StatefulWidget {
@@ -384,17 +386,42 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                       ),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                          nameLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.cairo(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: hasName
-                                ? Colors.white
-                                : _goldLight.withValues(alpha: 0.9),
-                          ),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                nameLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.cairo(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: hasName
+                                      ? Colors.white
+                                      : _goldLight.withValues(alpha: 0.9),
+                                ),
+                              ),
+                            ),
+                            if (hasName)
+                              ValueListenableBuilder<ReferralProfileStatus?>(
+                                valueListenable: ReferralVerificationService
+                                    .instance.profileNotifier,
+                                builder: (context, profile, _) {
+                                  if (profile == null ||
+                                      profile.badgeStatus ==
+                                          AccountBadgeStatus.none) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 5),
+                                    child: VerificationBadgeIcon(
+                                      status: profile.badgeStatus,
+                                      size: 15,
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
                         ),
                       ),
                       Container(
@@ -1021,6 +1048,7 @@ class _ComposePostSheet extends StatefulWidget {
   final String initialDisplayName;
   final bool needsName;
   final int remainingPosts;
+  final int maxPosts;
   final String? initialContent;
   final CommunityPostCategory initialCategory;
 
@@ -1029,6 +1057,7 @@ class _ComposePostSheet extends StatefulWidget {
     required this.initialDisplayName,
     required this.needsName,
     required this.remainingPosts,
+    required this.maxPosts,
     this.initialContent,
     this.initialCategory = CommunityPostCategory.thought,
   });
@@ -1143,9 +1172,10 @@ Future<bool> showCommunityComposeFlow(
 
   final quota = vm.quota;
   if (quota != null && !quota.canPost) {
+    final maxAr = QuranTextFormatter.toArabicDigits(quota.maxPosts.toString());
     _showCommunitySnack(
       context,
-      'وصلت للحد الأقصى (٥ منشورات خلال ٣٠ يوماً). يمكنك النشر مجدداً بعد انتهاء المدة.',
+      'وصلت للحد الأقصى ($maxAr منشورات خلال ٣٠ يوماً). يمكنك النشر مجدداً بعد انتهاء المدة.',
       isError: true,
     );
     return false;
@@ -1160,6 +1190,7 @@ Future<bool> showCommunityComposeFlow(
       initialDisplayName: quota?.displayName ?? '',
       needsName: !(quota?.hasDisplayName ?? false),
       remainingPosts: quota?.remainingPosts ?? 5,
+      maxPosts: quota?.maxPosts ?? 5,
       initialContent: initialContent,
       initialCategory: initialCategory,
     ),
@@ -1310,7 +1341,7 @@ class _ComposePostSheetState extends State<_ComposePostSheet> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      'متبقي ${QuranTextFormatter.toArabicDigits(widget.remainingPosts.toString())} من ٥',
+                      'متبقي ${QuranTextFormatter.toArabicDigits(widget.remainingPosts.toString())} من ${QuranTextFormatter.toArabicDigits(widget.maxPosts.toString())}',
                       style: GoogleFonts.cairo(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,

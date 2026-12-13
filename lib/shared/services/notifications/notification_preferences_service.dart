@@ -16,7 +16,7 @@ class NotificationPreferencesService {
     'isha',
   ];
   static const List<int> dhikrIntervalOptions = [5, 10, 15, 60, 90, 120];
-  static const List<int> salawatIntervalOptions = [15, 30, 45, 60, 90, 120];
+  static const List<int> salawatIntervalOptions = [5, 10, 15, 30, 45, 60, 90, 120];
   static const List<int> preAdhanReminderOptions = [5, 10, 15];
   static const List<int> postAdhanReminderOptions = [5, 10, 15];
 
@@ -32,8 +32,21 @@ class NotificationPreferencesService {
   static const String morningAthkarMinuteKey = 'morning_athkar_minute_v1';
   static const String eveningAthkarHourKey = 'evening_athkar_hour_v1';
   static const String eveningAthkarMinuteKey = 'evening_athkar_minute_v1';
+  static const String autoAthkarFullscreenEnabledKey =
+      'auto_athkar_fullscreen_enabled_v1';
+  static const String surahMulkBubbleEnabledKey =
+      'surah_mulk_bubble_enabled_v1';
+  static const String surahMulkHourKey = 'surah_mulk_hour_v1';
+  static const String surahMulkMinuteKey = 'surah_mulk_minute_v1';
+  static const String dhikrDisplayModeKey = 'dhikr_display_mode_v1';
   static const String floatingDhikrEnabledKey = 'floating_dhikr_enabled_v1';
+  static const String quietHoursEnabledKey = 'quiet_hours_enabled_v1';
+  static const String quietHoursStartHourKey = 'quiet_hours_start_hour_v1';
+  static const String quietHoursStartMinuteKey = 'quiet_hours_start_minute_v1';
+  static const String quietHoursEndHourKey = 'quiet_hours_end_hour_v1';
+  static const String quietHoursEndMinuteKey = 'quiet_hours_end_minute_v1';
   static const String selectedMoazzenIdKey = 'selected_moazzen_id_v1';
+  static const String moazzenUserSelectedKey = 'moazzen_user_selected_v1';
   static const String salawatReminderEnabledKey = 'salawat_reminder_enabled_v1';
   static const String salawatIntervalKey = 'salawat_interval_minutes_v1';
   static const String stopAdhanOnVolumeButtonKey =
@@ -76,11 +89,29 @@ class NotificationPreferencesService {
         prefs.getBool(stopSalawatOnVolumeButtonKey) ??
             defaults.stopSalawatOnVolumeButton;
 
-    // Ensure Android native service preferences stay synced
     _syncVolumeStopSettingsToNative(
       stopAdhan: stopAdhanOnVolume,
       stopSalawat: stopSalawatOnVolume,
     );
+
+    final bool legacyFloating = prefs.getBool(floatingDhikrEnabledKey) ?? false;
+    bool hourlyEnabled =
+        prefs.getBool(hourlyDhikrEnabledKey) ?? defaults.hourlyDhikrEnabled;
+    final int? storedModeIndex = prefs.getInt(dhikrDisplayModeKey);
+    final DhikrDisplayMode displayMode;
+    if (storedModeIndex == null) {
+      displayMode = legacyFloating
+          ? DhikrDisplayMode.floatingOverlay
+          : DhikrDisplayMode.systemNotification;
+      if (legacyFloating && !hourlyEnabled) {
+        hourlyEnabled = true;
+        await prefs.setBool(hourlyDhikrEnabledKey, true);
+      }
+      await prefs.setInt(dhikrDisplayModeKey, displayMode.index);
+    } else {
+      displayMode = DhikrDisplayMode.values[
+          storedModeIndex.clamp(0, DhikrDisplayMode.values.length - 1)];
+    }
 
     return defaults.copyWith(
       adhanEnabled: adhanEnabled,
@@ -96,13 +127,36 @@ class NotificationPreferencesService {
       morningAthkarMinute: prefs.getInt(morningAthkarMinuteKey)?.clamp(0, 59),
       eveningAthkarHour: prefs.getInt(eveningAthkarHourKey)?.clamp(0, 23),
       eveningAthkarMinute: prefs.getInt(eveningAthkarMinuteKey)?.clamp(0, 59),
-      hourlyDhikrEnabled:
-          prefs.getBool(hourlyDhikrEnabledKey) ?? defaults.hourlyDhikrEnabled,
+      autoAthkarFullscreenEnabled:
+          prefs.getBool(autoAthkarFullscreenEnabledKey) ??
+              defaults.autoAthkarFullscreenEnabled,
+      surahMulkBubbleEnabled: prefs.getBool(surahMulkBubbleEnabledKey) ??
+          defaults.surahMulkBubbleEnabled,
+      surahMulkHour:
+          (prefs.getInt(surahMulkHourKey) ?? defaults.surahMulkHour)
+              .clamp(0, 23),
+      surahMulkMinute:
+          (prefs.getInt(surahMulkMinuteKey) ?? defaults.surahMulkMinute)
+              .clamp(0, 59),
+      hourlyDhikrEnabled: hourlyEnabled,
       hourlyDhikrIntervalMinutes: dhikrIntervalOptions.contains(storedInterval)
           ? storedInterval!
           : defaults.hourlyDhikrIntervalMinutes,
-      floatingDhikrEnabled: prefs.getBool(floatingDhikrEnabledKey) ??
-          defaults.floatingDhikrEnabled,
+      dhikrDisplayMode: displayMode,
+      quietHoursEnabled:
+          prefs.getBool(quietHoursEnabledKey) ?? defaults.quietHoursEnabled,
+      quietHoursStartHour:
+          (prefs.getInt(quietHoursStartHourKey) ?? defaults.quietHoursStartHour)
+              .clamp(0, 23),
+      quietHoursStartMinute: (prefs.getInt(quietHoursStartMinuteKey) ??
+              defaults.quietHoursStartMinute)
+          .clamp(0, 59),
+      quietHoursEndHour:
+          (prefs.getInt(quietHoursEndHourKey) ?? defaults.quietHoursEndHour)
+              .clamp(0, 23),
+      quietHoursEndMinute: (prefs.getInt(quietHoursEndMinuteKey) ??
+              defaults.quietHoursEndMinute)
+          .clamp(0, 59),
       selectedMoazzenId:
           prefs.getString(selectedMoazzenIdKey) ?? defaults.selectedMoazzenId,
       salawatReminderEnabled: prefs.getBool(salawatReminderEnabledKey) ??
@@ -190,6 +244,17 @@ class NotificationPreferencesService {
     }
   }
 
+  Future<void> setSurahMulkBubbleEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(surahMulkBubbleEnabledKey, value);
+  }
+
+  Future<void> setSurahMulkTime(int hour, int minute) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(surahMulkHourKey, hour.clamp(0, 23));
+    await prefs.setInt(surahMulkMinuteKey, minute.clamp(0, 59));
+  }
+
   Future<void> setEveningAthkarTime(int? hour, int? minute) async {
     final prefs = await SharedPreferences.getInstance();
     if (hour == null || minute == null) {
@@ -201,9 +266,19 @@ class NotificationPreferencesService {
     }
   }
 
+  Future<void> setAutoAthkarFullscreenEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(autoAthkarFullscreenEnabledKey, value);
+  }
+
   Future<void> setHourlyDhikrEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(hourlyDhikrEnabledKey, value);
+    final modeIdx = prefs.getInt(dhikrDisplayModeKey) ?? 0;
+    await prefs.setBool(
+      floatingDhikrEnabledKey,
+      value && modeIdx == DhikrDisplayMode.floatingOverlay.index,
+    );
   }
 
   Future<void> setHourlyDhikrIntervalMinutes(int minutes) async {
@@ -211,14 +286,49 @@ class NotificationPreferencesService {
     await prefs.setInt(hourlyDhikrIntervalKey, minutes);
   }
 
+  Future<void> setDhikrDisplayMode(DhikrDisplayMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(dhikrDisplayModeKey, mode.index);
+    final enabled = prefs.getBool(hourlyDhikrEnabledKey) ?? true;
+    await prefs.setBool(
+      floatingDhikrEnabledKey,
+      enabled && mode == DhikrDisplayMode.floatingOverlay,
+    );
+  }
+
   Future<void> setFloatingDhikrEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
+    final nextMode = value
+        ? DhikrDisplayMode.floatingOverlay
+        : DhikrDisplayMode.systemNotification;
+    await prefs.setInt(dhikrDisplayModeKey, nextMode.index);
+    if (value) {
+      await prefs.setBool(hourlyDhikrEnabledKey, true);
+    }
     await prefs.setBool(floatingDhikrEnabledKey, value);
+  }
+
+  Future<void> setQuietHoursEnabled(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(quietHoursEnabledKey, value);
+  }
+
+  Future<void> setQuietHoursStart(int hour, int minute) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(quietHoursStartHourKey, hour.clamp(0, 23));
+    await prefs.setInt(quietHoursStartMinuteKey, minute.clamp(0, 59));
+  }
+
+  Future<void> setQuietHoursEnd(int hour, int minute) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(quietHoursEndHourKey, hour.clamp(0, 23));
+    await prefs.setInt(quietHoursEndMinuteKey, minute.clamp(0, 59));
   }
 
   Future<void> setSelectedMoazzenId(String moazzenId) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(selectedMoazzenIdKey, moazzenId);
+    await prefs.setBool(moazzenUserSelectedKey, true);
   }
 
   Future<void> setSalawatReminderEnabled(bool value) async {
@@ -254,10 +364,21 @@ class NotificationPreferencesService {
     await prefs.setInt(happinessJarMinuteKey, minute.clamp(0, 59));
   }
 
+  static bool? _lastSyncedStopAdhan;
+  static bool? _lastSyncedStopSalawat;
+
   Future<void> _syncVolumeStopSettingsToNative({
     bool? stopAdhan,
     bool? stopSalawat,
   }) async {
+    final nextAdhan = stopAdhan ?? _lastSyncedStopAdhan;
+    final nextSalawat = stopSalawat ?? _lastSyncedStopSalawat;
+    if (_lastSyncedStopAdhan != null &&
+        _lastSyncedStopSalawat != null &&
+        nextAdhan == _lastSyncedStopAdhan &&
+        nextSalawat == _lastSyncedStopSalawat) {
+      return;
+    }
     try {
       await _nativeAdhanChannel.invokeMethod<void>(
         'setVolumeStopSettings',
@@ -266,6 +387,8 @@ class NotificationPreferencesService {
           if (stopSalawat != null) 'stopSalawatOnVolume': stopSalawat,
         },
       );
+      if (stopAdhan != null) _lastSyncedStopAdhan = stopAdhan;
+      if (stopSalawat != null) _lastSyncedStopSalawat = stopSalawat;
     } catch (_) {
       // Safe no-op on non-Android platforms or in unit tests
     }

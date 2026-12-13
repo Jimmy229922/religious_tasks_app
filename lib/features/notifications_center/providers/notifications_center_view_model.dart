@@ -7,6 +7,7 @@ import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
 import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
+import 'package:religious_tasks_app/shared/services/notifications/fcm_push_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -25,12 +26,16 @@ class NotificationsCenterViewModel extends ChangeNotifier {
   static const String _welcomeTitlePrefix = 'أهلاً بك في رفيق المسلم';
   static const int _maxStoredIds = 250;
   static const int _retentionDays = 15;
+  static const Duration _defaultRefreshInterval = Duration(seconds: 45);
 
   final NotificationsCenterService _service = NotificationsCenterService();
 
   List<AppInboxNotification> _remoteNotifications = [];
   List<AppInboxNotification> _smartNotifications = [];
   final List<AppInboxNotification> _athkarNotifications = [];
+  List<AppInboxNotification>? _cachedNotifications;
+  int? _cachedUnreadCount;
+  String? _cachedDayKey;
   final Set<String> _readIds = <String>{};
   final Set<String> _alertedIds = <String>{};
   final Set<String> _dismissedIds = <String>{};
@@ -40,11 +45,17 @@ class NotificationsCenterViewModel extends ChangeNotifier {
   int? _morningCustomMinute;
   int? _eveningCustomHour;
   int? _eveningCustomMinute;
+  bool _surahMulkEnabled = true;
+  int _surahMulkHour = 22;
+  int _surahMulkMinute = 0;
   bool _isLoading = false;
   bool _realtimeSubscribed = false;
   bool _hasSyncedOnce = false;
+  bool _isInboxVisible = false;
   bool _isDisposed = false;
   int _deferredInitAttempts = 0;
+  DateTime? _lastRemoteFetchAt;
+  Future<void>? _inFlightRefresh;
   Timer? _deferredInitTimer;
   Timer? _realtimeDebounceTimer;
   Timer? _nextWindowTimer;
@@ -67,8 +78,19 @@ class NotificationsCenterViewModel extends ChangeNotifier {
     return !item.createdAt.isBefore(cutoff);
   }
 
+  void _invalidateCache() {
+    _cachedNotifications = null;
+    _cachedUnreadCount = null;
+  }
+
   List<AppInboxNotification> get notifications {
     final now = DateTime.now();
+    final dayKey = _formatDateKey(now);
+    final cached = _cachedNotifications;
+    if (cached != null && _cachedDayKey == dayKey) {
+      return cached;
+    }
+
     final filteredRemote = <AppInboxNotification>[
       for (final item in _remoteNotifications)
         if (_shouldIncludeRemoteNotification(item) &&
@@ -103,7 +125,11 @@ class NotificationsCenterViewModel extends ChangeNotifier {
       }
     }
     combined.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return combined;
+    final result = List<AppInboxNotification>.unmodifiable(combined);
+    _cachedDayKey = dayKey;
+    _cachedNotifications = result;
+    _cachedUnreadCount = null;
+    return result;
   }
 
   bool get isLoading => _isLoading;
@@ -111,12 +137,18 @@ class NotificationsCenterViewModel extends ChangeNotifier {
   bool isRead(String id) => _readIds.contains(id);
 
   int get unreadCount {
+    final dayKey = _formatDateKey(DateTime.now());
+    final cachedCount = _cachedUnreadCount;
+    if (cachedCount != null && _cachedDayKey == dayKey) {
+      return cachedCount;
+    }
     int count = 0;
     for (final item in notifications) {
       if (!_readIds.contains(item.id) || item.hasPendingEditDecision) {
         count++;
       }
     }
+    _cachedUnreadCount = count;
     return count;
   }
 
@@ -125,7 +157,15 @@ class NotificationsCenterViewModel extends ChangeNotifier {
     _loadStoredAthkarLog();
     _rebuildSmartNotifications();
     _listenAuth();
+    FcmPushService.instance.incomingPushTickNotifier.addListener(
+      _onIncomingPushTick,
+    );
     Future<void>.microtask(refreshNotifications);
+  }
+
+  void _onIncomingPushTick() {
+    if (_isDisposed) return;
+    unawaited(refreshNotifications(force: true));
   }
 
   void _loadLocalTracking() {
@@ -173,6 +213,15 @@ class NotificationsCenterViewModel extends ChangeNotifier {
     _eveningCustomMinute =
         prefs.getInt(NotificationPreferencesService.eveningAthkarMinuteKey)
             ?.clamp(0, 59);
+    _surahMulkEnabled =
+        prefs.getBool(NotificationPreferencesService.surahMulkBubbleEnabledKey) ??
+            true;
+    _surahMulkHour =
+        (prefs.getInt(NotificationPreferencesService.surahMulkHourKey) ?? 22)
+            .clamp(0, 23);
+    _surahMulkMinute =
+        (prefs.getInt(NotificationPreferencesService.surahMulkMinuteKey) ?? 0)
+            .clamp(0, 59);
   }
 
   DateTime? _customTimeForDate(DateTime day, int? hour, int? minute) {
@@ -202,10 +251,25 @@ class NotificationsCenterViewModel extends ChangeNotifier {
 
   AppInboxNotification _buildAthkarInboxItem({
     required String id,
-    required bool isMorning,
+    required String type,
     required DateTime createdAt,
     required DateTime expiresAt,
   }) {
+    if (type == 'surah_mulk') {
+      return AppInboxNotification(
+        id: id,
+        title: 'سورة الملك 🌙 المنجية عند النوم',
+        body: 'أضِئ ليلتك وتحصّن بقراءة سورة الملك قبل النوم؛ اضغط هنا لفتح السورة في المصحف الآن.',
+        kind: AppNotificationKind.interactive,
+        actionType: AppNotificationActionType.openRoute,
+        actionTarget: 'surah_mulk',
+        actionLabel: 'قراءة سورة الملك الآن',
+        createdAt: createdAt,
+        expiresAt: expiresAt,
+        isLocalSmart: true,
+      );
+    }
+    final isMorning = type == 'morning';
     return AppInboxNotification(
       id: id,
       title: isMorning
@@ -250,7 +314,7 @@ class NotificationsCenterViewModel extends ChangeNotifier {
         _athkarNotifications.add(
           _buildAthkarInboxItem(
             id: id,
-            isMorning: type == 'morning',
+            type: type,
             createdAt: createdAt,
             expiresAt: expiresAt,
           ),
@@ -264,11 +328,15 @@ class NotificationsCenterViewModel extends ChangeNotifier {
     final now = DateTime.now();
     final active = _athkarNotifications
         .where((n) => _isNotExpired(n, now))
-        .take(32)
+        .take(45)
         .map(
           (n) => <String, dynamic>{
             'id': n.id,
-            'type': n.actionTarget == 'adhkar_morning' ? 'morning' : 'evening',
+            'type': switch (n.actionTarget) {
+              'adhkar_morning' => 'morning',
+              'surah_mulk' => 'surah_mulk',
+              _ => 'evening',
+            },
             'createdAt': n.createdAt.toIso8601String(),
             'expiresAt': (n.expiresAt ??
                     n.createdAt.add(const Duration(days: _retentionDays)))
@@ -295,7 +363,16 @@ class NotificationsCenterViewModel extends ChangeNotifier {
             DateTime(now.year, now.month, now.day, 15);
     final morningTomorrow = morningToday.add(const Duration(days: 1));
 
-    final candidates = [morningToday, eveningToday, morningTomorrow];
+    final candidates = <DateTime>[
+      morningToday,
+      eveningToday,
+      morningTomorrow,
+      if (_surahMulkEnabled)
+        DateTime(now.year, now.month, now.day, _surahMulkHour, _surahMulkMinute),
+      if (_surahMulkEnabled)
+        DateTime(now.year, now.month, now.day, _surahMulkHour, _surahMulkMinute)
+            .add(const Duration(days: 1)),
+    ];
     DateTime? nextTrigger;
     for (final c in candidates) {
       if (c.isAfter(now)) {
@@ -308,12 +385,13 @@ class NotificationsCenterViewModel extends ChangeNotifier {
     final delay = nextTrigger.difference(now) + const Duration(seconds: 2);
     _nextWindowTimer = Timer(delay, () {
       if (!_isDisposed) {
-        unawaited(refreshNotifications());
+        unawaited(refreshNotifications(force: true));
       }
     });
   }
 
   void _rebuildSmartNotifications() {
+    _invalidateCache();
     final now = DateTime.now();
     final times = _lastPrayerTimes;
     bool athkarChanged = false;
@@ -356,7 +434,7 @@ class NotificationsCenterViewModel extends ChangeNotifier {
         _athkarNotifications.add(
           _buildAthkarInboxItem(
             id: morningId,
-            isMorning: true,
+            type: 'morning',
             createdAt: start,
             expiresAt: start.add(const Duration(days: _retentionDays)),
           ),
@@ -397,7 +475,7 @@ class NotificationsCenterViewModel extends ChangeNotifier {
         _athkarNotifications.add(
           _buildAthkarInboxItem(
             id: eveningId,
-            isMorning: false,
+            type: 'evening',
             createdAt: start,
             expiresAt: start.add(const Duration(days: _retentionDays)),
           ),
@@ -406,47 +484,96 @@ class NotificationsCenterViewModel extends ChangeNotifier {
       }
     }
 
+    if (_surahMulkEnabled) {
+      final mulkScheduledAt = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        _surahMulkHour,
+        _surahMulkMinute,
+      );
+      if (!now.isBefore(mulkScheduledAt)) {
+        final mulkId = 'smart_surah_mulk_${_formatDateKey(now)}';
+        final exists = _athkarNotifications.any((n) => n.id == mulkId);
+        if (!exists && !_dismissedIds.contains(mulkId)) {
+          _athkarNotifications.add(
+            _buildAthkarInboxItem(
+              id: mulkId,
+              type: 'surah_mulk',
+              createdAt: mulkScheduledAt,
+              expiresAt: mulkScheduledAt.add(const Duration(days: _retentionDays)),
+            ),
+          );
+          athkarChanged = true;
+        }
+      }
+    }
+
     if (athkarChanged) {
       unawaited(_persistAthkarLog());
     }
     _scheduleNextAthkarWindowRefresh(now);
 
-    if (now.weekday != DateTime.friday) {
-      _smartNotifications = const [];
-      return;
+    final nextSmart = <AppInboxNotification>[];
+    bool isGoogleLinked = false;
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      isGoogleLinked = user != null && (user.email ?? '').isNotEmpty;
+    } catch (_) {}
+
+    if (!isGoogleLinked &&
+        StorageService.isInitialized &&
+        !_dismissedIds.contains('smart_google_link_prompt')) {
+      final anchor = DateTime(now.year, now.month, now.day, 8);
+      nextSmart.add(
+        AppInboxNotification(
+          id: 'smart_google_link_prompt',
+          title: 'اربط حساب Gmail لتوثيق حسابك ☑️',
+          body: 'سجّل بحساب Google لحفظ عباداتك سحابياً، واستخراج رمز دعوتك، والحصول على العلامة الزرقاء عند دعوة ٥ أصدقاء.',
+          kind: AppNotificationKind.interactive,
+          actionType: AppNotificationActionType.openRoute,
+          actionTarget: 'settings_account',
+          actionLabel: 'فتح صفحة ربط Gmail',
+          createdAt: anchor,
+          expiresAt: anchor.add(const Duration(days: _retentionDays)),
+          isLocalSmart: true,
+        ),
+      );
     }
 
-    final todayKey = SurahKahfScreen.todayDateKey();
-    final kahfDone = StorageService.isInitialized &&
-        StorageService.instance.prefs
-                .getString(SurahKahfScreen.fridayDismissedDateKey) ==
-            todayKey;
-    if (kahfDone) {
-      _smartNotifications = const [];
-      return;
+    if (now.weekday == DateTime.friday) {
+      final todayKey = SurahKahfScreen.todayDateKey();
+      final kahfDone = StorageService.isInitialized &&
+          StorageService.instance.prefs
+                  .getString(SurahKahfScreen.fridayDismissedDateKey) ==
+              todayKey;
+      if (!kahfDone) {
+        final fridayStart = DateTime(now.year, now.month, now.day, 6);
+        nextSmart.add(
+          AppInboxNotification(
+            id: 'smart_friday_kahf_$todayKey',
+            title: 'جمعة مباركة 🕌 قراءة سورة الكهف',
+            body: 'لا تنسَ نور ما بين الجمعتين اليوم. اضغط هنا لقراءة سورة الكهف واستماعها أو إحياء سنن الجمعة.',
+            kind: AppNotificationKind.interactive,
+            actionType: AppNotificationActionType.openRoute,
+            actionTarget: 'surah_kahf',
+            actionLabel: 'قراءة سورة الكهف الآن',
+            createdAt: fridayStart,
+            expiresAt: fridayStart.add(const Duration(days: _retentionDays)),
+            isLocalSmart: true,
+          ),
+        );
+      }
     }
 
-    final fridayStart = DateTime(now.year, now.month, now.day, 6);
-    _smartNotifications = [
-      AppInboxNotification(
-        id: 'smart_friday_kahf_$todayKey',
-        title: 'جمعة مباركة 🕌 قراءة سورة الكهف',
-        body: 'لا تنسَ نور ما بين الجمعتين اليوم. اضغط هنا لقراءة سورة الكهف واستماعها أو إحياء سنن الجمعة.',
-        kind: AppNotificationKind.interactive,
-        actionType: AppNotificationActionType.openRoute,
-        actionTarget: 'surah_kahf',
-        actionLabel: 'قراءة سورة الكهف الآن',
-        createdAt: fridayStart,
-        expiresAt: fridayStart.add(const Duration(days: _retentionDays)),
-        isLocalSmart: true,
-      ),
-    ];
+    _smartNotifications = nextSmart;
   }
 
   void _listenAuth() {
     if (_authSub != null || !_service.isReady) return;
-    _authSub = _service.authStateChanges.listen((_) {
-      unawaited(refreshNotifications());
+    _authSub = _service.authStateChanges.listen((data) {
+      if (data.event == AuthChangeEvent.initialSession) return;
+      unawaited(refreshNotifications(force: true));
     });
   }
 
@@ -477,84 +604,150 @@ class NotificationsCenterViewModel extends ChangeNotifier {
     _realtimeDebounceTimer?.cancel();
     _realtimeDebounceTimer = Timer(const Duration(milliseconds: 450), () {
       if (_isDisposed) return;
-      unawaited(refreshNotifications());
+      unawaited(refreshNotifications(force: true));
     });
   }
 
-  Future<void> refreshNotifications({PrayerTimes? prayerTimes}) async {
+  void syncLocalAthkarScheduleChanges({PrayerTimes? prayerTimes}) {
     if (_isDisposed) return;
     if (prayerTimes != null) {
       _lastPrayerTimes = prayerTimes;
     }
     _syncCustomAthkarTimesFromPrefs();
     _rebuildSmartNotifications();
+    _invalidateCache();
+    notifyListeners();
+  }
+
+  Future<void> refreshNotifications({
+    PrayerTimes? prayerTimes,
+    bool force = false,
+    Duration minInterval = _defaultRefreshInterval,
+  }) async {
+    if (_isDisposed) return;
+    if (prayerTimes != null) {
+      _lastPrayerTimes = prayerTimes;
+    }
+
+    final inFlight = _inFlightRefresh;
+    if (inFlight != null) {
+      if (!force) {
+        return inFlight;
+      }
+      await inFlight;
+      if (_isDisposed) return;
+    }
+
+    _syncCustomAthkarTimesFromPrefs();
+    _rebuildSmartNotifications();
+
     if (!_service.isReady) {
       _scheduleDeferredInitRetry();
+      if (_isInboxVisible && _markAllCurrentReadInternal()) {
+        unawaited(_persistLocalTracking());
+      }
       notifyListeners();
       return;
     }
 
-    _listenAuth();
-    _ensureRealtimeSubscribed();
-    _isLoading = true;
-    notifyListeners();
+    final lastFetch = _lastRemoteFetchAt;
+    if (!force &&
+        _hasSyncedOnce &&
+        lastFetch != null &&
+        DateTime.now().difference(lastFetch) < minInterval) {
+      return;
+    }
 
-    try {
-      final fetched = (await _service.fetchNotifications())
-          .where(_shouldIncludeRemoteNotification)
-          .toList();
-      if (_isDisposed) return;
-
-      final toAlert = <AppInboxNotification>[];
-      bool alertedChanged = false;
-      for (final item in fetched) {
-        final isNewAlertTarget = item.isTargeted || _hasSyncedOnce;
-        if (isNewAlertTarget &&
-            !_readIds.contains(item.id) &&
-            !_alertedIds.contains(item.id) &&
-            (item.kind != AppNotificationKind.communityEditRequest ||
-                item.responseStatus == CommunityEditResponseStatus.pending)) {
-          _alertedIds.add(item.id);
-          alertedChanged = true;
-          toAlert.add(item);
-        } else if (!_hasSyncedOnce && _alertedIds.add(item.id)) {
-          alertedChanged = true;
-        }
-      }
-
-      _hasSyncedOnce = true;
-      _remoteNotifications = fetched;
-      if (alertedChanged) {
-        await _persistLocalTracking();
-      }
-
-      for (final item in toAlert) {
-        unawaited(
-          AppNotificationService().showInboxNotificationAlert(
-            notificationId: item.id,
-            title: item.title,
-            body: item.body,
-          ),
-        );
-      }
-    } catch (e) {
-      debugPrint('Failed loading inbox notifications: $e');
-    } finally {
-      _isLoading = false;
-      if (!_isDisposed) {
+    Future<void> run() async {
+      _listenAuth();
+      _ensureRealtimeSubscribed();
+      final shouldShowSpinner = !_hasSyncedOnce;
+      if (shouldShowSpinner) {
+        _isLoading = true;
         notifyListeners();
       }
+
+      try {
+        final fetched = (await _service.fetchNotifications())
+            .where(_shouldIncludeRemoteNotification)
+            .toList();
+        if (_isDisposed) return;
+
+        final toAlert = <AppInboxNotification>[];
+        bool alertedChanged = false;
+        for (final item in fetched) {
+          final isNewAlertTarget = item.isTargeted || _hasSyncedOnce;
+          if (isNewAlertTarget &&
+              !_readIds.contains(item.id) &&
+              !_alertedIds.contains(item.id) &&
+              (item.kind != AppNotificationKind.communityEditRequest ||
+                  item.responseStatus == CommunityEditResponseStatus.pending)) {
+            _alertedIds.add(item.id);
+            alertedChanged = true;
+            toAlert.add(item);
+          } else if (!_hasSyncedOnce && _alertedIds.add(item.id)) {
+            alertedChanged = true;
+          }
+        }
+
+        _hasSyncedOnce = true;
+        _lastRemoteFetchAt = DateTime.now();
+        _remoteNotifications = fetched;
+        _invalidateCache();
+        if (_isInboxVisible && _markAllCurrentReadInternal()) {
+          alertedChanged = true;
+        }
+        if (alertedChanged) {
+          await _persistLocalTracking();
+        }
+
+        for (final item in toAlert) {
+          unawaited(
+            AppNotificationService().showInboxNotificationAlert(
+              notificationId: item.id,
+              title: item.title,
+              body: item.body,
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('Failed loading inbox notifications: $e');
+      } finally {
+        _isLoading = false;
+        if (!_isDisposed) {
+          notifyListeners();
+        }
+      }
+    }
+
+    final future = run();
+    _inFlightRefresh = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightRefresh, future)) {
+        _inFlightRefresh = null;
+      }
+    }
+  }
+
+  void setInboxVisible(bool visible) {
+    if (_isDisposed || _isInboxVisible == visible) return;
+    _isInboxVisible = visible;
+    if (visible) {
+      unawaited(markAllAsRead());
     }
   }
 
   Future<void> markAsRead(String id) async {
     if (_readIds.add(id)) {
+      _invalidateCache();
       notifyListeners();
       await _persistLocalTracking();
     }
   }
 
-  Future<void> markAllAsRead() async {
+  bool _markAllCurrentReadInternal() {
     bool changed = false;
     for (final item in notifications) {
       if (_readIds.add(item.id)) {
@@ -562,6 +755,13 @@ class NotificationsCenterViewModel extends ChangeNotifier {
       }
     }
     if (changed) {
+      _invalidateCache();
+    }
+    return changed;
+  }
+
+  Future<void> markAllAsRead() async {
+    if (_markAllCurrentReadInternal()) {
       notifyListeners();
       await _persistLocalTracking();
     }
@@ -595,8 +795,16 @@ class NotificationsCenterViewModel extends ChangeNotifier {
 
   Future<void> recordNotificationClicked(AppInboxNotification item) async {
     if (item.isLocalSmart) return;
+    await trackRemoteClickById(item.id);
+  }
+
+  Future<void> trackRemoteClickById(String notificationId) async {
+    if (notificationId.isEmpty ||
+        !RegExp(r'^[0-9a-fA-F-]+$').hasMatch(notificationId)) {
+      return;
+    }
     await _trackUniqueEvent(
-      notificationId: item.id,
+      notificationId: notificationId,
       storageKey: _clickedIdsKey,
       eventType: 'click',
     );
@@ -615,13 +823,14 @@ class NotificationsCenterViewModel extends ChangeNotifier {
         );
       }
     }
-    await refreshNotifications();
+    await refreshNotifications(force: true);
   }
 
   Future<void> dismissNotification(String id) async {
     final changedDismissed = _dismissedIds.add(id);
     final changedRead = _readIds.add(id);
     if (changedDismissed || changedRead) {
+      _invalidateCache();
       notifyListeners();
       await _persistLocalTracking();
     }
@@ -665,12 +874,16 @@ class NotificationsCenterViewModel extends ChangeNotifier {
         .map((n) =>
             n.id == notificationId ? n.copyWith(responseStatus: nextStatus) : n)
         .toList();
+    _invalidateCache();
     notifyListeners();
   }
 
   @override
   void dispose() {
     _isDisposed = true;
+    FcmPushService.instance.incomingPushTickNotifier.removeListener(
+      _onIncomingPushTick,
+    );
     _deferredInitTimer?.cancel();
     _realtimeDebounceTimer?.cancel();
     _nextWindowTimer?.cancel();

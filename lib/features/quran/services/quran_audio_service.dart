@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
@@ -11,8 +10,7 @@ import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/models/quran_reciter.dart';
-import 'package:religious_tasks_app/features/athkar/services/athkar_audio_service.dart';
-import 'package:religious_tasks_app/shared/services/audio/radio_service.dart';
+import 'package:religious_tasks_app/shared/services/audio/shared_audio_player_service.dart';
 
 enum QuranPlaybackStatus {
   idle,
@@ -139,6 +137,7 @@ class QuranAudioService {
   static final QuranAudioService instance = QuranAudioService._internal();
   factory QuranAudioService() => instance;
 
+  static const String _ownerId = 'quran';
   static const String _reciterPrefKey = 'quran_preferred_reciter_id';
   static const int _maxCacheBytes = 50 * 1024 * 1024;
   static const int _targetCacheBytes = 40 * 1024 * 1024;
@@ -158,17 +157,10 @@ class QuranAudioService {
   final ValueNotifier<String?> activeVerseKeyNotifier =
       ValueNotifier<String?>(null);
 
-  AudioPlayer? _player;
-  StreamSubscription<PlayerState>? _playerStateSub;
-  StreamSubscription<PlaybackEvent>? _playbackEventSub;
-  final Set<String> _activeDownloads = <String>{};
   int _playToken = 0;
   int _sourceReadyToken = 0;
   int _startedPlayingToken = 0;
   int _completedToken = 0;
-  bool _needsColdStartWarmup = false;
-  bool _isWarmingColdStart = false;
-  bool _pruningCache = false;
   Directory? _cacheRootDir;
 
   QuranPlaybackState get currentState => stateNotifier.value;
@@ -189,76 +181,76 @@ class QuranAudioService {
     } catch (_) {}
   }
 
-  Future<AudioPlayer> _ensurePlayerInitialized() async {
-    await RadioService.ensureBackgroundConfigured();
-    final existing = _player;
-    if (existing != null) return existing;
+  void _handlePlayerState(PlayerState playerState) {
+    if (!SharedAudioPlayerService.instance.isOwner(_ownerId)) return;
+    final token = _playToken;
+    if (_sourceReadyToken != token) return;
 
-    final created = AudioPlayer();
-    _player = created;
-    _needsColdStartWarmup = true;
+    final state = stateNotifier.value;
+    if (!state.isActive) return;
 
-    _playerStateSub = created.playerStateStream.listen((playerState) {
-      final token = _playToken;
-      if (_sourceReadyToken != token || _isWarmingColdStart) return;
+    if (playerState.playing && _startedPlayingToken != token) {
+      _startedPlayingToken = token;
+    }
 
-      final state = stateNotifier.value;
-      if (!state.isActive) return;
-
-      if (playerState.playing && _startedPlayingToken != token) {
-        _startedPlayingToken = token;
+    if (playerState.processingState == ProcessingState.completed) {
+      if (_completedToken != token) {
+        _completedToken = token;
+        unawaited(_onAyahCompleted(token));
       }
+      return;
+    }
 
-      if (playerState.processingState == ProcessingState.completed) {
-        if (_completedToken != token) {
-          _completedToken = token;
-          unawaited(_onAyahCompleted(token));
-        }
+    if (state.status == QuranPlaybackStatus.error) return;
+
+    if (playerState.processingState == ProcessingState.loading ||
+        playerState.processingState == ProcessingState.buffering) {
+      if (state.status != QuranPlaybackStatus.loading) {
+        _updateState(state.copyWith(status: QuranPlaybackStatus.loading));
+      }
+      return;
+    }
+
+    if (playerState.processingState == ProcessingState.ready) {
+      if (!playerState.playing && _startedPlayingToken != token) {
         return;
       }
-
-      if (state.status == QuranPlaybackStatus.error) return;
-
-      if (playerState.processingState == ProcessingState.loading ||
-          playerState.processingState == ProcessingState.buffering) {
-        if (state.status != QuranPlaybackStatus.loading) {
-          _updateState(state.copyWith(status: QuranPlaybackStatus.loading));
-        }
-        return;
+      final nextStatus = playerState.playing
+          ? QuranPlaybackStatus.playing
+          : QuranPlaybackStatus.paused;
+      if (state.status != nextStatus) {
+        _updateState(state.copyWith(status: nextStatus, clearError: true));
       }
+    }
+  }
 
-      if (playerState.processingState == ProcessingState.ready) {
-        if (!playerState.playing && _startedPlayingToken != token) {
-          return;
-        }
-        final nextStatus = playerState.playing
-            ? QuranPlaybackStatus.playing
-            : QuranPlaybackStatus.paused;
-        if (state.status != nextStatus) {
-          _updateState(state.copyWith(status: nextStatus, clearError: true));
-        }
-      }
-    });
-
-    _playbackEventSub = created.playbackEventStream.listen(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        final state = stateNotifier.value;
-        if (!state.isActive) return;
-        _updateState(
-          state.copyWith(
-            status: QuranPlaybackStatus.error,
-            errorMessage: _friendlyErrorMessage(error),
-          ),
-        );
-      },
+  void _handlePlaybackError(Object error, StackTrace stackTrace) {
+    if (!SharedAudioPlayerService.instance.isOwner(_ownerId)) return;
+    final state = stateNotifier.value;
+    if (!state.isActive) return;
+    _updateState(
+      state.copyWith(
+        status: QuranPlaybackStatus.error,
+        errorMessage: _friendlyErrorMessage(error),
+      ),
     );
+  }
 
-    try {
-      await created.setVolume(1.0);
-    } catch (_) {}
+  Future<void> _releaseOwnershipToIdle() async {
+    _playToken++;
+    _sourceReadyToken = 0;
+    _startedPlayingToken = 0;
+    _completedToken = 0;
+    _updateState(QuranPlaybackState.idle(reciterNotifier.value));
+  }
 
-    return created;
+  Future<AudioPlayer> _ensurePlayerInitialized() {
+    return SharedAudioPlayerService.instance.acquirePlayer(
+      ownerId: _ownerId,
+      onOwnershipLost: _releaseOwnershipToIdle,
+      onPlayerState: _handlePlayerState,
+      onPlaybackError: _handlePlaybackError,
+    );
   }
 
   void _updateState(QuranPlaybackState next) {
@@ -566,11 +558,6 @@ class QuranAudioService {
     );
 
     try {
-      await RadioService().stop();
-      if (token != _playToken) return;
-      await AthkarAudioService.instance.stop();
-      if (token != _playToken) return;
-
       final player = await _ensurePlayerInitialized();
       if (token != _playToken) return;
 
@@ -602,52 +589,22 @@ class QuranAudioService {
         source = AudioSource.uri(Uri.parse(url), tag: mediaItem);
       }
 
-      if (player.playing) {
-        await player.pause();
-        if (token != _playToken) return;
-      }
-
-      final shouldWarmup = _needsColdStartWarmup;
-      if (shouldWarmup) {
-        _isWarmingColdStart = true;
-        try {
-          await player.setVolume(0.0);
-        } catch (_) {}
-      }
-
-      try {
-        await player
-            .setAudioSource(source, initialPosition: Duration.zero)
-            .timeout(_downloadTimeout);
-        if (token != _playToken) return;
-
-        _sourceReadyToken = token;
-        final started = await _startAndVerifyPlaying(player, token);
-        if (!started || token != _playToken) return;
-
-        if (shouldWarmup) {
-          await Future<void>.delayed(const Duration(milliseconds: 220));
-          if (token != _playToken) return;
-          await player.pause();
-          if (token != _playToken) return;
-          await player.seek(Duration.zero);
-          if (token != _playToken) return;
-          await player.setVolume(1.0);
-          if (token != _playToken) return;
-          _needsColdStartWarmup = false;
-          _isWarmingColdStart = false;
-          _startedPlayingToken = 0;
-          final audibleStarted = await _startAndVerifyPlaying(player, token);
-          if (!audibleStarted || token != _playToken) return;
+      final started = await SharedAudioPlayerService.instance.loadAndPlay(
+        ownerId: _ownerId,
+        player: player,
+        source: source,
+        isCancelled: () => token != _playToken,
+        loadTimeout: _downloadTimeout,
+      );
+      if (!started || token != _playToken) {
+        if (token == _playToken && !started) {
+          throw TimeoutException('quran audio did not start');
         }
-      } finally {
-        if (_isWarmingColdStart && token == _playToken) {
-          _isWarmingColdStart = false;
-          try {
-            await player.setVolume(1.0);
-          } catch (_) {}
-        }
+        return;
       }
+
+      _sourceReadyToken = token;
+      _startedPlayingToken = token;
 
       if (!hasCachedFile && cacheFile != null) {
         unawaited(_downloadToCache(url, cacheFile));
@@ -686,74 +643,6 @@ class QuranAudioService {
     }
   }
 
-  Future<bool> _startAndVerifyPlaying(AudioPlayer player, int token) async {
-    if (token != _playToken) return false;
-    if ((player.playing &&
-            player.processingState == ProcessingState.ready) ||
-        player.processingState == ProcessingState.completed) {
-      _startedPlayingToken = token;
-      return true;
-    }
-
-    final readyCompleter = Completer<void>();
-    late final StreamSubscription<PlayerState> stateSub;
-    late final StreamSubscription<PlaybackEvent> eventSub;
-
-    stateSub = player.playerStateStream.listen((state) {
-      if (readyCompleter.isCompleted) return;
-      if (token != _playToken) {
-        readyCompleter.complete();
-        return;
-      }
-      if ((state.playing &&
-              state.processingState == ProcessingState.ready) ||
-          state.processingState == ProcessingState.completed) {
-        _startedPlayingToken = token;
-        readyCompleter.complete();
-      }
-    });
-
-    eventSub = player.playbackEventStream.listen(
-      (_) {},
-      onError: (Object err, StackTrace st) {
-        if (!readyCompleter.isCompleted) {
-          readyCompleter.completeError(err, st);
-        }
-      },
-    );
-
-    void triggerPlay() {
-      unawaited(
-        player.play().catchError((Object err, StackTrace st) {
-          if (!readyCompleter.isCompleted) {
-            readyCompleter.completeError(err, st);
-          }
-        }),
-      );
-    }
-
-    try {
-      triggerPlay();
-      try {
-        await readyCompleter.future.timeout(const Duration(milliseconds: 2200));
-      } on TimeoutException {
-        if (token != _playToken) return false;
-        if (!readyCompleter.isCompleted && !player.playing) {
-          await player.pause();
-          if (token != _playToken) return false;
-          await player.seek(Duration.zero);
-          if (token != _playToken) return false;
-          triggerPlay();
-        }
-        await readyCompleter.future.timeout(const Duration(seconds: 6));
-      }
-      return token == _playToken;
-    } finally {
-      await stateSub.cancel();
-      await eventSub.cancel();
-    }
-  }
-
   Future<void> togglePlayPause() async {
     final state = stateNotifier.value;
     if (!state.isActive) return;
@@ -763,23 +652,33 @@ class QuranAudioService {
       return;
     }
 
-    final player = _player;
-    if (player == null) return;
+    final player = SharedAudioPlayerService.instance.playerIfOwner(_ownerId);
+    if (player == null) {
+      await retry();
+      return;
+    }
 
     if (player.playing) {
       await player.pause();
       _updateState(state.copyWith(status: QuranPlaybackStatus.paused));
     } else {
-      await RadioService().stop();
-      await AthkarAudioService.instance.stop();
-      unawaited(player.play());
-      _updateState(state.copyWith(status: QuranPlaybackStatus.playing));
+      final resumedToken = _playToken;
+      final started =
+          await SharedAudioPlayerService.instance.startAndVerifyPlaying(
+        ownerId: _ownerId,
+        player: player,
+        isCancelled: () => resumedToken != _playToken,
+      );
+      if (resumedToken != _playToken || !started) return;
+      _updateState(
+        state.copyWith(status: QuranPlaybackStatus.playing, clearError: true),
+      );
     }
   }
 
   Future<void> pause() async {
     final state = stateNotifier.value;
-    final player = _player;
+    final player = SharedAudioPlayerService.instance.playerIfOwner(_ownerId);
     if (player == null || !state.isActive) return;
     await player.pause();
     _updateState(state.copyWith(status: QuranPlaybackStatus.paused));
@@ -988,27 +887,12 @@ class QuranAudioService {
     _sourceReadyToken = 0;
     _startedPlayingToken = 0;
     _completedToken = 0;
-    _isWarmingColdStart = false;
-    final player = _player;
-    if (player != null) {
-      try {
-        await player.stop();
-      } catch (_) {}
-      try {
-        await player.setVolume(1.0);
-      } catch (_) {}
-    }
+    await SharedAudioPlayerService.instance.releaseOwner(_ownerId);
     _updateState(QuranPlaybackState.idle(reciterNotifier.value));
   }
 
   Future<void> dispose() async {
     await stop();
-    await _playerStateSub?.cancel();
-    _playerStateSub = null;
-    await _playbackEventSub?.cancel();
-    _playbackEventSub = null;
-    await _player?.dispose();
-    _player = null;
   }
 
   Future<Directory?> _ensureCacheRootDir() async {
@@ -1098,83 +982,26 @@ class QuranAudioService {
   }
 
   Future<void> _downloadToCache(String url, File targetFile) async {
-    final key = targetFile.path;
-    if (_activeDownloads.contains(key)) return;
-    _activeDownloads.add(key);
-
-    final client = http.Client();
-    final partFile = File('${targetFile.path}.part');
-    try {
-      final request = http.Request('GET', Uri.parse(url));
-      final streamed = await client.send(request).timeout(_downloadTimeout);
-      if (streamed.statusCode != 200) return;
-
-      final sink = partFile.openWrite();
-      try {
-        await for (final chunk in streamed.stream.timeout(_downloadTimeout)) {
-          sink.add(chunk);
-        }
-        await sink.flush();
-      } finally {
-        await sink.close();
-      }
-
-      if (await partFile.exists() && await partFile.length() > _minValidMp3Bytes) {
-        if (await targetFile.exists()) {
-          await targetFile.delete();
-        }
-        await partFile.rename(targetFile.path);
+    await SharedAudioCache.instance.downloadToFile(
+      url: url,
+      targetFile: targetFile,
+      minValidBytes: _minValidMp3Bytes,
+      timeout: _downloadTimeout,
+      onStored: () {
         unawaited(_pruneCacheIfNeeded());
-      }
-    } catch (_) {
-      try {
-        if (await partFile.exists()) {
-          await partFile.delete();
-        }
-      } catch (_) {}
-    } finally {
-      _activeDownloads.remove(key);
-      client.close();
-    }
+      },
+    );
   }
 
   Future<void> _pruneCacheIfNeeded() async {
-    if (_pruningCache) return;
-    _pruningCache = true;
-    try {
-      final root = await _ensureCacheRootDir();
-      if (root == null || !await root.exists()) return;
-
-      final entries = <({File file, int size, DateTime modified})>[];
-      int totalBytes = 0;
-
-      await for (final entity in root.list(recursive: true, followLinks: false)) {
-        if (entity is File && entity.path.endsWith('.mp3')) {
-          try {
-            final stat = await entity.stat();
-            totalBytes += stat.size;
-            entries.add((
-              file: entity,
-              size: stat.size,
-              modified: stat.modified,
-            ));
-          } catch (_) {}
-        }
-      }
-
-      if (totalBytes <= _maxCacheBytes) return;
-
-      entries.sort((a, b) => a.modified.compareTo(b.modified));
-      for (final item in entries) {
-        if (totalBytes <= _targetCacheBytes) break;
-        try {
-          await item.file.delete();
-          totalBytes -= item.size;
-        } catch (_) {}
-      }
-    } finally {
-      _pruningCache = false;
-    }
+    final root = await _ensureCacheRootDir();
+    if (root == null) return;
+    await SharedAudioCache.instance.pruneDirectory(
+      rootDir: root,
+      maxBytes: _maxCacheBytes,
+      targetBytes: _targetCacheBytes,
+      recursive: true,
+    );
   }
 
   String _friendlyErrorMessage(Object error) {

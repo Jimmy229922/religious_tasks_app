@@ -22,6 +22,7 @@ class _AthkarBubbleOverlayState extends State<AthkarBubbleOverlay> {
   late String _mode;
 
   bool get _isMorning => _mode == 'ATHKAR_MORNING';
+  bool get _isSurahMulk => _mode == 'SURAH_MULK';
 
   @override
   void initState() {
@@ -44,7 +45,9 @@ class _AthkarBubbleOverlayState extends State<AthkarBubbleOverlay> {
       await prefs.reload();
       final saved = prefs.getString(activeOverlayModeKey);
       if (mounted &&
-          (saved == 'ATHKAR_MORNING' || saved == 'ATHKAR_EVENING') &&
+          (saved == 'ATHKAR_MORNING' ||
+              saved == 'ATHKAR_EVENING' ||
+              saved == 'SURAH_MULK') &&
           saved != _mode) {
         setState(() => _mode = saved!);
       }
@@ -77,6 +80,30 @@ class _AthkarBubbleOverlayState extends State<AthkarBubbleOverlay> {
   @override
   Widget build(BuildContext context) {
     final isMorning = _isMorning;
+    final isSurahMulk = _isSurahMulk;
+    final gradientColors = isSurahMulk
+        ? const [
+            Color(0xFF10B981),
+            Color(0xFF065F46),
+            Color(0xFF022C22),
+          ]
+        : (isMorning
+            ? const [
+                Color(0xFFFEF08A),
+                Color(0xFFD4AF37),
+                Color(0xFF926912),
+              ]
+            : const [
+                Color(0xFF1D4ED8),
+                Color(0xFF0F2C59),
+                Color(0xFF061630),
+              ]);
+    final labelText = isSurahMulk
+        ? 'سورة\nالملك'
+        : (isMorning ? 'أذكار\nالصباح' : 'أذكار\nالمساء');
+    final textColor =
+        isMorning ? const Color(0xFF2B1B04) : const Color(0xFFFDE68A);
+
     return Material(
       color: Colors.transparent,
       child: Center(
@@ -93,22 +120,12 @@ class _AthkarBubbleOverlayState extends State<AthkarBubbleOverlay> {
                     gradient: RadialGradient(
                       center: const Alignment(-0.25, -0.3),
                       radius: 0.95,
-                      colors: isMorning
-                          ? const [
-                              Color(0xFFFEF08A),
-                              Color(0xFFD4AF37),
-                              Color(0xFF926912),
-                            ]
-                          : const [
-                              Color(0xFF1D4ED8),
-                              Color(0xFF0F2C59),
-                              Color(0xFF061630),
-                            ],
+                      colors: gradientColors,
                     ),
                     border: Border.all(
                       color: isMorning
                           ? const Color(0xFFFFFBEB).withValues(alpha: 0.75)
-                          : const Color(0xFFFDE68A).withValues(alpha: 0.75),
+                          : const Color(0xFFFDE68A).withValues(alpha: 0.8),
                       width: 1.3,
                     ),
                     boxShadow: [
@@ -121,16 +138,14 @@ class _AthkarBubbleOverlayState extends State<AthkarBubbleOverlay> {
                   ),
                   alignment: Alignment.center,
                   child: Text(
-                    isMorning ? 'أذكار\nالصباح' : 'أذكار\nالمساء',
+                    labelText,
                     textAlign: TextAlign.center,
                     textDirection: TextDirection.rtl,
                     style: GoogleFonts.arefRuqaa(
                       fontSize: 12.5,
                       height: 1.1,
                       fontWeight: FontWeight.bold,
-                      color: isMorning
-                          ? const Color(0xFF2B1B04)
-                          : const Color(0xFFFDE68A),
+                      color: textColor,
                       shadows: isMorning
                           ? [
                               Shadow(

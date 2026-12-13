@@ -6,6 +6,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
+import 'package:religious_tasks_app/shared/services/growth/in_app_review_service.dart';
+import 'package:religious_tasks_app/shared/widgets/completion_growth_banner.dart';
 
 const String _khatmahDuaText =
     'اللَّهُمَّ ارْحَمْنِي بِالْقُرْآنِ وَاجْعَلْهُ لِي إِمَامًا وَنُورًا وَهُدًى وَرَحْمَةً.\n'
@@ -23,6 +25,9 @@ Future<void> showKhatmahCompletionDialog(
   VoidCallback? onStartNewKhatmah,
   bool isDuaOnlyView = false,
 }) {
+  if (!isDuaOnlyView) {
+    InAppReviewService.instance.recordPositiveMoment();
+  }
   return showDialog<void>(
     context: context,
     builder: (ctx) => _KhatmahCompletionDialog(
@@ -246,6 +251,15 @@ class _KhatmahCompletionDialog extends StatelessWidget {
                           ),
                         ],
                       ),
+                      if (!isDuaOnlyView) ...[
+                        const SizedBox(height: 12),
+                        CompletionGrowthActions(
+                          achievementTitle: 'تقبّل الله ختمتك المباركة 🕌',
+                          achievementContent:
+                              'أتممت بحمد الله الختمة رقم $arabicCount من القرآن الكريم في $arabicDays يوماً\n«خَيْرُكُمْ مَنْ تَعَلَّمَ الْقُرْآنَ وَعَلَّمَهُ»',
+                          achievementSubtitle: 'شارك غيرك تشجيعاً على الختمة',
+                        ),
+                      ],
                     ],
                   ),
                 ),

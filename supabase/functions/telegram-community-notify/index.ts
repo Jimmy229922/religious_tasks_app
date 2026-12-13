@@ -1,12 +1,18 @@
-const TELEGRAM_API = 'https://api.telegram.org/bot';
+import { TELEGRAM_API, callTelegram, escapeHtml, supabaseRest, timingSafeEqual } from './helpers.ts';
+import { NOTIFY_MENU_REPLY_MARKUP, QUICK_TEMPLATES, ROUTE_LABELS, TEMPLATE_CATEGORIES, buildCategoryTemplatesMarkup, buildTemplateCategoriesMarkup } from './templates.ts';
+import { dispatchAppNotificationPush, handleAthkarDueCronDispatch, sendCommunityApprovalPush, sendCommunityLikesMilestonePush } from './fcm.ts';
+import { buildUserVerifyCardPayload, buildVerifyOverviewPayload, handleVerifyCallback, handleVerifySearchReply } from './verify.ts';
+
 let commandsSynced = false;
 
 const BOT_COMMANDS = [
   { command: 'notify', description: '📢 إرسال إشعار عام أو تفاعلي للتطبيق' },
+  { command: 'verify', description: '☑️ إدارة توثيق الحسابات والدعوات (أزرق / رصاصي)' },
   { command: 'manage', description: '🛠️ إدارة وإخفاء الإشعارات النشطة (عامة وخاصة)' },
   { command: 'stats', description: '📊 عرض إحصائيات التفاعل وسورة الكهف' },
   { command: 'help', description: '🤖 عرض تفاصيل وأوامر البوت' },
 ];
+
 
 async function buildManagePanelPayload(): Promise<{
   text: string;
@@ -95,78 +101,38 @@ async function ensureTelegramCommands(
   } catch (_) {}
 }
 
-const ROUTE_LABELS: Record<string, string> = {
-  none: 'إشعار عام بدون فتح صفحة',
-  friday_sunan: 'يوم الجمعة وسننها',
-  surah_kahf: 'سورة الكهف',
-  quran: 'القرآن الكريم',
-  tasbeeh: 'التسبيح الإلكتروني',
-  community: 'خواطر الخير',
-  adhkar_morning: 'أذكار الصباح',
-  adhkar_evening: 'أذكار المساء',
-  radio: 'راديو القرآن الكريم',
-  happiness_jar: 'برطمان السعادة',
-  qibla: 'اتجاه القبلة',
-  statistics: 'الإحصائيات',
-};
-
-function escapeHtml(value: unknown): string {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-async function callTelegram(
-  botToken: string,
-  method: string,
-  payload: Record<string, unknown>,
-): Promise<Response> {
-  return fetch(`${TELEGRAM_API}${botToken}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-}
-
-async function supabaseRest(
-  path: string,
-  init: RequestInit = {},
-): Promise<Response> {
-  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  const headers = new Headers(init.headers);
-  headers.set('apikey', serviceKey);
-  headers.set('Authorization', `Bearer ${serviceKey}`);
-  if (!headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  return fetch(`${supabaseUrl}/rest/v1/${path}`, {
-    ...init,
-    headers,
-  });
-}
-
 async function handleDatabaseWebhook(
   body: Record<string, unknown>,
   botToken: string,
   chatId: string,
 ): Promise<Response> {
+  if (String(body.cron_type ?? '') === 'athkar_due_dispatch') {
+    return handleAthkarDueCronDispatch(body);
+  }
+
   const eventType = String(body.type ?? '').toUpperCase();
   const table = String(body.table ?? '');
   const record = (body.record ?? {}) as Record<string, unknown>;
   const oldRecord = (body.old_record ?? {}) as Record<string, unknown>;
 
   if (table === 'community_posts') {
+    const postId = String(record.id ?? '');
+    const isApprovedUpdate =
+      eventType === 'UPDATE' &&
+      record.status === 'approved' &&
+      record.deleted_at == null;
+
+    if (isApprovedUpdate && oldRecord.status !== 'approved') {
+      await sendCommunityApprovalPush(postId, record);
+    }
+
+    if (
+      isApprovedUpdate &&
+      Number(record.likes_count ?? 0) > Number(oldRecord.likes_count ?? 0)
+    ) {
+      await sendCommunityLikesMilestonePush(postId, record);
+    }
+
     const isNewPending =
       eventType === 'INSERT' &&
       record.status === 'pending' &&
@@ -178,14 +144,13 @@ async function handleDatabaseWebhook(
       record.deleted_at == null;
 
     if (!isNewPending && !becamePending) {
-      return new Response(JSON.stringify({ ok: true, skipped: true }), {
+      return new Response(JSON.stringify({ ok: true, skipped: !isApprovedUpdate }), {
         headers: { 'Content-Type': 'application/json' },
       });
     }
 
     const isRevised =
       eventType === 'UPDATE' && String(oldRecord.status ?? '') === 'needs_edit';
-    const postId = String(record.id ?? '');
     const authorName = escapeHtml(record.author_name || 'مستخدم');
     const content = escapeHtml(record.content || '');
     const categoryRaw = String(record.category || 'thought');
@@ -296,6 +261,28 @@ async function handleDatabaseWebhook(
     });
   }
 
+  if (table === 'app_notifications' && eventType === 'INSERT') {
+    const pushResult = await dispatchAppNotificationPush(record);
+    const editNote = String(record.edit_note ?? '');
+    if (editNote.startsWith('referral_') && record.target_user_id != null) {
+      const targetUid = String(record.target_user_id);
+      const card = await buildUserVerifyCardPayload(targetUid);
+      const isMilestone = editNote.startsWith('referral_milestone:');
+      const header = isMilestone
+        ? '🎉 <b>تهانينا! مستخدم أكمل ٥ دعوات وحصل على العلامة الزرقاء 🔵</b>'
+        : '🤝 <b>تم تسجيل دعوة جديدة في النظام</b>';
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: chatId,
+        text: card ? `${header}\n\n${card.text}` : header,
+        parse_mode: 'HTML',
+        reply_markup: card ? { inline_keyboard: card.inlineKeyboard } : undefined,
+      });
+    }
+    return new Response(JSON.stringify(pushResult), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   return new Response(JSON.stringify({ ok: true, ignored: true }), {
     headers: { 'Content-Type': 'application/json' },
   });
@@ -331,31 +318,7 @@ async function handleTelegramMessage(
       chat_id: allowedChatId,
       text: '📢 <b>إرسال إشعار جديد للتطبيق</b>\nاختر الصفحة التي سيفتحها الإشعار عند الضغط عليه:',
       parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '📢 إشعار عام بدون صفحة', callback_data: 'notif_route:none' }],
-          [
-            { text: '🕌 يوم الجمعة', callback_data: 'notif_route:friday_sunan' },
-            { text: '📖 سورة الكهف', callback_data: 'notif_route:surah_kahf' },
-          ],
-          [
-            { text: '📕 القرآن الكريم', callback_data: 'notif_route:quran' },
-            { text: '📿 التسبيح', callback_data: 'notif_route:tasbeeh' },
-          ],
-          [
-            { text: '🕊️ خواطر الخير', callback_data: 'notif_route:community' },
-            { text: '🎁 برطمان السعادة', callback_data: 'notif_route:happiness_jar' },
-          ],
-          [
-            { text: '🌅 أذكار الصباح', callback_data: 'notif_route:adhkar_morning' },
-            { text: '🌇 أذكار المساء', callback_data: 'notif_route:adhkar_evening' },
-          ],
-          [
-            { text: '📻 راديو القرآن', callback_data: 'notif_route:radio' },
-            { text: '🧭 اتجاه القبلة', callback_data: 'notif_route:qibla' },
-          ],
-        ],
-      },
+      reply_markup: NOTIFY_MENU_REPLY_MARKUP,
     });
     return new Response(JSON.stringify({ ok: true }), {
       headers: { 'Content-Type': 'application/json' },
@@ -369,12 +332,26 @@ async function handleTelegramMessage(
         '🤖 <b>أوامر بوت رفيق المسلم</b>',
         '',
         '• /notify — إرسال إشعار عام أو تفاعلي لكل المستخدمين',
+        '• /verify — إدارة توثيق الحسابات والدعوات (تفعيل أزرق / رصاصي / إلغاء)',
         '• /manage — إدارة وإخفاء الإشعارات العامة والخاصة',
         '• /stats — عرض تفاعل وعدد من فتحوا الإشعارات أو أتمّوا سورة الكهف',
         '• /help — عرض قائمة الأوامر والتفاصيل',
         '• أزرار المراجعة على الخواطر: موافقة / رفض / طلب تعديل من الكاتب',
       ].join('\n'),
       parse_mode: 'HTML',
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/verify' || cmd === '/توثيق') {
+    const panel = await buildVerifyOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
     });
     return new Response(JSON.stringify({ ok: true }), {
       headers: { 'Content-Type': 'application/json' },
@@ -432,6 +409,11 @@ async function handleTelegramMessage(
     return new Response(JSON.stringify({ ok: true }), {
       headers: { 'Content-Type': 'application/json' },
     });
+  }
+
+
+  if (replyText.includes('#vrf_search')) {
+    return handleVerifySearchReply(text, botToken, allowedChatId);
   }
 
   const editMatch = replyText.match(/#edit_post:([0-9a-fA-F-]+):(\d+)/);
@@ -730,6 +712,194 @@ async function handleTelegramCallback(
     });
   }
 
+  if (action === 'notif_menu') {
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+    });
+    const method = messageId != null ? 'editMessageText' : 'sendMessage';
+    await callTelegram(botToken, method, {
+      chat_id: allowedChatId,
+      ...(messageId != null ? { message_id: messageId } : {}),
+      text: '📢 <b>إرسال إشعار جديد للتطبيق</b>\nاختر الصفحة التي سيفتحها الإشعار عند الضغط عليه:',
+      parse_mode: 'HTML',
+      reply_markup: NOTIFY_MENU_REPLY_MARKUP,
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'notif_templates') {
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'اختر القسم المطلوب من مكتبة القوالب ⚡',
+    });
+    const method = messageId != null ? 'editMessageText' : 'sendMessage';
+    await callTelegram(botToken, method, {
+      chat_id: allowedChatId,
+      ...(messageId != null ? { message_id: messageId } : {}),
+      text: [
+        '⚡ <b>مكتبة قوالب الإشعارات السريعة</b>',
+        `تضم <b>${TEMPLATE_CATEGORIES.length} قسماً</b> و<b>${Object.keys(QUICK_TEMPLATES).length} بطاقة جاهزة</b>.`,
+        'اختر أي قسم لعرض القوالب ومعاينتها قبل الإرسال:',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: buildTemplateCategoriesMarkup(),
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'tpl_cat') {
+    const cat = TEMPLATE_CATEGORIES.find((c) => c.id === targetId);
+    if (!cat) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'قسم غير موجود.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const markup = buildCategoryTemplatesMarkup(cat.id);
+    const cardCount = Math.max(0, markup.inline_keyboard.length - 1);
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: `${cat.label} (${cardCount} بطاقات)`,
+    });
+    const method = messageId != null ? 'editMessageText' : 'sendMessage';
+    await callTelegram(botToken, method, {
+      chat_id: allowedChatId,
+      ...(messageId != null ? { message_id: messageId } : {}),
+      text: [
+        `📂 <b>${escapeHtml(cat.label)}</b>`,
+        `اختر إحدى البطاقات (${cardCount}) لمعاينتها قبل الإرسال للجميع:`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: markup,
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'tpl_view') {
+    const tpl = QUICK_TEMPLATES[targetId];
+    if (!tpl) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'قالب غير موجود.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const cat = TEMPLATE_CATEGORIES.find((c) => c.id === tpl.category);
+    const routeLabel = ROUTE_LABELS[tpl.route] ?? tpl.route;
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'معاينة القالب قبل الإرسال 👁️',
+    });
+    const method = messageId != null ? 'editMessageText' : 'sendMessage';
+    await callTelegram(botToken, method, {
+      chat_id: allowedChatId,
+      ...(messageId != null ? { message_id: messageId } : {}),
+      text: [
+        '👁️ <b>معاينة القالب قبل الإرسال</b>',
+        ...(cat ? [`📂 <b>القسم:</b> ${escapeHtml(cat.label)}`] : []),
+        '',
+        `📌 <b>العنوان:</b> ${escapeHtml(tpl.title)}`,
+        `📝 <b>النص:</b>\n${escapeHtml(tpl.body)}`,
+        '',
+        `🔗 <b>الوجهة عند الضغط:</b> ${escapeHtml(routeLabel)}`,
+        '👥 <b>الجمهور:</b> جميع المستخدمين',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '✅ تأكيد وإرسال الآن للجميع', callback_data: `send_tpl:${targetId}` }],
+          [
+            { text: '🔙 رجوع للقسم', callback_data: `tpl_cat:${tpl.category}` },
+            { text: '📂 كل الأقسام', callback_data: 'notif_templates:menu' },
+          ],
+        ],
+      },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'send_tpl') {
+    const tpl = QUICK_TEMPLATES[targetId];
+    if (!tpl) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'قالب غير موجود.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const isInteractive = tpl.route !== 'none';
+    const routeLabel = ROUTE_LABELS[tpl.route] ?? tpl.route;
+    const expiresAt = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
+    const createRes = await supabaseRest('app_notifications', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        title: tpl.title,
+        body: tpl.body,
+        kind: isInteractive ? 'interactive' : 'announcement',
+        target_user_id: null,
+        action_type: isInteractive ? 'open_route' : 'none',
+        action_target: isInteractive ? tpl.route : null,
+        action_label: isInteractive ? `فتح ${routeLabel}` : null,
+        response_status: 'none',
+        is_active: true,
+        expires_at: expiresAt,
+      }),
+    });
+    if (!createRes.ok) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'تعذر إرسال الإشعار الآن.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+    const insertedRows = (await createRes.json()) as Array<Record<string, unknown>>;
+    const createdId = String(insertedRows[0]?.id ?? '');
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'تم إرسال الإشعار للجميع ✅',
+    });
+    const sentMethod = messageId != null ? 'editMessageText' : 'sendMessage';
+    await callTelegram(botToken, sentMethod, {
+      chat_id: allowedChatId,
+      ...(messageId != null ? { message_id: messageId } : {}),
+      text: [
+        '✅ <b>تم إرسال القالب السريع بنجاح!</b>',
+        `📌 <b>العنوان:</b> ${escapeHtml(tpl.title)}`,
+        `📝 <b>النص:</b> ${escapeHtml(tpl.body)}`,
+        `🔗 <b>الوجهة:</b> ${escapeHtml(routeLabel)}`,
+        '👥 <b>الفئة:</b> جميع المستخدمين',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: createdId
+        ? {
+            inline_keyboard: [
+              [
+                { text: '📊 عرض الإحصائيات', callback_data: `notif_stats:${createdId}` },
+                { text: '🗑️ إيقاف وحذف', callback_data: `deactivate_notif:${createdId}` },
+              ],
+            ],
+          }
+        : undefined,
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   if (action === 'notif_route') {
     const routeLabel = ROUTE_LABELS[targetId] ?? targetId;
     await callTelegram(botToken, 'answerCallbackQuery', {
@@ -822,6 +992,24 @@ async function handleTelegramCallback(
     });
   }
 
+
+  if (
+    action === 'vrf_list' ||
+    action === 'vrf_u' ||
+    action === 'vrf_search' ||
+    action === 'vrf_set' ||
+    action === 'vrf_add'
+  ) {
+    return handleVerifyCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
   if (action === 'mgr_toggle' || action === 'mgr_refresh') {
     if (action === 'mgr_toggle') {
       const lastColon = targetId.lastIndexOf(':');
@@ -893,6 +1081,10 @@ async function handleTelegramCallback(
         show_alert: true,
       });
       return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+    const approvedRows = (await res.json()) as Array<Record<string, unknown>>;
+    if (approvedRows.length > 0) {
+      await sendCommunityApprovalPush(targetId, approvedRows[0]);
     }
     answerText = 'تمت الموافقة ونشر الخاطرة ✅';
     statusBanner = '✅ <b>القرار: تمت الموافقة والنشر</b>';

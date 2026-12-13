@@ -1,0 +1,253 @@
+import 'dart:convert';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:religious_tasks_app/core/services/storage_service.dart';
+import '../models/shared_dhikr_circle.dart';
+
+class SharedCircleException implements Exception {
+  final String message;
+
+  const SharedCircleException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+class SharedDhikrCircleService {
+  SharedDhikrCircleService._internal();
+  static final SharedDhikrCircleService instance =
+      SharedDhikrCircleService._internal();
+
+  static const String _savedCirclesKey = 'shared_dhikr_saved_circles_v1';
+  static const String _fallbackDeviceKey = 'shared_dhikr_fallback_device_v1';
+  static const MethodChannel _nativeChannel =
+      MethodChannel('religious_tasks_app/native_adhan');
+
+  String? _cachedDeviceId;
+
+  SupabaseClient? get _client {
+    try {
+      return Supabase.instance.client;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static const String _playStoreUrl =
+      'https://play.google.com/store/apps/details?id=com.jimmy.religiousapp';
+
+  String buildShareMessage(SharedDhikrCircle circle) {
+    final intentionLine = circle.intentionText.trim().isNotEmpty
+        ? '\n🤍 ${circle.intentionText.trim()}'
+        : '';
+    return '🤲 شارك معنا في «${circle.title}»$intentionLine\n'
+        '🔑 كود الحلقة: ${circle.shareCode}\n\n'
+        'حمّل تطبيق «رفيق المسلم» وادخل على «حلقات الصدقة الجارية» بالكود:\n'
+        '$_playStoreUrl';
+  }
+
+  Future<String> _getDeviceId() async {
+    if (_cachedDeviceId != null && _cachedDeviceId!.isNotEmpty) {
+      return _cachedDeviceId!;
+    }
+    try {
+      final raw = await _nativeChannel.invokeMethod<String>('getAndroidId');
+      final cleaned = raw?.trim() ?? '';
+      if (cleaned.isNotEmpty) {
+        _cachedDeviceId = cleaned;
+        return cleaned;
+      }
+    } catch (_) {}
+
+    if (StorageService.isInitialized) {
+      final prefs = StorageService.instance.prefs;
+      final saved = prefs.getString(_fallbackDeviceKey) ?? '';
+      if (saved.isNotEmpty) {
+        _cachedDeviceId = saved;
+        return saved;
+      }
+      final generated = 'dev_${DateTime.now().microsecondsSinceEpoch}';
+      await prefs.setString(_fallbackDeviceKey, generated);
+      _cachedDeviceId = generated;
+      return generated;
+    }
+    return 'dev_${DateTime.now().millisecondsSinceEpoch}';
+  }
+
+  List<SharedDhikrCircle> loadLocalCircles() {
+    if (!StorageService.isInitialized) return const [];
+    final raw = StorageService.instance.prefs.getString(_savedCirclesKey);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map>()
+          .map((m) => SharedDhikrCircle.fromMap(Map<String, dynamic>.from(m)))
+          .where((c) => c.shareCode.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _saveLocalCircles(List<SharedDhikrCircle> circles) async {
+    if (!StorageService.isInitialized) return;
+    final trimmed = circles.take(20).map((c) => c.toMap()).toList();
+    await StorageService.instance.prefs.setString(
+      _savedCirclesKey,
+      jsonEncode(trimmed),
+    );
+  }
+
+  Future<List<SharedDhikrCircle>> upsertLocalCircle(
+    SharedDhikrCircle circle,
+  ) async {
+    final existing = List<SharedDhikrCircle>.from(loadLocalCircles());
+    existing.removeWhere((c) => c.shareCode == circle.shareCode);
+    existing.insert(0, circle);
+    await _saveLocalCircles(existing);
+    return existing;
+  }
+
+  Future<List<SharedDhikrCircle>> removeLocalCircle(String shareCode) async {
+    final clean = shareCode.trim().toUpperCase();
+    final existing = List<SharedDhikrCircle>.from(loadLocalCircles());
+    existing.removeWhere((c) => c.shareCode == clean);
+    await _saveLocalCircles(existing);
+    return existing;
+  }
+
+  Future<SharedDhikrCircle> createCircle({
+    required String title,
+    required String dhikrPhrase,
+    String intentionText = '',
+    String creatorName = 'فاعل خير',
+    int targetCount = 1000,
+  }) async {
+    final client = _client;
+    if (client == null) {
+      throw const SharedCircleException(
+        'تعذر الاتصال بالخادم حالياً، يرجى المحاولة لاحقاً.',
+      );
+    }
+
+    try {
+      final deviceId = await _getDeviceId();
+      final res = await client
+          .rpc(
+            'create_shared_dhikr_circle',
+            params: {
+              'p_title': title.trim(),
+              'p_dhikr_phrase': dhikrPhrase.trim(),
+              'p_intention_text': intentionText.trim(),
+              'p_creator_name': creatorName.trim().isEmpty
+                  ? 'فاعل خير'
+                  : creatorName.trim(),
+              'p_target_count': targetCount.clamp(33, 1000000),
+              'p_device_id': deviceId,
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (res is Map) {
+        final circle = SharedDhikrCircle.fromMap(
+          Map<String, dynamic>.from(res),
+        );
+        await upsertLocalCircle(circle);
+        return circle;
+      }
+      throw const SharedCircleException('تعذر إنشاء الحلقة الآن.');
+    } catch (e) {
+      if (e is SharedCircleException) rethrow;
+      throw SharedCircleException(_mapError(e));
+    }
+  }
+
+  Future<SharedDhikrCircle> fetchCircle(String rawCode) async {
+    final client = _client;
+    if (client == null) {
+      throw const SharedCircleException(
+        'تعذر الاتصال بالخادم حالياً، يرجى المحاولة لاحقاً.',
+      );
+    }
+
+    final clean =
+        rawCode.trim().replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    if (clean.length < 4) {
+      throw const SharedCircleException('يرجى إدخال كود حلقة صحيح.');
+    }
+
+    try {
+      final res = await client
+          .rpc(
+            'get_shared_dhikr_circle',
+            params: {'p_share_code': clean},
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (res is Map) {
+        final circle = SharedDhikrCircle.fromMap(
+          Map<String, dynamic>.from(res),
+        );
+        await upsertLocalCircle(circle);
+        return circle;
+      }
+      throw const SharedCircleException('لم يتم العثور على الحلقة.');
+    } catch (e) {
+      if (e is SharedCircleException) rethrow;
+      throw SharedCircleException(_mapError(e));
+    }
+  }
+
+  Future<SharedDhikrCircle> contribute({
+    required String shareCode,
+    required int increment,
+  }) async {
+    final client = _client;
+    if (client == null) {
+      throw const SharedCircleException('غير متصل بالخادم.');
+    }
+    final clean =
+        shareCode.trim().replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    final safeIncrement = increment.clamp(1, 100);
+
+    try {
+      final deviceId = await _getDeviceId();
+      final res = await client
+          .rpc(
+            'contribute_shared_dhikr_circle',
+            params: {
+              'p_share_code': clean,
+              'p_device_id': deviceId,
+              'p_increment': safeIncrement,
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (res is Map) {
+        final circle = SharedDhikrCircle.fromMap(
+          Map<String, dynamic>.from(res),
+        );
+        await upsertLocalCircle(circle);
+        return circle;
+      }
+      throw const SharedCircleException('تعذر تسجيل المشاركة.');
+    } catch (e) {
+      if (e is SharedCircleException) rethrow;
+      throw SharedCircleException(_mapError(e));
+    }
+  }
+
+  String _mapError(Object error) {
+    final raw = error.toString();
+    if (error is PostgrestException && error.message.trim().isNotEmpty) {
+      return error.message.trim();
+    }
+    if (raw.contains('SocketException') || raw.contains('TimeoutException')) {
+      return 'تحقق من اتصال الإنترنت ثم حاول مرة أخرى.';
+    }
+    return 'حدث خطأ أثناء الاتصال بالخادم، حاول مجدداً.';
+  }
+}

@@ -166,10 +166,8 @@ const String _ridhaText =
     'رَضِيتُ بِاللَّهِ رَبًّا، وَبِالْإِسْلَامِ دِينًا، وَبِمُحَمَّدٍ صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ نَبِيًّا.';
 const String _afwAafiyahText =
     'اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَفْوَ وَالْعَافِيَةَ فِي الدُّنْيَا وَالْآخِرَةِ، اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَفْوَ وَالْعَافِيَةَ فِي دِينِي وَدُنْيَايَ وَأَهْلِي وَمَالِي، اللَّهُمَّ اسْتُرْ عَوْرَاتِي وَآمِنْ رَوْعَاتِي، اللَّهُمَّ احْفَظْنِي مِنْ بَيْنِ يَدَيَّ وَمِنْ خَلْفِي وَعَنْ يَمِينِي وَعَنْ شِمَالِي وَمِنْ فَوْقِي، وَأَعُوذُ بِعَظَمَتِكَ أَنْ أُغْتَالَ مِنْ تَحْتِي.';
-const String _aafiniText =
-    'اللَّهُمَّ عَافِنِي فِي بَدَنِي، اللَّهُمَّ عَافِنِي فِي سَمْعِي، اللَّهُمَّ عَافِنِي فِي بَصَرِي، لَا إِلَهَ إِلَّا أَنْتَ.';
-const String _kufrFaqrText =
-    'اللَّهُمَّ إِنِّي أَعُوذُ بِكَ مِنَ الْكُفْرِ وَالْفَقْرِ، وَأَعُوذُ بِكَ مِنْ عَذَابِ الْقَبْرِ، لَا إِلَهَ إِلَّا أَنْتَ.';
+const String _aafiniKufrText =
+    'اللَّهُمَّ عَافِنِي فِي بَدَنِي، اللَّهُمَّ عَافِنِي فِي سَمْعِي، اللَّهُمَّ عَافِنِي فِي بَصَرِي، لَا إِلَهَ إِلَّا أَنْتَ. اللَّهُمَّ إِنِّي أَعُوذُ بِكَ مِنَ الْكُفْرِ وَالْفَقْرِ، وَأَعُوذُ بِكَ مِنْ عَذَابِ الْقَبْرِ، لَا إِلَهَ إِلَّا أَنْتَ.';
 const String _hisbiAllahText =
     'حَسْبِيَ اللَّهُ لَا إِلَهَ إِلَّا هُوَ ۖ عَلَيْهِ تَوَكَّلْتُ ۖ وَهُوَ رَبُّ الْعَرْشِ الْعَظِيمِ.';
 const String _bismillahText =
@@ -192,7 +190,7 @@ const String _aoodhuKalimahText =
 const String _salawatText =
     'اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ.';
 const String _faterText =
-    'اللَّهُمَّ فَاطِرَ السَّمَاوَاتِ وَالْأَرْضِ، عَالِمَ الْغَيْبِ وَالشَّهَادَةِ، رَبَّ كُلِّ شَيْءٍ وَمَلِيكَهُ، أَشْهَدُ أَنْ لَا إِلَهَ إِلَّا أَنْتَ، أَعُوذُ بِكَ مِنْ شَرِّ نَفْسِي وَمِنْ شَرِّ الشَّيْطَانِ وَشِرْكِهِ، وَأَنْ أَقْتَرِفَ عَلَى نَفْسِي سُوءًا أَوْ أَجُرَّهُ إِلَى مُسْلِمٍ.';
+    'اللَّهُمَّ عَالِمَ الْغَيْبِ وَالشَّهَادَةِ، فَاطِرَ السَّمَاوَاتِ وَالْأَرْضِ، رَبَّ كُلِّ شَيْءٍ وَمَلِيكَهُ، أَشْهَدُ أَنْ لَا إِلَهَ إِلَّا أَنْتَ، أَعُوذُ بِكَ مِنْ شَرِّ نَفْسِي وَمِنْ شَرِّ الشَّيْطَانِ وَشِرْكِهِ، وَأَنْ أَقْتَرِفَ عَلَى نَفْسِي سُوءًا أَوْ أَجُرَّهُ إِلَى مُسْلِمٍ.';
 
 // --- الأدعية والتحصينات الإضافية الجديدة ---
 const String _duaaIblisText =
@@ -279,6 +277,28 @@ final DhikrSeed _subhanAllahSeed = DhikrSeed(
   audioUrl: _hisnUrl(91),
   fallbackAudioUrl: _hisnFallbackUrl(91),
   audioTitle: 'سبحان الله وبحمده',
+);
+final DhikrSeed _aafiniKufrSeed = DhikrSeed(
+  text: _aafiniKufrText,
+  reward: 'سؤال العافية والاستعاذة من الكفر والفقر وعذاب القبر',
+  virtueDetails:
+      'دعاء نبوي مبارك يُقال ثلاث مرات صباحاً ومساءً لحفظ البدن والسمع والبصر، والاستعاذة من فتنة الكفر والفقر وعذاب القبر.',
+  source: 'سنن أبي داود (5090) وسنن النسائي (5465) ومسند أحمد عن أبي بكرة رضي الله عنه.',
+  count: 3,
+  audioUrl: _hisnUrl(82),
+  fallbackAudioUrl: _hisnFallbackUrl(82),
+  audioTitle: 'اللهم عافني في بدني',
+);
+final DhikrSeed _subhanAllah3Seed = DhikrSeed(
+  text: _subhanAllah3Text,
+  reward: 'تسبيح وتعظيم لله بألفاظ جامعة',
+  virtueDetails:
+      'أربع كلمات ثقيلة في الميزان علّمها النبي ﷺ لأم المؤمنين جويرية رضي الله عنها، وتعدل ساعات طويلة من الذكر المتواصل.',
+  source: 'صحيح مسلم (2726) عن أم المؤمنين جويرية بنت الحارث رضي الله عنها.',
+  count: 3,
+  audioUrl: _masnunUrl(87),
+  fallbackAudioUrl: _masnunFallbackUrl(87),
+  audioTitle: 'سبحان الله وبحمده عدد خلقه',
 );
 final DhikrSeed _salawatSeed = DhikrSeed(
   text: _salawatText,
@@ -393,28 +413,7 @@ final List<DhikrSeed> _morningSeeds = [
     fallbackAudioUrl: _hisnFallbackUrl(84),
     audioTitle: 'اللهم إني أسألك العفو والعافية',
   ),
-  DhikrSeed(
-    text: _aafiniText,
-    reward: 'سؤال العافية في البدن والسمع والبصر',
-    virtueDetails:
-        'دعاء نبوي مبارك يُقال ثلاث مرات صباحاً ومساءً لحفظ الحواس والبدن وسؤال المعافاة في الدنيا والآخرة.',
-    source: 'سنن أبي داود (5090) ومسند أحمد عن أبي بكرة رضي الله عنه.',
-    count: 3,
-    audioUrl: _hisnUrl(82),
-    fallbackAudioUrl: _hisnFallbackUrl(82),
-    audioTitle: 'اللهم عافني في بدني',
-  ),
-  DhikrSeed(
-    text: _kufrFaqrText,
-    reward: 'استعاذة من الكفر والفقر وعذاب القبر',
-    virtueDetails:
-        'جمع بين الاستعاذة من فقر القلب والدين وفقر الدنيا وعذاب القبر، لما بين الكفر والفقر من فتنة عظيمة إذا لم يصبر العبد.',
-    source: 'سنن أبي داود (5090) وسنن النسائي (5465) عن أبي بكرة رضي الله عنه.',
-    count: 3,
-    audioUrl: _masnunUrl(259),
-    fallbackAudioUrl: _masnunFallbackUrl(259),
-    audioTitle: 'اللهم إني أعوذ بك من الكفر والفقر',
-  ),
+  _aafiniKufrSeed,
   _bismillahSeed,
   _hisbiAllahSeed,
   DhikrSeed(
@@ -459,19 +458,9 @@ final List<DhikrSeed> _morningSeeds = [
     count: 1,
     audioUrl: _hisnUrl(85),
     fallbackAudioUrl: _hisnFallbackUrl(85),
-    audioTitle: 'اللهم فاطر السماوات والأرض',
+    audioTitle: 'اللهم عالم الغيب والشهادة',
   ),
-  DhikrSeed(
-    text: _subhanAllah3Text,
-    reward: 'تسبيح وتعظيم لله بألفاظ جامعة',
-    virtueDetails:
-        'أربع كلمات ثقيلة في الميزان علّمها النبي ﷺ لأم المؤمنين جويرية رضي الله عنها، وتعدل ساعات طويلة من الذكر المتواصل.',
-    source: 'صحيح مسلم (2726) عن أم المؤمنين جويرية بنت الحارث رضي الله عنها.',
-    count: 3,
-    audioUrl: _hisnUrl(94),
-    fallbackAudioUrl: _hisnFallbackUrl(94),
-    audioTitle: 'سبحان الله وبحمده عدد خلقه',
-  ),
+  _subhanAllah3Seed,
   DhikrSeed(
     text: _aoodhuKalimahText,
     reward: 'تحصين واستعاذة من كل شر',
@@ -636,28 +625,7 @@ final List<DhikrSeed> _eveningSeeds = [
     fallbackAudioUrl: _hisnFallbackUrl(84),
     audioTitle: 'اللهم إني أسألك العفو والعافية',
   ),
-  DhikrSeed(
-    text: _aafiniText,
-    reward: 'سؤال العافية في البدن والسمع والبصر',
-    virtueDetails:
-        'دعاء نبوي مبارك يُقال ثلاث مرات مساءً وصباحاً لحفظ الحواس والبدن وسؤال المعافاة في الدنيا والآخرة.',
-    source: 'سنن أبي داود (5090) ومسند أحمد عن أبي بكرة رضي الله عنه.',
-    count: 3,
-    audioUrl: _hisnUrl(82),
-    fallbackAudioUrl: _hisnFallbackUrl(82),
-    audioTitle: 'اللهم عافني في بدني',
-  ),
-  DhikrSeed(
-    text: _kufrFaqrText,
-    reward: 'استعاذة من الكفر والفقر وعذاب القبر',
-    virtueDetails:
-        'جمع بين الاستعاذة من فقر القلب والدين وفقر الدنيا وعذاب القبر، لما بين الكفر والفقر من فتنة عظيمة إذا لم يصبر العبد.',
-    source: 'سنن أبي داود (5090) وسنن النسائي (5465) عن أبي بكرة رضي الله عنه.',
-    count: 3,
-    audioUrl: _masnunUrl(259),
-    fallbackAudioUrl: _masnunFallbackUrl(259),
-    audioTitle: 'اللهم إني أعوذ بك من الكفر والفقر',
-  ),
+  _aafiniKufrSeed,
   _bismillahSeed,
   _hisbiAllahSeed,
   DhikrSeed(
@@ -691,19 +659,9 @@ final List<DhikrSeed> _eveningSeeds = [
     count: 1,
     audioUrl: _hisnUrl(85),
     fallbackAudioUrl: _hisnFallbackUrl(85),
-    audioTitle: 'اللهم فاطر السماوات والأرض',
+    audioTitle: 'اللهم عالم الغيب والشهادة',
   ),
-  DhikrSeed(
-    text: _subhanAllah3Text,
-    reward: 'تسبيح وتعظيم لله بألفاظ جامعة',
-    virtueDetails:
-        'أربع كلمات ثقيلة في الميزان علّمها النبي ﷺ لأم المؤمنين جويرية رضي الله عنها، وتعدل ساعات طويلة من الذكر المتواصل.',
-    source: 'صحيح مسلم (2726) عن أم المؤمنين جويرية بنت الحارث رضي الله عنها.',
-    count: 3,
-    audioUrl: _hisnUrl(94),
-    fallbackAudioUrl: _hisnFallbackUrl(94),
-    audioTitle: 'سبحان الله وبحمده عدد خلقه',
-  ),
+  _subhanAllah3Seed,
   DhikrSeed(
     text: _aoodhuKalimahText,
     reward: 'تحصين واستعاذة من كل شر',

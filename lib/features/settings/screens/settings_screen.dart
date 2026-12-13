@@ -11,12 +11,16 @@ import 'package:share_plus/share_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/constants/strings.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/widgets/full_adhan_overlay_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
+import 'package:religious_tasks_app/features/athkar/screens/full_athkar_audio_screen.dart';
+import 'package:religious_tasks_app/features/community/services/referral_verification_service.dart';
+import 'package:religious_tasks_app/features/community/widgets/verification_referral_card.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/notifications/presentation/screens/notification_settings_screen.dart';
 import 'package:religious_tasks_app/features/notifications_center/providers/notifications_center_view_model.dart';
@@ -31,8 +35,13 @@ import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart
 
 class SettingsScreen extends StatefulWidget {
   final bool highlightMoazzen;
+  final int initialTabIndex;
 
-  const SettingsScreen({super.key, this.highlightMoazzen = false});
+  const SettingsScreen({
+    super.key,
+    this.highlightMoazzen = false,
+    this.initialTabIndex = 0,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -172,6 +181,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (widget.highlightMoazzen) {
       _triggerMoazzenSpotlight();
     }
+    if (email != null && email.isNotEmpty) {
+      unawaited(ReferralVerificationService.instance.fetchMyProfile());
+    }
     unawaited(MoazzenAudioService.instance.refreshDownloadedIds());
   }
 
@@ -179,13 +191,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _dhikrCountdownTimer?.cancel();
     _dhikrCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      if (!_prefs.hourlyDhikrEnabled || _dhikrStartTime == null) {
+      final now = DateTime.now();
+      if (!_prefs.hourlyDhikrEnabled ||
+          _dhikrStartTime == null ||
+          _prefs.dhikrDisplayMode == DhikrDisplayMode.floatingOverlay ||
+          _prefs.isInQuietHours(now)) {
         if (_remainingDhikrNotifier.value != null) {
           _remainingDhikrNotifier.value = null;
         }
         return;
       }
-      final now = DateTime.now();
       final diffSeconds = now.difference(_dhikrStartTime!).inSeconds;
       final intervalSeconds = _prefs.hourlyDhikrIntervalMinutes * 60;
       if (intervalSeconds <= 0) return;
@@ -220,6 +235,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
         content: Text(message, style: GoogleFonts.cairo()),
       ),
     );
+  }
+
+  void _showAthkarSyncResultSnack({
+    required String syncedMessage,
+    required String localOnlyMessage,
+    required bool cloudSynced,
+  }) {
+    _showAthkarSnack(cloudSynced ? syncedMessage : localOnlyMessage);
+  }
+
+  Future<bool> _syncAthkarScheduleWithLoading({
+    required PrayerTimes? prayerTimes,
+  }) async {
+    if (!mounted) return false;
+    var dialogOpen = true;
+    BuildContext? dialogCtx;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogCtx = ctx;
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            backgroundColor: isDark ? const Color(0xFF0A241D) : Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(
+                color: _gold.withValues(alpha: isDark ? 0.35 : 0.25),
+              ),
+            ),
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.6,
+                    color: _emerald,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    'جاري حفظ ومزامنة الموعد مع السحابة...',
+                    style: GoogleFonts.cairo(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ).then((_) {
+      dialogOpen = false;
+    });
+
+    try {
+      return await AppNotificationService().rescheduleAthkarAlarmsOnly(
+        prayerTimes: prayerTimes,
+        awaitCloudSync: true,
+      );
+    } finally {
+      if (dialogOpen && dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
+      }
+    }
   }
 
   Future<void> _pickAthkarTime({required bool isMorning}) async {
@@ -276,23 +363,167 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } else {
       await _prefsService.setEveningAthkarTime(hour, minute);
     }
-    await AppNotificationService().reschedulePrayerNotificationsFromSavedLocation();
+    await AppNotificationService().ensureExactAlarmPermission();
+    if (!_prefs.autoAthkarFullscreenEnabled) {
+      await AppNotificationService().ensureFloatingDhikrPermission();
+    }
+    if (!mounted) return;
+    final prayerTimes =
+        Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+    final cloudSynced = await _syncAthkarScheduleWithLoading(
+      prayerTimes: prayerTimes,
+    );
     if (!mounted) return;
     try {
-      final prayerTimes =
-          Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
-      await Provider.of<NotificationsCenterViewModel>(context, listen: false)
-          .refreshNotifications(prayerTimes: prayerTimes);
+      Provider.of<NotificationsCenterViewModel>(context, listen: false)
+          .syncLocalAthkarScheduleChanges(prayerTimes: prayerTimes);
     } catch (_) {}
-    _showAthkarSnack(
-      hour == null
+    _showAthkarSyncResultSnack(
+      syncedMessage: hour == null
           ? (isMorning
-              ? "تمت استعادة الموعد الافتراضي (الفجر)"
-              : "تمت استعادة الموعد الافتراضي (العصر)")
+              ? 'تمت استعادة الموعد الافتراضي (الفجر) ومزامنته مع السحابة ✅'
+              : 'تمت استعادة الموعد الافتراضي (العصر) ومزامنته مع السحابة ✅')
           : (isMorning
-              ? "تم تحديث موعد أذكار الصباح بنجاح"
-              : "تم تحديث موعد أذكار المساء بنجاح"),
+              ? 'تم حفظ ومزامنة موعد أذكار الصباح على السحابة بنجاح ✅'
+              : 'تم حفظ ومزامنة موعد أذكار المساء على السحابة بنجاح ✅'),
+      localOnlyMessage: hour == null
+          ? (isMorning
+              ? 'تمت استعادة الموعد الافتراضي (الفجر) محلياً، وسيُرفع للسحابة فور توفر الإنترنت'
+              : 'تمت استعادة الموعد الافتراضي (العصر) محلياً، وسيُرفع للسحابة فور توفر الإنترنت')
+          : (isMorning
+              ? 'تم حفظ موعد أذكار الصباح محلياً، وسيُرفع للسحابة فور توفر الإنترنت'
+              : 'تم حفظ موعد أذكار المساء محلياً، وسيُرفع للسحابة فور توفر الإنترنت'),
+      cloudSynced: cloudSynced,
     );
+  }
+
+  Future<void> _pickSurahMulkTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: _prefs.surahMulkHour,
+        minute: _prefs.surahMulkMinute,
+      ),
+      helpText: 'تحديد موعد سورة الملك (وقت النوم)',
+      confirmText: 'حفظ الموعد',
+      cancelText: 'إلغاء',
+    );
+    if (picked == null || !mounted) return;
+    await _saveSurahMulkScheduleTime(
+      hour: picked.hour,
+      minute: picked.minute,
+    );
+  }
+
+  Future<void> _saveSurahMulkScheduleTime({
+    required int hour,
+    required int minute,
+    bool showDefaultResetMessage = false,
+  }) async {
+    setState(() {
+      _prefs = _prefs.copyWith(
+        surahMulkBubbleEnabled: true,
+        surahMulkHour: hour,
+        surahMulkMinute: minute,
+      );
+    });
+    await _prefsService.setSurahMulkBubbleEnabled(true);
+    await _prefsService.setSurahMulkTime(hour, minute);
+    await AppNotificationService().ensureExactAlarmPermission();
+    await AppNotificationService().ensureFloatingDhikrPermission();
+    if (!mounted) return;
+    final prayerTimes =
+        Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+    final cloudSynced = await _syncAthkarScheduleWithLoading(
+      prayerTimes: prayerTimes,
+    );
+    if (!mounted) return;
+    try {
+      Provider.of<NotificationsCenterViewModel>(context, listen: false)
+          .syncLocalAthkarScheduleChanges(prayerTimes: prayerTimes);
+    } catch (_) {}
+    _showAthkarSyncResultSnack(
+      syncedMessage: showDefaultResetMessage
+          ? 'تمت استعادة موعد سورة الملك الافتراضي (١٠:٠٠ م) ومزامنته مع السحابة ✅'
+          : 'تم حفظ ومزامنة موعد سورة الملك على السحابة بنجاح ✅',
+      localOnlyMessage: showDefaultResetMessage
+          ? 'تمت استعادة موعد سورة الملك الافتراضي (١٠:٠٠ م) محلياً، وسيُرفع للسحابة فور توفر الإنترنت'
+          : 'تم حفظ موعد سورة الملك محلياً، وسيُرفع للسحابة فور توفر الإنترنت',
+      cloudSynced: cloudSynced,
+    );
+  }
+
+  Future<void> _updateSurahMulkEnabled(bool value) async {
+    setState(() {
+      _prefs = _prefs.copyWith(surahMulkBubbleEnabled: value);
+    });
+    await _prefsService.setSurahMulkBubbleEnabled(value);
+    if (value) {
+      await AppNotificationService().ensureExactAlarmPermission();
+      await AppNotificationService().ensureFloatingDhikrPermission();
+    }
+    if (!mounted) return;
+    final prayerTimes =
+        Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+    final cloudSynced = await _syncAthkarScheduleWithLoading(
+      prayerTimes: prayerTimes,
+    );
+    if (!mounted) return;
+    try {
+      Provider.of<NotificationsCenterViewModel>(context, listen: false)
+          .syncLocalAthkarScheduleChanges(prayerTimes: prayerTimes);
+    } catch (_) {}
+    _showAthkarSyncResultSnack(
+      syncedMessage: value
+          ? 'تم تفعيل تذكير سورة الملك ومزامنته مع السحابة ✅'
+          : 'تم إيقاف تذكير سورة الملك ومزامنة التعديل مع السحابة ✅',
+      localOnlyMessage: value
+          ? 'تم تفعيل تذكير سورة الملك محلياً، وسيُرفع للسحابة فور توفر الإنترنت'
+          : 'تم إيقاف تذكير سورة الملك محلياً، وسيُرفع للسحابة فور توفر الإنترنت',
+      cloudSynced: cloudSynced,
+    );
+  }
+
+  Future<void> _updateAutoAthkarFullscreen(bool value) async {
+    setState(() {
+      _prefs = _prefs.copyWith(autoAthkarFullscreenEnabled: value);
+    });
+    await _prefsService.setAutoAthkarFullscreenEnabled(value);
+    await AppNotificationService().ensureExactAlarmPermission();
+    if (value) {
+      await AppNotificationService().ensureFloatingDhikrPermission();
+    }
+    if (!mounted) return;
+    final prayerTimes =
+        Provider.of<TasksViewModel>(context, listen: false).prayerTimes;
+    final cloudSynced = await _syncAthkarScheduleWithLoading(
+      prayerTimes: prayerTimes,
+    );
+    if (!mounted) return;
+    _showAthkarSyncResultSnack(
+      syncedMessage: value
+          ? 'تم تفعيل الشاشة الصوتية التلقائية ومزامنته مع السحابة ✅'
+          : 'تم إيقاف الشاشة التلقائية والعودة للأيقونة العائمة ومزامنته ✅',
+      localOnlyMessage: value
+          ? 'تم تفعيل الشاشة الصوتية التلقائية محلياً، وسيُرفع للسحابة فور توفر الإنترنت'
+          : 'تم إيقاف الشاشة التلقائية والعودة للأيقونة العائمة محلياً، وسيُرفع للسحابة فور توفر الإنترنت',
+      cloudSynced: cloudSynced,
+    );
+  }
+
+  Future<void> _openTestFullAthkarScreen(bool isMorning) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FullAthkarAudioScreen(isMorning: isMorning),
+      ),
+    );
+    if (mounted) {
+      try {
+        await Provider.of<AthkarViewModel>(context, listen: false)
+            .loadDailyData();
+      } catch (_) {}
+    }
   }
 
   Widget _buildAthkarScheduleSection(bool isDark) {
@@ -469,6 +700,296 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: Icons.nights_stay_rounded,
             accent: isDark ? const Color(0xFFFDE68A) : const Color(0xFF1E3A8A),
           ),
+          const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final effectiveMulk = DateTime(
+                now.year,
+                now.month,
+                now.day,
+                _prefs.surahMulkHour,
+                _prefs.surahMulkMinute,
+              );
+              final isCustomMulk =
+                  _prefs.surahMulkHour != 22 || _prefs.surahMulkMinute != 0;
+              final mulkAccent = isDark ? const Color(0xFF6EE7B7) : _emerald;
+              return InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: _pickSurahMulkTime,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _prefs.surahMulkBubbleEnabled
+                          ? _emerald.withValues(alpha: isCustomMulk ? 0.65 : 0.45)
+                          : (isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.grey.shade300),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: mulkAccent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              Icons.menu_book_rounded,
+                              color: mulkAccent,
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'سورة الملك (وقت النوم)',
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: isDark
+                                        ? Colors.white
+                                        : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  !_prefs.surahMulkBubbleEnabled
+                                      ? 'الأيقونة وإشعار الجرس متوقفان حالياً'
+                                      : (isCustomMulk
+                                          ? 'موعد مخصص • أيقونة عائمة وإشعار بالجرس'
+                                          : 'الافتراضي: ١٠:٠٠ م • أيقونة عائمة وإشعار'),
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 11,
+                                    color: isDark
+                                        ? Colors.white60
+                                        : Colors.grey.shade600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: _prefs.surahMulkBubbleEnabled,
+                            activeTrackColor: _emerald,
+                            activeThumbColor: Colors.white,
+                            onChanged: _updateSurahMulkEnabled,
+                          ),
+                        ],
+                      ),
+                      if (_prefs.surahMulkBubbleEnabled) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 11, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: mulkAccent.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(11),
+                                  border: Border.all(
+                                    color: mulkAccent.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.access_time_rounded,
+                                        size: 15, color: mulkAccent),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        'موعد الظهور: ${formatTime(effectiveMulk)}',
+                                        style: GoogleFonts.cairo(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: isDark
+                                              ? Colors.white
+                                              : mulkAccent,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      'تغيير',
+                                      style: GoogleFonts.cairo(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: _gold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (isCustomMulk) ...[
+                              const SizedBox(width: 6),
+                              IconButton(
+                                tooltip: 'استعادة ١٠:٠٠ م',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _saveSurahMulkScheduleTime(
+                                  hour: 22,
+                                  minute: 0,
+                                  showDefaultResetMessage: true,
+                                ),
+                                icon: Icon(
+                                  Icons.restart_alt_rounded,
+                                  size: 19,
+                                  color: isDark
+                                      ? Colors.white60
+                                      : Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.04)
+                  : const Color(0xFFF4F7F6),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: _prefs.autoAthkarFullscreenEnabled
+                    ? _gold.withValues(alpha: 0.65)
+                    : (isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.06)),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: _gold.withValues(alpha: 0.16),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.record_voice_over_rounded,
+                    color: _gold,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'الشاشة الصوتية التلقائية للأذكار',
+                        style: GoogleFonts.cairo(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _prefs.autoAthkarFullscreenEnabled
+                            ? 'تفتح شاشة كاملة بالصوت في مواعيد الأذكار (بدون الأيقونة العائمة)'
+                            : 'تظهر الأيقونة العائمة فقط عند حلول موعد الأذكار',
+                        style: GoogleFonts.cairo(
+                          fontSize: 11,
+                          color: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.color
+                              ?.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _prefs.autoAthkarFullscreenEnabled,
+                  onChanged: _updateAutoAthkarFullscreen,
+                  activeThumbColor: _gold,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _openTestFullAthkarScreen(true),
+                  icon: const Icon(Icons.wb_sunny_rounded, size: 16),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'تجربة شاشة الصباح',
+                      maxLines: 1,
+                      style: GoogleFonts.cairo(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFD97706),
+                    side: BorderSide(color: _gold.withValues(alpha: 0.6)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _openTestFullAthkarScreen(false),
+                  icon: const Icon(Icons.nights_stay_rounded, size: 16),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'تجربة شاشة المساء',
+                      maxLines: 1,
+                      style: GoogleFonts.cairo(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: isDark
+                        ? const Color(0xFFFDE68A)
+                        : const Color(0xFF1E3A8A),
+                    side: BorderSide(
+                      color: isDark
+                          ? const Color(0xFFFDE68A).withValues(alpha: 0.5)
+                          : const Color(0xFF1E3A8A).withValues(alpha: 0.4),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -522,6 +1043,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _prefs = _prefs.copyWith(hourlyDhikrEnabled: value);
     });
     try {
+      if (value && _prefs.dhikrDisplayMode == DhikrDisplayMode.floatingOverlay) {
+        final granted =
+            await AppNotificationService().ensureFloatingDhikrPermission();
+        if (!granted) {
+          final fallbackPrefs = _prefs.copyWith(
+            dhikrDisplayMode: DhikrDisplayMode.systemNotification,
+          );
+          if (mounted) {
+            setState(() => _prefs = fallbackPrefs);
+          }
+          await _prefsService.setDhikrDisplayMode(
+            DhikrDisplayMode.systemNotification,
+          );
+        }
+      }
       await _prefsService.setHourlyDhikrEnabled(value);
       await AppNotificationService().scheduleDhikrNotifications(
         settings: _prefs,
@@ -529,7 +1065,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       await _loadSettings();
       _showAthkarSnack(
-          value ? "تم تفعيل الذكر المتكرر" : "تم إيقاف الذكر المتكرر");
+        value ? "تم تفعيل الذكر الدوري العشوائي" : "تم إيقاف الذكر الدوري",
+      );
     } finally {
       if (mounted) setState(() => _isApplyingAthkar = false);
     }
@@ -549,17 +1086,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       await _loadSettings();
       _showAthkarSnack(
-          "تم ضبط الذكر المتكرر كل ${QuranTextFormatter.toArabicDigits(minutes.toString())} دقيقة");
+        "تم ضبط الذكر الدوري كل ${QuranTextFormatter.toArabicDigits(minutes.toString())} دقيقة",
+      );
     } finally {
       if (mounted) setState(() => _isApplyingAthkar = false);
     }
   }
 
-  Future<void> _updateFloatingDhikr(bool value) async {
-    if (_isApplyingAthkar) return;
+  Future<void> _updateDhikrDisplayMode(DhikrDisplayMode mode) async {
+    if (_isApplyingAthkar || _prefs.dhikrDisplayMode == mode) return;
     setState(() => _isApplyingAthkar = true);
     try {
-      if (value) {
+      if (mode == DhikrDisplayMode.floatingOverlay) {
         final granted =
             await AppNotificationService().ensureFloatingDhikrPermission();
         if (!granted) {
@@ -569,14 +1107,97 @@ class _SettingsScreenState extends State<SettingsScreen> {
       } else {
         await AppNotificationService().closeDhikrOverlay();
       }
-      final updated = _prefs.copyWith(floatingDhikrEnabled: value);
-      setState(() => _prefs = updated);
-      await _prefsService.setFloatingDhikrEnabled(value);
+      final updated = _prefs.copyWith(dhikrDisplayMode: mode);
+      if (mounted) {
+        setState(() => _prefs = updated);
+      }
+      await _prefsService.setDhikrDisplayMode(mode);
       await AppNotificationService().scheduleDhikrNotifications(
         settings: updated,
+        forceReschedule: true,
+      );
+      await _loadSettings();
+      _showAthkarSnack(
+        mode == DhikrDisplayMode.floatingOverlay
+            ? "تم تحويل الذكر الدوري إلى النافذة العائمة"
+            : "تم تحويل الذكر الدوري إلى إشعارات الشريط",
+      );
+    } finally {
+      if (mounted) setState(() => _isApplyingAthkar = false);
+    }
+  }
+
+  Future<void> _updateQuietHoursEnabled(bool value) async {
+    if (_isApplyingAthkar) return;
+    setState(() {
+      _isApplyingAthkar = true;
+      _prefs = _prefs.copyWith(quietHoursEnabled: value);
+    });
+    try {
+      await _prefsService.setQuietHoursEnabled(value);
+      await AppNotificationService().scheduleSalawatNotifications(
+        settings: _prefs,
+        forceReschedule: false,
+        resyncDhikr: false,
+      );
+      await AppNotificationService().scheduleDhikrNotifications(
+        settings: _prefs,
+        forceReschedule: false,
       );
       _showAthkarSnack(
-          value ? "تم تفعيل الأذكار العائمة" : "تم تعطيل الأذكار العائمة");
+        value
+            ? "تم تفعيل ساعات الهدوء للتنبيهات الدورية"
+            : "تم إيقاف ساعات الهدوء",
+      );
+    } finally {
+      if (mounted) setState(() => _isApplyingAthkar = false);
+    }
+  }
+
+  Future<void> _pickQuietHoursTime({required bool isStart}) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: isStart ? _prefs.quietHoursStartHour : _prefs.quietHoursEndHour,
+        minute:
+            isStart ? _prefs.quietHoursStartMinute : _prefs.quietHoursEndMinute,
+      ),
+      helpText: isStart ? 'بداية ساعات الهدوء' : 'نهاية ساعات الهدوء',
+      confirmText: 'حفظ',
+      cancelText: 'إلغاء',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _isApplyingAthkar = true;
+      _prefs = isStart
+          ? _prefs.copyWith(
+              quietHoursEnabled: true,
+              quietHoursStartHour: picked.hour,
+              quietHoursStartMinute: picked.minute,
+            )
+          : _prefs.copyWith(
+              quietHoursEnabled: true,
+              quietHoursEndHour: picked.hour,
+              quietHoursEndMinute: picked.minute,
+            );
+    });
+    try {
+      await _prefsService.setQuietHoursEnabled(true);
+      if (isStart) {
+        await _prefsService.setQuietHoursStart(picked.hour, picked.minute);
+      } else {
+        await _prefsService.setQuietHoursEnd(picked.hour, picked.minute);
+      }
+      await AppNotificationService().scheduleSalawatNotifications(
+        settings: _prefs,
+        forceReschedule: false,
+        resyncDhikr: false,
+      );
+      await AppNotificationService().scheduleDhikrNotifications(
+        settings: _prefs,
+        forceReschedule: false,
+      );
+      _showAthkarSnack("تم تحديث مواعيد ساعات الهدوء بنجاح");
     } finally {
       if (mounted) setState(() => _isApplyingAthkar = false);
     }
@@ -1066,6 +1687,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirmed != true || !mounted) return;
 
     final deleted = await BackupService.deleteCloudBackup(email);
+    if (deleted) {
+      ReferralVerificationService.instance.clearCachedProfile();
+    }
     await _loadSettings();
     if (!mounted) return;
 
@@ -1085,7 +1709,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return DefaultTabController(
-      length: 4,
+      length: 5,
+      initialIndex: widget.initialTabIndex.clamp(0, 4),
       child: Scaffold(
         backgroundColor: context.appScaffoldBg,
         appBar: AppBar(
@@ -1102,39 +1727,57 @@ class _SettingsScreenState extends State<SettingsScreen> {
           backgroundColor: isDark ? context.appHeaderBg : _emerald,
           foregroundColor: isDark ? const Color(0xFFFDE68A) : Colors.white,
           systemOverlayStyle: SystemUiOverlayStyle.light,
-          bottom: TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            indicatorColor: _gold,
-            indicatorWeight: 3,
-            labelColor: isDark ? const Color(0xFFFDE68A) : Colors.white,
-            unselectedLabelColor: Colors.white70,
-            labelStyle: GoogleFonts.cairo(
-              fontWeight: FontWeight.bold,
-              fontSize: 13,
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(60),
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: _gold.withValues(alpha: isDark ? 0.25 : 0.35),
+                    width: 1,
+                  ),
+                ),
+              ),
+              child: TabBar(
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
+                indicatorColor: _gold,
+                indicatorWeight: 3,
+                labelColor: isDark ? const Color(0xFFFDE68A) : Colors.white,
+                unselectedLabelColor: Colors.white70,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 14),
+                labelStyle: GoogleFonts.cairo(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12.5,
+                ),
+                unselectedLabelStyle: GoogleFonts.cairo(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+                tabs: const [
+                  Tab(
+                    icon: Icon(Icons.mosque_rounded, size: 19),
+                    text: "الصلاة والأذان",
+                  ),
+                  Tab(
+                    icon: Icon(Icons.notifications_active_rounded, size: 19),
+                    text: "الأذكار والتنبيهات",
+                  ),
+                  Tab(
+                    icon: Icon(Icons.palette_rounded, size: 19),
+                    text: "المظهر والسمات",
+                  ),
+                  Tab(
+                    icon: Icon(Icons.cloud_sync_rounded, size: 19),
+                    text: "الحساب والنسخ",
+                  ),
+                  Tab(
+                    icon: Icon(Icons.auto_awesome_rounded, size: 19),
+                    text: "الدعم والتطبيق",
+                  ),
+                ],
+              ),
             ),
-            unselectedLabelStyle: GoogleFonts.cairo(
-              fontWeight: FontWeight.w600,
-              fontSize: 12.5,
-            ),
-            tabs: const [
-              Tab(
-                icon: Icon(Icons.mosque_rounded, size: 20),
-                text: "الصلاة والمواقيت",
-              ),
-              Tab(
-                icon: Icon(Icons.notifications_active_rounded, size: 20),
-                text: "الأذكار والتنبيهات",
-              ),
-              Tab(
-                icon: Icon(Icons.palette_rounded, size: 20),
-                text: "المظهر والسمات",
-              ),
-              Tab(
-                icon: Icon(Icons.cloud_sync_rounded, size: 20),
-                text: "الحساب والمزامنة",
-              ),
-            ],
           ),
         ),
         body: _isLoading
@@ -1147,6 +1790,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _buildAthkarTab(),
                     _buildThemeTab(),
                     _buildAccountTab(isDark),
+                    _buildAboutSupportTab(isDark),
                   ],
                 ),
               ),
@@ -2575,20 +3219,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  // TAB 2: Athkar & Notifications (Redesigned Full Control Center)
   Widget _buildAthkarTab() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final activeCount = [
-      _prefs.salawatReminderEnabled,
       _prefs.hourlyDhikrEnabled,
-      _prefs.floatingDhikrEnabled,
+      _prefs.salawatReminderEnabled,
+      _prefs.happinessJarEnabled,
     ].where((e) => e).length;
 
     return ListView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
-        // 1. Hero Summary Banner
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -2634,18 +3276,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      "مركز الأذكار والتنبيهات",
+                      "مركز الأذكار والتنبيهات الموحّد",
                       style: GoogleFonts.cairo(
-                        fontSize: 15,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.bold,
                         color: Colors.white,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      "${QuranTextFormatter.toArabicDigits(activeCount.toString())} من ${QuranTextFormatter.toArabicDigits('3')} منبهات نشطة حالياً",
+                      "${QuranTextFormatter.toArabicDigits(activeCount.toString())} من ${QuranTextFormatter.toArabicDigits('3')} أنظمة نشطة"
+                      "${_prefs.quietHoursEnabled ? ' • الهدوء مفعّل' : ''}",
                       style: GoogleFonts.cairo(
-                        fontSize: 12,
+                        fontSize: 11.5,
                         color: Colors.white70,
                         fontWeight: FontWeight.w600,
                       ),
@@ -2693,7 +3336,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         _buildSectionHeader(
           Icons.schedule_rounded,
-          "توقيت أذكار الصباح والمساء",
+          "توقيت الأذكار وسورة الملك",
           badgeText: "الأيقونة والإشعار",
         ),
         _buildAthkarScheduleSection(isDark),
@@ -2920,10 +3563,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         const SizedBox(height: 20),
 
-        // 4. Recurring Dhikr & Floating Overlay
         _buildSectionHeader(
-          Icons.notifications_active_rounded,
-          "الذكر المتكرر والأذكار العائمة",
+          Icons.auto_awesome_rounded,
+          "نظام الذكر الدوري العشوائي",
+          badgeText: "موحّد",
         ),
         Container(
           padding: const EdgeInsets.all(16),
@@ -2932,8 +3575,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: _prefs.hourlyDhikrEnabled
-                  ? const Color(0xFF0284C7)
-                      .withValues(alpha: isDark ? 0.45 : 0.25)
+                  ? _gold.withValues(alpha: isDark ? 0.45 : 0.55)
                   : (isDark
                       ? Colors.white.withValues(alpha: 0.08)
                       : Colors.grey.shade200),
@@ -2954,12 +3596,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0284C7).withValues(alpha: 0.14),
+                      color: _emerald.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(13),
                     ),
-                    child: const Icon(
-                      Icons.timer_rounded,
-                      color: Color(0xFF0284C7),
+                    child: Icon(
+                      Icons.shuffle_rounded,
+                      color: isDark ? const Color(0xFFFDE68A) : _emerald,
                       size: 22,
                     ),
                   ),
@@ -2969,7 +3611,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          "التذكير المتكرر بالأذكار",
+                          "التذكير الدوري بالأذكار",
                           style: GoogleFonts.cairo(
                             fontSize: 14.5,
                             fontWeight: FontWeight.bold,
@@ -2977,12 +3619,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         Text(
                           _prefs.hourlyDhikrEnabled
-                              ? "تنبيه كل ${QuranTextFormatter.toArabicDigits(_prefs.hourlyDhikrIntervalMinutes.toString())} دقيقة بالأذكار والأدعية"
+                              ? "${_prefs.dhikrDisplayMode == DhikrDisplayMode.floatingOverlay ? 'نافذة عائمة' : 'إشعار شريط النظام'} • عشوائي كل ${QuranTextFormatter.toArabicDigits(_prefs.hourlyDhikrIntervalMinutes.toString())} د"
                               : "معطّل حالياً",
                           style: GoogleFonts.cairo(
                             fontSize: 11.5,
                             color: _prefs.hourlyDhikrEnabled
-                                ? const Color(0xFF0284C7)
+                                ? (isDark ? const Color(0xFF6EE7B7) : _emerald)
                                 : Colors.grey,
                           ),
                         ),
@@ -2991,7 +3633,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   Switch.adaptive(
                     value: _prefs.hourlyDhikrEnabled,
-                    activeTrackColor: const Color(0xFF0284C7),
+                    activeTrackColor: _emerald,
                     activeThumbColor: Colors.white,
                     onChanged: _isApplyingAthkar
                         ? null
@@ -3000,7 +3642,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               if (_prefs.hourlyDhikrEnabled) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
+                Text(
+                  "طريقة عرض الذكر (اختر نوعاً واحداً):",
+                  style: GoogleFonts.cairo(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.white70 : Colors.grey.shade700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _buildDhikrDisplayModeOption(
+                      isDark: isDark,
+                      mode: DhikrDisplayMode.systemNotification,
+                      title: "إشعار الشريط",
+                      subtitle: "تنبيه طبيعي في النظام",
+                      icon: Icons.notifications_rounded,
+                    ),
+                    const SizedBox(width: 10),
+                    _buildDhikrDisplayModeOption(
+                      isDark: isDark,
+                      mode: DhikrDisplayMode.floatingOverlay,
+                      title: "نافذة عائمة",
+                      subtitle: "تظهر فوق التطبيقات",
+                      icon: Icons.layers_rounded,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  "الفاصل الزمني للتكرار:",
+                  style: GoogleFonts.cairo(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.white70 : Colors.grey.shade700,
+                  ),
+                ),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -3019,13 +3699,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                       selected: selected,
-                      selectedColor: const Color(0xFF0284C7),
+                      selectedColor: _emerald,
                       backgroundColor: isDark
                           ? const Color(0xFF1F2D3E)
                           : const Color(0xFFF1F5F9),
                       side: BorderSide(
                         color: selected
-                            ? const Color(0xFF0284C7)
+                            ? _gold
                             : (isDark
                                 ? Colors.white12
                                 : Colors.grey.shade300),
@@ -3037,52 +3717,116 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     );
                   }).toList(),
                 ),
-                ValueListenableBuilder<Duration?>(
-                  valueListenable: _remainingDhikrNotifier,
-                  builder: (context, remaining, _) {
-                    if (remaining == null) return const SizedBox.shrink();
-                    return Container(
-                      margin: const EdgeInsets.only(top: 12),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0284C7)
-                            .withValues(alpha: isDark ? 0.16 : 0.08),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color:
-                              const Color(0xFF0284C7).withValues(alpha: 0.25),
+                const SizedBox(height: 12),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _gold.withValues(alpha: isDark ? 0.12 : 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _gold.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 16,
+                        color: isDark ? const Color(0xFFFDE68A) : _emeraldDark,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          "توزيع عشوائي حقيقي ومختلف لكل مستخدم بدون تكرار، ومتناسق تلقائياً مع باقي الإشعارات.",
+                          style: GoogleFonts.cairo(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? Colors.white70 : _emeraldDark,
+                          ),
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.hourglass_bottom_rounded,
-                              size: 18, color: Color(0xFF0284C7)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              "التذكير القادم خلال:",
-                              style: GoogleFonts.cairo(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.bold,
+                    ],
+                  ),
+                ),
+                if (_prefs.isInQuietHours(DateTime.now()))
+                  Container(
+                    margin: const EdgeInsets.only(top: 10),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: _gold.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.bedtime_rounded,
+                          size: 18,
+                          color: isDark ? const Color(0xFFFDE68A) : _gold,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            "في وضع ساعات الهدوء حالياً — متوقف مؤقتاً حتى انتهاء الفترة",
+                            style: GoogleFonts.cairo(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  ValueListenableBuilder<Duration?>(
+                    valueListenable: _remainingDhikrNotifier,
+                    builder: (context, remaining, _) {
+                      if (remaining == null) return const SizedBox.shrink();
+                      return Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: _emerald.withValues(
+                              alpha: isDark ? 0.16 : 0.08),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _emerald.withValues(alpha: 0.28),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.hourglass_bottom_rounded,
+                                size: 18, color: _emerald),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                "الذكر القادم خلال:",
+                                style: GoogleFonts.cairo(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
-                          ),
-                          Text(
-                            _formatCountdown(remaining),
-                            style: GoogleFonts.cairo(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: isDark
-                                  ? Colors.lightBlueAccent
-                                  : const Color(0xFF0369A1),
+                            Text(
+                              _formatCountdown(remaining),
+                              style: GoogleFonts.cairo(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: isDark
+                                    ? const Color(0xFFFDE68A)
+                                    : _emeraldDark,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
@@ -3092,20 +3836,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : () async {
                             await AppNotificationService()
                                 .testDhikrNotification();
-                            _showAthkarSnack("تم إرسال إشعار ذكر تجريبي");
+                            _showAthkarSnack(
+                              _prefs.dhikrDisplayMode ==
+                                      DhikrDisplayMode.floatingOverlay
+                                  ? "تم إظهار ذكر عشوائي في النافذة العائمة"
+                                  : "تم إرسال إشعار ذكر عشوائي",
+                            );
                           },
-                    icon: const Icon(Icons.notifications_none_rounded, size: 18),
+                    icon: Icon(
+                      _prefs.dhikrDisplayMode ==
+                              DhikrDisplayMode.floatingOverlay
+                          ? Icons.layers_rounded
+                          : Icons.notifications_none_rounded,
+                      size: 18,
+                    ),
                     label: Text(
-                      "تجربة إشعار ذكر الآن",
+                      _prefs.dhikrDisplayMode ==
+                              DhikrDisplayMode.floatingOverlay
+                          ? "معاينة النافذة العائمة الآن"
+                          : "تجربة إشعار ذكر عشوائي الآن",
                       style: GoogleFonts.cairo(
                         fontSize: 12.5,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF0284C7),
+                      foregroundColor:
+                          isDark ? const Color(0xFFFDE68A) : _emerald,
                       side: BorderSide(
-                        color: const Color(0xFF0284C7).withValues(alpha: 0.5),
+                        color: _gold.withValues(alpha: 0.55),
                       ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -3117,16 +3876,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 10),
-        _buildAthkarToggleCard(
-          isDark: isDark,
-          icon: Icons.layers_rounded,
-          accent: const Color(0xFF7C3AED),
-          title: "الأذكار العائمة فوق التطبيقات",
-          subtitle: "إظهار نافذة ذكر لطيفة تطفو على الشاشة بشكل دوري",
-          value: _prefs.floatingDhikrEnabled,
-          onChanged: _updateFloatingDhikr,
+        const SizedBox(height: 18),
+        _buildSectionHeader(
+          Icons.bedtime_rounded,
+          "ساعات الهدوء الليلية",
+          badgeText: "اختياري",
         ),
+        _buildQuietHoursCard(isDark),
 
         const SizedBox(height: 18),
 
@@ -3476,74 +4232,231 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Widget _buildAthkarToggleCard({
+  Widget _buildDhikrDisplayModeOption({
     required bool isDark,
-    required IconData icon,
-    required Color accent,
+    required DhikrDisplayMode mode,
     required String title,
     required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
+    required IconData icon,
   }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF172231) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: value
-              ? accent.withValues(alpha: isDark ? 0.45 : 0.28)
-              : (isDark
-                  ? Colors.white.withValues(alpha: 0.07)
-                  : Colors.grey.shade200),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: isDark ? 0.18 : 0.12),
-              borderRadius: BorderRadius.circular(13),
+    final selected = _prefs.dhikrDisplayMode == mode;
+    return Expanded(
+      child: InkWell(
+        onTap: _isApplyingAthkar ? null : () => _updateDhikrDisplayMode(mode),
+        borderRadius: BorderRadius.circular(14),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+          decoration: BoxDecoration(
+            color: selected
+                ? _emerald.withValues(alpha: isDark ? 0.25 : 0.12)
+                : (isDark
+                    ? const Color(0xFF1F2D3E)
+                    : const Color(0xFFF8FAFC)),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected
+                  ? _gold
+                  : (isDark ? Colors.white12 : Colors.grey.shade300),
+              width: selected ? 1.6 : 1,
             ),
-            child: Icon(icon, color: accent, size: 22),
           ),
-          const SizedBox(width: 12),
-          Expanded(
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: selected
+                    ? (isDark ? const Color(0xFFFDE68A) : _emerald)
+                    : (isDark ? Colors.white60 : Colors.grey.shade600),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.cairo(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: selected
+                            ? (isDark ? const Color(0xFFFDE68A) : _emeraldDark)
+                            : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.cairo(
+                        fontSize: 10,
+                        color: isDark ? Colors.white60 : Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuietHoursCard(bool isDark) {
+    final startLabel = _formatHappinessTime(
+      _prefs.quietHoursStartHour,
+      _prefs.quietHoursStartMinute,
+    );
+    final endLabel = _formatHappinessTime(
+      _prefs.quietHoursEndHour,
+      _prefs.quietHoursEndMinute,
+    );
+
+    Widget buildTimeBox({
+      required String label,
+      required String value,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: InkWell(
+          onTap: _isApplyingAthkar ? null : onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF1F2D3E)
+                  : const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: _gold.withValues(alpha: isDark ? 0.3 : 0.4),
+              ),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  label,
                   style: GoogleFonts.cairo(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  style: GoogleFonts.cairo(
-                    fontSize: 11.5,
+                    fontSize: 10.5,
                     color: isDark ? Colors.white60 : Colors.grey.shade600,
                   ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.access_time_rounded,
+                      size: 15,
+                      color: isDark ? const Color(0xFFFDE68A) : _emerald,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      value,
+                      style: GoogleFonts.cairo(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? Colors.white : _emeraldDark,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          Switch.adaptive(
-            value: value,
-            activeTrackColor: accent,
-            activeThumbColor: Colors.white,
-            onChanged: _isApplyingAthkar ? null : onChanged,
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF172231) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: _prefs.quietHoursEnabled
+              ? _gold.withValues(alpha: isDark ? 0.5 : 0.6)
+              : (isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.grey.shade200),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _gold.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  Icons.bedtime_rounded,
+                  color: isDark ? const Color(0xFFFDE68A) : const Color(0xFFB45309),
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "ساعات الهدوء للتنبيهات الدورية",
+                      style: GoogleFonts.cairo(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      "توقف الذكر الدوري والصلاة على النبي وقت النوم مع استمرار الأذان والصلوات دائماً",
+                      style: GoogleFonts.cairo(
+                        fontSize: 11,
+                        color: isDark ? Colors.white60 : Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                value: _prefs.quietHoursEnabled,
+                activeTrackColor: _emerald,
+                activeThumbColor: Colors.white,
+                onChanged: _isApplyingAthkar ? null : _updateQuietHoursEnabled,
+              ),
+            ],
+          ),
+          if (_prefs.quietHoursEnabled) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                buildTimeBox(
+                  label: "من الساعة",
+                  value: startLabel,
+                  onTap: () => _pickQuietHoursTime(isStart: true),
+                ),
+                const SizedBox(width: 10),
+                buildTimeBox(
+                  label: "إلى الساعة",
+                  value: endLabel,
+                  onTap: () => _pickQuietHoursTime(isStart: false),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -4148,13 +5061,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  // TAB 4: Account, Sync, Support & Updates
   Widget _buildAccountTab(bool isDark) {
     final isLinked =
         _linkedGoogleEmail != null && _linkedGoogleEmail!.isNotEmpty;
     return ListView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.all(16.0),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       children: [
         _buildSectionHeader(
           Icons.cloud_sync_rounded,
@@ -4162,139 +5074,428 @@ class _SettingsScreenState extends State<SettingsScreen> {
           badgeText: isLinked ? "مفعّل ✓" : null,
         ),
         _buildGoogleAccountCard(isDark),
-        const SizedBox(height: 20),
-        _buildSectionHeader(Icons.support_agent_rounded, "تواصل معنا والدعم"),
-        Card(
-          elevation: 2,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: Column(
+        const SizedBox(height: 18),
+        _buildSectionHeader(
+          Icons.verified_rounded,
+          "التوثيق الرسمي ونظام الدعوات ☑️",
+        ),
+        VerificationReferralCard(
+          isLinked: isLinked,
+          isBusy: _isCloudBusy,
+          onLinkGoogle: _showGoogleCloudBackupDialog,
+        ),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF172231) : Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: _gold.withValues(alpha: isDark ? 0.35 : 0.45),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Row(
             children: [
-              ListTile(
-                leading: const Icon(Icons.email_outlined, color: Colors.blue),
-                title: const Text("أرسل اقتراحاتك"),
-                subtitle: const Text("ahmed9ahmed779@gmail.com"),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: () async {
-                  final Uri emailUri = Uri(
-                    scheme: 'mailto',
-                    path: 'ahmed9ahmed779@gmail.com',
-                    query: 'subject=اقتراح لتطبيق رفيق المسلم',
-                  );
-                  try {
-                    await launchUrl(emailUri);
-                  } catch (_) {}
-                },
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _gold.withValues(alpha: isDark ? 0.16 : 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.security_rounded,
+                  color: isDark ? const Color(0xFFFDE68A) : _emerald,
+                  size: 20,
+                ),
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.chat_bubble_outline_rounded,
-                    color: Colors.green),
-                title: const Text("تواصل عبر واتساب"),
-                subtitle: const Text("+201096304673"),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: () async {
-                  final Uri whatsappUri =
-                      Uri.parse('https://wa.me/201096304673');
-                  try {
-                    await launchUrl(whatsappUri,
-                        mode: LaunchMode.externalApplication);
-                  } catch (_) {}
-                },
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      "أمان وخصوصية بياناتك",
+                      style: GoogleFonts.cairo(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      "بيانات صلواتك وأذكارك وختمتك محفوظة محلياً ومشفّرة سحابياً عند ربط Google، ويمكنك أيضاً تصدير ملف احتياطي يدوياً في أي وقت.",
+                      style: GoogleFonts.cairo(
+                        fontSize: 11,
+                        height: 1.45,
+                        color: isDark ? Colors.white60 : Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.groups_2_rounded, color: Colors.teal),
-                title: const Text("قناة التطبيق على واتساب"),
-                subtitle: const Text("تابع أحدث التحديثات والورد اليومي"),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: () async {
-                  final Uri url = Uri.parse(
-                      'https://whatsapp.com/channel/0029VaNwp3YDzgT3fxWoGx2z');
-                  if (!await launchUrl(url,
-                      mode: LaunchMode.externalApplication)) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                          content: Text("عذراً، لا يمكن فتح الرابط حالياً")));
-                    }
-                  }
-                },
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAboutSupportTab(bool isDark) {
+    const goldLight = Color(0xFFFDE68A);
+    final accentIconColor = isDark ? goldLight : _emerald;
+
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isDark
+                  ? const [Color(0xFF0E2926), Color(0xFF132234)]
+                  : [_emerald, _emeraldDark],
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: _gold.withValues(alpha: isDark ? 0.55 : 0.7),
+              width: 1.3,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color:
+                    (isDark ? Colors.black : _emerald).withValues(alpha: 0.22),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading:
-                    const Icon(Icons.share_rounded, color: Colors.blueAccent),
-                title: const Text("مشاركة التطبيق"),
-                subtitle: const Text("شارك رابط المتجر • الدال على الخير كفاعله"),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: _shareApp,
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _gold, width: 1.8),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _gold.withValues(alpha: 0.28),
+                      blurRadius: 12,
+                    ),
+                  ],
+                ),
+                child: ClipOval(
+                  child: Image.asset(
+                    isDark
+                        ? 'assets/icon/app_icon_dark.jpg'
+                        : 'assets/icon/app_icon_light.jpg',
+                    fit: BoxFit.cover,
+                    cacheWidth: 160,
+                    cacheHeight: 160,
+                  ),
+                ),
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading:
-                    const Icon(Icons.star_rate_rounded, color: Colors.amber),
-                title: const Text("قيّم تطبيق رفيق المسلم"),
-                subtitle: const Text("ادعم التطبيق بتقييمك على متجر Google Play 🌟"),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: _rateAppOnStore,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      kAppName,
+                      style: GoogleFonts.arefRuqaa(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: goldLight,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      "رفيقك اليومي في طاعة الله • بدون إعلانات",
+                      style: GoogleFonts.cairo(
+                        fontSize: 11.5,
+                        color: Colors.white.withValues(alpha: 0.88),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (_appVersion.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _gold.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: _gold.withValues(alpha: 0.65),
+                          ),
+                        ),
+                        child: Text(
+                          "الإصدار ${QuranTextFormatter.toArabicDigits(_appVersion)}",
+                          style: GoogleFonts.cairo(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: goldLight,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 20),
         _buildSectionHeader(
-            Icons.info_outline_rounded, "عن التطبيق ℹ️"),
-        Card(
-          elevation: 2,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.language_rounded, color: Colors.teal),
-                title: const Text("الموقع الرسمي للتطبيق"),
-                subtitle: const Text("صفحة رفيق المسلم على الويب"),
-                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                onTap: () => _openExternalUrl(_officialWebsiteUrl),
+          Icons.support_agent_rounded,
+          "تواصل معنا والدعم",
+          badgeText: "بخدمتك دائماً",
+        ),
+        _buildLuxuryActionCard(
+          isDark: isDark,
+          children: [
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.email_rounded,
+              iconColor: accentIconColor,
+              title: "أرسل اقتراحاتك",
+              subtitle: "ahmed9ahmed779@gmail.com",
+              onTap: () async {
+                final Uri emailUri = Uri(
+                  scheme: 'mailto',
+                  path: 'ahmed9ahmed779@gmail.com',
+                  query: 'subject=اقتراح لتطبيق رفيق المسلم',
+                );
+                try {
+                  await launchUrl(emailUri);
+                } catch (_) {}
+              },
+            ),
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.chat_rounded,
+              iconColor: _emerald,
+              title: "تواصل عبر واتساب",
+              subtitle: "+201096304673",
+              onTap: () async {
+                final Uri whatsappUri =
+                    Uri.parse('https://wa.me/201096304673');
+                try {
+                  await launchUrl(
+                    whatsappUri,
+                    mode: LaunchMode.externalApplication,
+                  );
+                } catch (_) {}
+              },
+            ),
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.groups_2_rounded,
+              iconColor: accentIconColor,
+              title: "قناة التطبيق على واتساب",
+              subtitle: "تابع أحدث التحديثات والورد اليومي",
+              onTap: () async {
+                final Uri url = Uri.parse(
+                  'https://whatsapp.com/channel/0029VaNwp3YDzgT3fxWoGx2z',
+                );
+                if (!await launchUrl(
+                  url,
+                  mode: LaunchMode.externalApplication,
+                )) {
+                  if (mounted) {
+                    _showAthkarSnack("عذراً، لا يمكن فتح الرابط حالياً");
+                  }
+                }
+              },
+            ),
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.share_rounded,
+              iconColor: _emerald,
+              title: "مشاركة التطبيق",
+              subtitle: "شارك رابط المتجر • الدال على الخير كفاعله",
+              onTap: _shareApp,
+            ),
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.star_rate_rounded,
+              iconColor: _gold,
+              title: "قيّم تطبيق رفيق المسلم",
+              subtitle: "ادعم التطبيق بتقييمك على متجر Google Play 🌟",
+              onTap: _rateAppOnStore,
+              isLast: true,
+            ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        _buildSectionHeader(
+          Icons.verified_rounded,
+          "عن التطبيق والخصوصية",
+        ),
+        _buildLuxuryActionCard(
+          isDark: isDark,
+          children: [
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.language_rounded,
+              iconColor: accentIconColor,
+              title: "الموقع الرسمي للتطبيق",
+              subtitle: "صفحة رفيق المسلم على الويب",
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 17,
+                color: _gold.withValues(alpha: 0.85),
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.privacy_tip_outlined,
-                    color: Colors.indigo),
-                title: const Text("سياسة الخصوصية وحذف الحساب"),
-                subtitle:
-                    const Text("تفاصيل الأمان وإدارة حذف الحساب والبيانات"),
-                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                onTap: () => _openExternalUrl(_privacyDeletionUrl),
+              onTap: () => _openExternalUrl(_officialWebsiteUrl),
+            ),
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.privacy_tip_rounded,
+              iconColor: _emerald,
+              title: "سياسة الخصوصية وحذف الحساب",
+              subtitle: "تفاصيل الأمان وإدارة حذف الحساب والبيانات",
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 17,
+                color: _gold.withValues(alpha: 0.85),
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.system_update_rounded,
-                    color: Colors.deepOrange),
-                title: const Text("التحقق من وجود تحديثات"),
-                subtitle: const Text("فحص آخر إصدار متاح على متجر Google Play"),
-                trailing: _isCheckingUpdate
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.arrow_forward_ios_rounded, size: 16),
-                onTap: _isCheckingUpdate ? null : _checkForAppUpdates,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.info_outline_rounded,
-                    color: Colors.blueGrey),
-                title: const Text("إصدار تطبيق رفيق المسلم"),
-                trailing: Text(_appVersion,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, color: Colors.teal)),
-              ),
-            ],
+              onTap: () => _openExternalUrl(_privacyDeletionUrl),
+            ),
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.system_update_rounded,
+              iconColor: _gold,
+              title: "التحقق من وجود تحديثات",
+              subtitle: "فحص آخر إصدار متاح على متجر Google Play",
+              trailing: _isCheckingUpdate
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: _gold,
+                      ),
+                    )
+                  : null,
+              onTap: _isCheckingUpdate ? null : _checkForAppUpdates,
+              isLast: true,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLuxuryActionCard({
+    required bool isDark,
+    required List<Widget> children,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF172231) : Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: _gold.withValues(alpha: isDark ? 0.38 : 0.5),
+          width: 1.2,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: (isDark ? Colors.black : _emerald)
+                .withValues(alpha: isDark ? 0.24 : 0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(21),
+        child: Column(children: children),
+      ),
+    );
+  }
+
+  Widget _buildLuxuryActionTile({
+    required bool isDark,
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    VoidCallback? onTap,
+    Widget? trailing,
+    bool isLast = false,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: iconColor.withValues(alpha: isDark ? 0.16 : 0.11),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: _gold.withValues(alpha: isDark ? 0.25 : 0.35),
+                    ),
+                  ),
+                  child: Icon(icon, color: iconColor, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: GoogleFonts.cairo(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        style: GoogleFonts.cairo(
+                          fontSize: 11,
+                          color:
+                              isDark ? Colors.white60 : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                trailing ??
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 15,
+                      color: _gold.withValues(alpha: 0.8),
+                    ),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 30),
+        if (!isLast)
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: _gold.withValues(alpha: isDark ? 0.16 : 0.2),
+          ),
       ],
     );
   }
@@ -4952,6 +6153,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                             if (confirm == true && mounted) {
                               await BackupService.unlinkGoogleAccount();
+                              ReferralVerificationService.instance
+                                  .clearCachedProfile();
                               await _loadSettings();
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(

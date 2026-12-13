@@ -4,9 +4,14 @@ enum AdhanSoundType {
   full,
 }
 
+enum DhikrDisplayMode {
+  systemNotification,
+  floatingOverlay,
+}
+
 class NotificationPreferences {
   final Map<String, bool> adhanEnabled;
-  final Map<String, int> prayerOffsets; // Minutes offset for each prayer
+  final Map<String, int> prayerOffsets;
   final AdhanSoundType adhanSoundType;
   final bool morningAthkarReminderEnabled;
   final bool eveningAthkarReminderEnabled;
@@ -14,9 +19,18 @@ class NotificationPreferences {
   final int? morningAthkarMinute;
   final int? eveningAthkarHour;
   final int? eveningAthkarMinute;
+  final bool autoAthkarFullscreenEnabled;
+  final bool surahMulkBubbleEnabled;
+  final int surahMulkHour;
+  final int surahMulkMinute;
   final bool hourlyDhikrEnabled;
   final int hourlyDhikrIntervalMinutes;
-  final bool floatingDhikrEnabled;
+  final DhikrDisplayMode dhikrDisplayMode;
+  final bool quietHoursEnabled;
+  final int quietHoursStartHour;
+  final int quietHoursStartMinute;
+  final int quietHoursEndHour;
+  final int quietHoursEndMinute;
   final String selectedMoazzenId;
   final bool salawatReminderEnabled;
   final int salawatIntervalMinutes;
@@ -29,6 +43,10 @@ class NotificationPreferences {
   final bool postAdhanReminderEnabled;
   final int postAdhanReminderMinutes;
 
+  bool get floatingDhikrEnabled =>
+      hourlyDhikrEnabled &&
+      dhikrDisplayMode == DhikrDisplayMode.floatingOverlay;
+
   const NotificationPreferences({
     required this.adhanEnabled,
     required this.prayerOffsets,
@@ -39,9 +57,18 @@ class NotificationPreferences {
     this.morningAthkarMinute,
     this.eveningAthkarHour,
     this.eveningAthkarMinute,
+    this.autoAthkarFullscreenEnabled = false,
+    this.surahMulkBubbleEnabled = true,
+    this.surahMulkHour = 22,
+    this.surahMulkMinute = 0,
     required this.hourlyDhikrEnabled,
     required this.hourlyDhikrIntervalMinutes,
-    required this.floatingDhikrEnabled,
+    this.dhikrDisplayMode = DhikrDisplayMode.systemNotification,
+    this.quietHoursEnabled = false,
+    this.quietHoursStartHour = 23,
+    this.quietHoursStartMinute = 0,
+    this.quietHoursEndHour = 5,
+    this.quietHoursEndMinute = 0,
     required this.selectedMoazzenId,
     required this.salawatReminderEnabled,
     required this.salawatIntervalMinutes,
@@ -76,9 +103,18 @@ class NotificationPreferences {
       adhanSoundType: AdhanSoundType.full,
       morningAthkarReminderEnabled: true,
       eveningAthkarReminderEnabled: true,
+      autoAthkarFullscreenEnabled: false,
+      surahMulkBubbleEnabled: true,
+      surahMulkHour: 22,
+      surahMulkMinute: 0,
       hourlyDhikrEnabled: true,
       hourlyDhikrIntervalMinutes: 10,
-      floatingDhikrEnabled: false,
+      dhikrDisplayMode: DhikrDisplayMode.systemNotification,
+      quietHoursEnabled: false,
+      quietHoursStartHour: 23,
+      quietHoursStartMinute: 0,
+      quietHoursEndHour: 5,
+      quietHoursEndMinute: 0,
       selectedMoazzenId: 'default',
       salawatReminderEnabled: true,
       salawatIntervalMinutes: 15,
@@ -93,6 +129,18 @@ class NotificationPreferences {
     );
   }
 
+  bool isInQuietHours(DateTime dt) {
+    if (!quietHoursEnabled) return false;
+    final currentMin = dt.hour * 60 + dt.minute;
+    final startMin = quietHoursStartHour * 60 + quietHoursStartMinute;
+    final endMin = quietHoursEndHour * 60 + quietHoursEndMinute;
+    if (startMin == endMin) return false;
+    if (startMin < endMin) {
+      return currentMin >= startMin && currentMin < endMin;
+    }
+    return currentMin >= startMin || currentMin < endMin;
+  }
+
   NotificationPreferences copyWith({
     Map<String, bool>? adhanEnabled,
     Map<String, int>? prayerOffsets,
@@ -105,9 +153,18 @@ class NotificationPreferences {
     int? eveningAthkarMinute,
     bool clearMorningTime = false,
     bool clearEveningTime = false,
+    bool? autoAthkarFullscreenEnabled,
+    bool? surahMulkBubbleEnabled,
+    int? surahMulkHour,
+    int? surahMulkMinute,
     bool? hourlyDhikrEnabled,
     int? hourlyDhikrIntervalMinutes,
-    bool? floatingDhikrEnabled,
+    DhikrDisplayMode? dhikrDisplayMode,
+    bool? quietHoursEnabled,
+    int? quietHoursStartHour,
+    int? quietHoursStartMinute,
+    int? quietHoursEndHour,
+    int? quietHoursEndMinute,
     String? selectedMoazzenId,
     bool? salawatReminderEnabled,
     int? salawatIntervalMinutes,
@@ -138,10 +195,22 @@ class NotificationPreferences {
       eveningAthkarMinute: clearEveningTime
           ? null
           : (eveningAthkarMinute ?? this.eveningAthkarMinute),
+      autoAthkarFullscreenEnabled:
+          autoAthkarFullscreenEnabled ?? this.autoAthkarFullscreenEnabled,
+      surahMulkBubbleEnabled:
+          surahMulkBubbleEnabled ?? this.surahMulkBubbleEnabled,
+      surahMulkHour: surahMulkHour ?? this.surahMulkHour,
+      surahMulkMinute: surahMulkMinute ?? this.surahMulkMinute,
       hourlyDhikrEnabled: hourlyDhikrEnabled ?? this.hourlyDhikrEnabled,
       hourlyDhikrIntervalMinutes:
           hourlyDhikrIntervalMinutes ?? this.hourlyDhikrIntervalMinutes,
-      floatingDhikrEnabled: floatingDhikrEnabled ?? this.floatingDhikrEnabled,
+      dhikrDisplayMode: dhikrDisplayMode ?? this.dhikrDisplayMode,
+      quietHoursEnabled: quietHoursEnabled ?? this.quietHoursEnabled,
+      quietHoursStartHour: quietHoursStartHour ?? this.quietHoursStartHour,
+      quietHoursStartMinute:
+          quietHoursStartMinute ?? this.quietHoursStartMinute,
+      quietHoursEndHour: quietHoursEndHour ?? this.quietHoursEndHour,
+      quietHoursEndMinute: quietHoursEndMinute ?? this.quietHoursEndMinute,
       selectedMoazzenId: selectedMoazzenId ?? this.selectedMoazzenId,
       salawatReminderEnabled:
           salawatReminderEnabled ?? this.salawatReminderEnabled,

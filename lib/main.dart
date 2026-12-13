@@ -12,6 +12,7 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 
 import 'app/religious_app.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
+import 'package:religious_tasks_app/shared/services/notifications/fcm_push_service.dart';
 import 'core/services/global_challenge_service.dart';
 import 'core/services/storage_service.dart';
 import 'core/constants/app_constants.dart';
@@ -30,6 +31,28 @@ import 'shared/services/updates/update_view_model.dart';
 import 'shared/services/seasonal/seasonal_campaign_service.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
+
+Future<void> _triggerBubbleAndAck(String mode) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final shown = await AppNotificationService.showAthkarBubbleOverlay(mode);
+  if (shown) {
+    try {
+      await const MethodChannel('religious_tasks_app/athkar_bubble_trigger')
+          .invokeMethod<void>('notifyBubbleShown');
+    } catch (_) {}
+  }
+}
+
+@pragma("vm:entry-point")
+Future<void> triggerAthkarBubbleMorning() =>
+    _triggerBubbleAndAck('ATHKAR_MORNING');
+
+@pragma("vm:entry-point")
+Future<void> triggerAthkarBubbleEvening() =>
+    _triggerBubbleAndAck('ATHKAR_EVENING');
+
+@pragma("vm:entry-point")
+Future<void> triggerSurahMulkBubble() => _triggerBubbleAndAck('SURAH_MULK');
 
 @pragma("vm:entry-point")
 void overlayMain() {
@@ -66,7 +89,8 @@ class _OverlayRootState extends State<_OverlayRoot>
           setState(() {
             if (data == 'RADIO_MODE' ||
                 data == 'ATHKAR_MORNING' ||
-                data == 'ATHKAR_EVENING') {
+                data == 'ATHKAR_EVENING' ||
+                data == 'SURAH_MULK') {
               _mode = data;
             } else {
               _mode = 'DHIKR';
@@ -111,7 +135,9 @@ class _OverlayRootState extends State<_OverlayRoot>
     if (mode == 'RADIO_MODE') {
       return const RadioOverlay();
     }
-    if (mode == 'ATHKAR_MORNING' || mode == 'ATHKAR_EVENING') {
+    if (mode == 'ATHKAR_MORNING' ||
+        mode == 'ATHKAR_EVENING' ||
+        mode == 'SURAH_MULK') {
       return AthkarBubbleOverlay(initialMode: mode!);
     }
     return DhikrOverlay(initialText: _dhikrText);
@@ -197,6 +223,10 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
       }
     }(),
   ]);
+
+  Future<void>.delayed(const Duration(seconds: 2), () {
+    unawaited(FcmPushService.instance.initialize());
+  });
 
   if (onboardingCompleted) {
     Future<void>.delayed(const Duration(seconds: 3), () {

@@ -2,18 +2,25 @@ package com.jimmy.religiousapp
 
 import android.accounts.AccountManager
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
@@ -30,6 +37,9 @@ class MainActivity : AudioServiceActivity() {
 
     companion object {
         private const val REQUEST_CODE_PICK_ACCOUNT = 1009
+        private const val AUDIO_SERVICE_ENGINE_ID = "audio_service_engine"
+        @Volatile
+        private var hasLiveUiEngine = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,8 +75,50 @@ class MainActivity : AudioServiceActivity() {
         setIntent(intent)
         val target = resolveWidgetTarget(intent)
         if (!target.isNullOrBlank()) {
+            applyLockScreenForTarget(target)
             pendingWidgetTarget = target
-            methodChannel?.invokeMethod("openWidgetTarget", target)
+            methodChannel?.invokeMethod("openWidgetTarget", target, object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    if (pendingWidgetTarget == target) {
+                        pendingWidgetTarget = null
+                    }
+                }
+
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {}
+
+                override fun notImplemented() {}
+            })
+        }
+    }
+
+    private fun applyLockScreenForTarget(target: String?) {
+        if (target == "athkar_auto_morning" || target == "athkar_auto_evening") {
+            setLockScreenPresentation(true)
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(7110)
+                nm.cancel(7111)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun setLockScreenPresentation(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(enabled)
+            setTurnScreenOn(enabled)
+        } else {
+            @Suppress("DEPRECATION")
+            if (enabled) {
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            } else {
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            }
         }
     }
 
@@ -74,10 +126,19 @@ class MainActivity : AudioServiceActivity() {
         val explicit = intent?.getStringExtra("widget_target")
         if (!explicit.isNullOrBlank()) return explicit
         val data = intent?.data ?: return null
+        if (data.scheme == "rafiq" && data.host == "quran" && data.path == "/surah_mulk") {
+            return "surah_mulk"
+        }
+        if (data.scheme == "rafiq" && data.host == "circle") {
+            val rawCode = data.getQueryParameter("code")?.trim().orEmpty()
+            return if (rawCode.isNotEmpty()) "circle:$rawCode" else "circle"
+        }
         if (data.scheme == "rafiq" && data.host == "athkar") {
             return when (data.path) {
                 "/morning" -> "athkar_morning"
                 "/evening" -> "athkar_evening"
+                "/auto_morning" -> "athkar_auto_morning"
+                "/auto_evening" -> "athkar_auto_evening"
                 else -> "athkar"
             }
         }
@@ -87,6 +148,7 @@ class MainActivity : AudioServiceActivity() {
     private fun extractWidgetTarget(intent: Intent?) {
         val target = resolveWidgetTarget(intent)
         if (!target.isNullOrBlank()) {
+            applyLockScreenForTarget(target)
             pendingWidgetTarget = target
         }
     }
@@ -122,9 +184,26 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    override fun provideFlutterEngine(context: Context): FlutterEngine? {
+        val cached = FlutterEngineCache.getInstance().get(AUDIO_SERVICE_ENGINE_ID)
+        if (cached != null) {
+            val engineHealthy = cached.dartExecutor.isExecutingDart
+            val keepCached = engineHealthy && (hasLiveUiEngine || isBackgroundAudioRunning())
+            if (!keepCached) {
+                FlutterEngineCache.getInstance().remove(AUDIO_SERVICE_ENGINE_ID)
+                try {
+                    cached.destroy()
+                } catch (_: Exception) {}
+                hasLiveUiEngine = false
+            }
+        }
+        return super.provideFlutterEngine(context)
+    }
+
     @Suppress("DEPRECATION")
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        hasLiveUiEngine = true
         qiblaSensorHandler = QiblaSensorHandler(this, flutterEngine.dartExecutor.binaryMessenger)
 
         val assetChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "religious_tasks_app/asset_packs")
@@ -188,6 +267,13 @@ class MainActivity : AudioServiceActivity() {
                         val target = pendingWidgetTarget
                         pendingWidgetTarget = null
                         result.success(target)
+                    }
+                    "getAndroidId" -> {
+                        val androidId = Settings.Secure.getString(
+                            contentResolver,
+                            Settings.Secure.ANDROID_ID
+                        )
+                        result.success(androidId ?: "")
                     }
                     "consumeWidgetTasbeehDelta" -> {
                         val prefs = getSharedPreferences(WIDGET_STATE_PREFS, Context.MODE_PRIVATE)
@@ -340,6 +426,76 @@ class MainActivity : AudioServiceActivity() {
                         }
                         result.success(dir.absolutePath)
                     }
+                    "scheduleAthkarAutoAlarms" -> {
+                        val morningAt = call.argument<Number>("morningAtMillis")?.toLong()
+                        val eveningAt = call.argument<Number>("eveningAtMillis")?.toLong()
+                        val surahMulkAt = call.argument<Number>("surahMulkAtMillis")?.toLong()
+                        if (morningAt != null && morningAt > 0L) {
+                            NativeAdhanScheduler.scheduleAthkar(
+                                this@MainActivity,
+                                NativeAdhanScheduler.ATHKAR_MORNING_REQUEST_CODE,
+                                AthkarAlarmReceiver.MODE_MORNING,
+                                morningAt
+                            )
+                        } else {
+                            NativeAdhanScheduler.cancelAthkar(
+                                this@MainActivity,
+                                NativeAdhanScheduler.ATHKAR_MORNING_REQUEST_CODE
+                            )
+                        }
+                        if (eveningAt != null && eveningAt > 0L) {
+                            NativeAdhanScheduler.scheduleAthkar(
+                                this@MainActivity,
+                                NativeAdhanScheduler.ATHKAR_EVENING_REQUEST_CODE,
+                                AthkarAlarmReceiver.MODE_EVENING,
+                                eveningAt
+                            )
+                        } else {
+                            NativeAdhanScheduler.cancelAthkar(
+                                this@MainActivity,
+                                NativeAdhanScheduler.ATHKAR_EVENING_REQUEST_CODE
+                            )
+                        }
+                        if (surahMulkAt != null && surahMulkAt > 0L) {
+                            NativeAdhanScheduler.scheduleAthkar(
+                                this@MainActivity,
+                                NativeAdhanScheduler.SURAH_MULK_REQUEST_CODE,
+                                AthkarAlarmReceiver.MODE_SURAH_MULK,
+                                surahMulkAt
+                            )
+                        } else {
+                            NativeAdhanScheduler.cancelAthkar(
+                                this@MainActivity,
+                                NativeAdhanScheduler.SURAH_MULK_REQUEST_CODE
+                            )
+                        }
+                        result.success(null)
+                    }
+                    "setLockScreenPresentation" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        setLockScreenPresentation(enabled)
+                        result.success(null)
+                    }
+                    "canScheduleExactAlarms" -> {
+                        val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                            am.canScheduleExactAlarms()
+                        } else {
+                            true
+                        }
+                        result.success(allowed)
+                    }
+                    "requestExactAlarmPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try {
+                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                    data = Uri.parse("package:$packageName")
+                                }
+                                startActivity(intent)
+                            } catch (_: Exception) {}
+                        }
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -395,7 +551,31 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun isBackgroundAudioRunning(): Boolean {
+        if (AdhanPlaybackService.isAdhanActive || AdhanPlaybackService.isSalawatActive) {
+            return true
+        }
+        return try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+            @Suppress("DEPRECATION")
+            am.getRunningServices(100).any {
+                it.service.className == "com.ryanheise.audioservice.AudioService" && it.foreground
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun shouldDestroyEngineWithHost(): Boolean {
+        return !isChangingConfigurations && !isBackgroundAudioRunning()
+    }
+
     override fun onDestroy() {
+        val changingConfig = isChangingConfigurations
+        val shouldCleanEngine = !changingConfig && !isBackgroundAudioRunning()
+        if (!changingConfig) {
+            hasLiveUiEngine = false
+        }
         communityChimePlayer?.let { player ->
             try {
                 if (player.isPlaying) player.stop()
@@ -405,5 +585,10 @@ class MainActivity : AudioServiceActivity() {
         communityChimePlayer = null
         assetExecutor.shutdown()
         super.onDestroy()
+        if (shouldCleanEngine) {
+            try {
+                FlutterEngineCache.getInstance().remove(AUDIO_SERVICE_ENGINE_ID)
+            } catch (_: Exception) {}
+        }
     }
 }

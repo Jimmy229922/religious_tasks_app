@@ -14,6 +14,8 @@ import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/services/athkar_tracking_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/shared/services/growth/in_app_review_service.dart';
+import 'package:religious_tasks_app/shared/widgets/completion_growth_banner.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
@@ -63,6 +65,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
   double _fontScale = 1.0;
   late final String _progressKey;
   late final String _dateKey;
+  late final String _celebratedDateKey;
 
   bool get _isSleepAthkar => widget.title == "أذكار النوم";
 
@@ -80,6 +83,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
       _dateKey =
           widget.isMorning ? 'athkar_morning_date' : 'athkar_evening_date';
     }
+    _celebratedDateKey = '${_progressKey}_celebrated_date';
 
     _loadProgress();
     AthkarAudioService.instance.counterIncrementNotifier.addListener(
@@ -263,11 +267,11 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
     return '${now.year}-$month-$day';
   }
 
-  Future<void> _loadProgress() async {
-    final prefs = StorageService.instance.prefs;
+  void _loadProgress() {
+    final prefs = StorageService.isInitialized ? StorageService.instance.prefs : null;
     final today = _todayKey();
-    final savedDate = prefs.getString(_dateKey);
-    final savedScale = prefs.getDouble(_fontScaleKey);
+    final savedDate = prefs?.getString(_dateKey);
+    final savedScale = prefs?.getDouble(_fontScaleKey);
 
     List<DhikrItem> list;
     if (_isSleepAthkar) {
@@ -277,7 +281,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
     }
 
     if (savedDate == today) {
-      final saved = prefs.getString(_progressKey);
+      final saved = prefs?.getString(_progressKey);
       if (saved != null) {
         try {
           final decoded = jsonDecode(saved);
@@ -294,22 +298,21 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
           }
         } catch (_) {}
       }
-    } else {
-      await prefs.setString(_dateKey, today);
-      await prefs.remove(_progressKey);
+    } else if (prefs != null) {
+      unawaited(prefs.setString(_dateKey, today));
+      unawaited(prefs.remove(_progressKey));
+      unawaited(prefs.remove(_celebratedDateKey));
     }
 
     final fontScale = _clampFontScale(savedScale ?? _fontScale);
     final visible = _filterVisible(list);
 
-    if (!mounted) return;
-    setState(() {
-      _allAthkar = list;
-      _visibleAthkar = visible;
-      _fontScale = fontScale;
-      _focusIndex = _clampFocusIndex(_focusIndex, visible.length);
-      _isLoading = false;
-    });
+    _allAthkar = list;
+    _hasCelebrated = (prefs?.getString(_celebratedDateKey) == today) || _allDone;
+    _visibleAthkar = visible;
+    _fontScale = fontScale;
+    _focusIndex = _clampFocusIndex(_focusIndex, visible.length);
+    _isLoading = false;
   }
 
   Future<void> _saveProgress() async {
@@ -404,12 +407,21 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
   void _checkCelebration() {
     if (_allDone && !_hasCelebrated) {
       _hasCelebrated = true;
+      if (StorageService.isInitialized) {
+        unawaited(
+          StorageService.instance.prefs.setString(
+            _celebratedDateKey,
+            _todayKey(),
+          ),
+        );
+      }
       final streakType =
           _isSleepAthkar ? 'sleep' : (widget.isMorning ? 'morning' : 'evening');
       AthkarTrackingService.syncStreakWithStorage(streakType);
       if (!_isSleepAthkar) {
         AthkarTrackingService.markCompleted(isMorning: widget.isMorning);
       }
+      InAppReviewService.instance.recordPositiveMoment();
 
       showDialog(
         context: context,
@@ -422,37 +434,48 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
               const Icon(Icons.emoji_events_rounded,
                   color: Colors.amber, size: 32),
               const SizedBox(width: 8),
-              Text(
-                "هنيئاً لك الإتمام! 🎉",
-                style: GoogleFonts.cairo(
-                    fontWeight: FontWeight.bold, fontSize: 18),
+              Flexible(
+                child: Text(
+                  "هنيئاً لك الإتمام! 🎉",
+                  style: GoogleFonts.cairo(
+                      fontWeight: FontWeight.bold, fontSize: 18),
+                ),
               ),
             ],
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                "أتممت أذكار ${widget.title} بحمد الله وتوفيقه ✨",
-                textAlign: TextAlign.center,
-                style: GoogleFonts.cairo(
-                    fontSize: 14, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  "وسام حافظ الأذكار 🎖️\n«أَفَلا أُنَبِّئُكُمْ بِخَيْرِ أَعْمَالِكُمْ وَأَزْكَاهَا عِنْدَ مَلِيكِكُمْ... ذِكْرُ اللَّهِ»",
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  "أتممت أذكار ${widget.title} بحمد الله وتوفيقه ✨",
                   textAlign: TextAlign.center,
-                  style: GoogleFonts.amiri(
-                      fontSize: 14, height: 1.6, fontWeight: FontWeight.bold),
+                  style: GoogleFonts.cairo(
+                      fontSize: 14, fontWeight: FontWeight.bold),
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    "وسام حافظ الأذكار 🎖️\n«أَفَلا أُنَبِّئُكُمْ بِخَيْرِ أَعْمَالِكُمْ وَأَزْكَاهَا عِنْدَ مَلِيكِكُمْ... ذِكْرُ اللَّهِ»",
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.amiri(
+                        fontSize: 14, height: 1.6, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                CompletionGrowthActions(
+                  achievementTitle: 'وسام حافظ الأذكار 🎖️',
+                  achievementContent:
+                      'أتممت بحمد الله أذكار ${widget.title} اليوم\n«أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ»',
+                  achievementSubtitle: 'ذكّر غيرك بالأذكار • تطبيق رفيق المسلم',
+                ),
+              ],
+            ),
           ),
           actions: [
             Center(
@@ -1001,6 +1024,11 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
                 _focusIndex = 0;
               });
               _saveProgress();
+              if (StorageService.isInitialized) {
+                unawaited(
+                  StorageService.instance.prefs.remove(_celebratedDateKey),
+                );
+              }
               AthkarAudioService.instance.syncAllProgress(
                 _audioCategoryKey,
                 _allAthkar,

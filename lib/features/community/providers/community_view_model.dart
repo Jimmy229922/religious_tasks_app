@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/community_post.dart';
 import '../models/community_quota.dart';
 import '../services/community_service.dart';
+import '../services/referral_verification_service.dart';
 
 class CommunityViewModel extends ChangeNotifier {
   static const String _seenPostIdsKey = 'community_seen_post_ids_v1';
@@ -40,6 +41,7 @@ class CommunityViewModel extends ChangeNotifier {
   Timer? _pendingPollTimer;
   int _deferredInitAttempts = 0;
   DateTime? _lastFeedFetchAt;
+  Future<void>? _inFlightRefreshAll;
   bool _isDisposed = false;
 
   List<CommunityPost> get feedPosts => _feedPosts;
@@ -184,13 +186,8 @@ class CommunityViewModel extends ChangeNotifier {
       await _persistApprovalTracking();
     }
 
-    if (_watchedPendingIds.isNotEmpty) {
-      _syncPendingPollTimer();
-      await AppNotificationService().scheduleCommunityPendingCheckAlarm();
-    } else {
-      _syncPendingPollTimer();
-      await AppNotificationService().cancelCommunityPendingCheckAlarm();
-    }
+    _syncPendingPollTimer();
+    unawaited(AppNotificationService().cancelCommunityPendingCheckAlarm());
 
     for (final post in newlyApproved) {
       try {
@@ -214,7 +211,7 @@ class CommunityViewModel extends ChangeNotifier {
       return;
     }
     if (_pendingPollTimer != null) return;
-    _pendingPollTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+    _pendingPollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       if (_isDisposed || _watchedPendingIds.isEmpty || !_service.isReady) {
         _pendingPollTimer?.cancel();
         _pendingPollTimer = null;
@@ -224,6 +221,16 @@ class CommunityViewModel extends ChangeNotifier {
         unawaited(refreshAll());
       }
     });
+  }
+
+  Future<void> markPostApprovalNotified(String postId) async {
+    if (postId.isEmpty) return;
+    final removedPending = _watchedPendingIds.remove(postId);
+    final addedNotified = _notifiedApprovedIds.add(postId);
+    if (removedPending || addedNotified) {
+      await _persistApprovalTracking();
+      _syncPendingPollTimer();
+    }
   }
 
   void _ensureRealtimeSubscribed() {
@@ -343,7 +350,8 @@ class CommunityViewModel extends ChangeNotifier {
 
   void _listenAuth() {
     if (_authSub != null || !_service.isReady) return;
-    _authSub = _service.authStateChanges.listen((_) {
+    _authSub = _service.authStateChanges.listen((data) {
+      if (data.event == AuthChangeEvent.initialSession) return;
       unawaited(refreshAll());
     });
   }
@@ -353,17 +361,36 @@ class CommunityViewModel extends ChangeNotifier {
       _scheduleDeferredInitRetry();
       return;
     }
-    _listenAuth();
-    _ensureRealtimeSubscribed();
-    await Future.wait([
-      loadFeed(),
-      if (isAuthenticated) loadMySpace(),
-    ]);
-    if (!isAuthenticated) {
-      _myPosts = [];
-      _quota = null;
-      _hasSyncedMyPostsOnce = false;
-      notifyListeners();
+    final inFlight = _inFlightRefreshAll;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    Future<void> run() async {
+      _listenAuth();
+      _ensureRealtimeSubscribed();
+      await Future.wait([
+        loadFeed(),
+        if (isAuthenticated) loadMySpace(),
+        if (isAuthenticated)
+          ReferralVerificationService.instance.fetchMyProfile(),
+      ]);
+      if (!isAuthenticated) {
+        ReferralVerificationService.instance.clearCachedProfile();
+        _myPosts = [];
+        _quota = null;
+        _hasSyncedMyPostsOnce = false;
+        notifyListeners();
+      }
+    }
+
+    final future = run();
+    _inFlightRefreshAll = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightRefreshAll, future)) {
+        _inFlightRefreshAll = null;
+      }
     }
   }
 
@@ -500,7 +527,6 @@ class CommunityViewModel extends ChangeNotifier {
         _watchedPendingIds.add(created.id);
         await _persistApprovalTracking();
         _syncPendingPollTimer();
-        await AppNotificationService().scheduleCommunityPendingCheckAlarm();
       }
       _quota = await _service.fetchMyQuota();
       return created;

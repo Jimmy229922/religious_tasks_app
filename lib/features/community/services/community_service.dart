@@ -11,6 +11,7 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 
 import '../models/community_post.dart';
 import '../models/community_quota.dart';
+import 'referral_verification_service.dart';
 
 class CommunityException implements Exception {
   final String message;
@@ -78,6 +79,13 @@ class CommunityService {
     final results = await Future.wait<dynamic>([postsFuture, likesFuture]);
     final rows = results[0] as List<dynamic>;
     final likedIds = results[1] as Set<String>;
+    final authorIds = rows
+        .whereType<Map>()
+        .map((row) => row['author_id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final authorBadges =
+        await ReferralVerificationService.instance.fetchAuthorBadges(authorIds);
 
     final posts = rows
         .whereType<Map>()
@@ -86,6 +94,7 @@ class CommunityService {
             Map<String, dynamic>.from(row),
             currentUserId: uid,
             likedPostIds: likedIds,
+            authorBadges: authorBadges,
           ),
         )
         .where((post) => !post.isExpired)
@@ -282,12 +291,16 @@ class CommunityService {
         .limit(50)
         .timeout(const Duration(seconds: 12));
 
+    final authorBadges =
+        await ReferralVerificationService.instance.fetchAuthorBadges([uid]);
+
     return (rows as List<dynamic>)
         .whereType<Map>()
         .map(
           (row) => CommunityPost.fromMap(
             Map<String, dynamic>.from(row),
             currentUserId: uid,
+            authorBadges: authorBadges,
           ),
         )
         .toList();
@@ -426,7 +439,7 @@ class CommunityService {
   String _mapError(Object error) {
     final raw = error.toString();
     if (raw.contains('MONTHLY_LIMIT_REACHED')) {
-      return 'وصلت للحد الأقصى (٥ منشورات كل ٣٠ يوماً).';
+      return 'وصلت للحد الأقصى المسموح خلال ٣٠ يوماً.';
     }
     if (raw.contains('POST_COOLDOWN')) {
       return 'انتظر ٢٠ ثانية قبل إرسال منشور جديد.';

@@ -1,3 +1,5 @@
+import 'verification_badge.dart';
+
 enum CommunityPostStatus { pending, approved, rejected, needsEdit }
 
 enum CommunityPostCategory {
@@ -64,6 +66,7 @@ class CommunityPost {
   final String id;
   final String authorId;
   final String authorName;
+  final AccountBadgeStatus authorBadge;
   final String content;
   final CommunityPostCategory category;
   final CommunityPostStatus status;
@@ -81,6 +84,7 @@ class CommunityPost {
     required this.id,
     required this.authorId,
     required this.authorName,
+    this.authorBadge = AccountBadgeStatus.none,
     required this.content,
     this.category = CommunityPostCategory.thought,
     required this.status,
@@ -110,6 +114,7 @@ class CommunityPost {
 
   CommunityPost copyWith({
     String? authorName,
+    AccountBadgeStatus? authorBadge,
     CommunityPostCategory? category,
     int? likesCount,
     bool? isLikedByMe,
@@ -118,6 +123,7 @@ class CommunityPost {
       id: id,
       authorId: authorId,
       authorName: authorName ?? this.authorName,
+      authorBadge: authorBadge ?? this.authorBadge,
       content: content,
       category: category ?? this.category,
       status: status,
@@ -137,6 +143,7 @@ class CommunityPost {
     Map<String, dynamic> map, {
     String? currentUserId,
     Set<String> likedPostIds = const {},
+    Map<String, AccountBadgeStatus> authorBadges = const {},
   }) {
     final id = map['id']?.toString() ?? '';
     final authorId = map['author_id']?.toString() ?? '';
@@ -157,6 +164,7 @@ class CommunityPost {
       id: id,
       authorId: authorId,
       authorName: map['author_name']?.toString() ?? 'مستخدم',
+      authorBadge: authorBadges[authorId] ?? AccountBadgeStatus.none,
       content: map['content']?.toString() ?? '',
       category: CommunityPostCategory.fromString(
         map['category']?.toString(),

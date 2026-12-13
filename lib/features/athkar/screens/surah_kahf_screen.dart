@@ -7,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
+import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/shared/services/growth/in_app_review_service.dart';
 import 'package:religious_tasks_app/features/athkar/data/surah_kahf_data.dart';
 import 'package:religious_tasks_app/features/notifications_center/providers/notifications_center_view_model.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
@@ -148,6 +150,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
             .recordKahfCompletedFromApp(),
       );
     } catch (_) {}
+    InAppReviewService.instance.recordPositiveMoment();
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -158,9 +161,26 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
             fontWeight: FontWeight.bold,
           ),
         ),
+        action: SnackBarAction(
+          label: 'بطاقة إنجاز 🎨',
+          textColor: const Color(0xFFFDE68A),
+          onPressed: _openKahfAchievementCard,
+        ),
         backgroundColor: context.primaryColor,
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
+        duration: const Duration(seconds: 5),
+      ),
+    );
+  }
+
+  void _openKahfAchievementCard() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => const IslamicCardGeneratorDialog(
+        title: 'جمعة مباركة • سورة الكهف 📖',
+        content:
+            '«مَنْ قَرَأَ سُورَةَ الْكَهْفِ فِي يَوْمِ الْجُمُعَةِ أَضَاءَ لَهُ مِنَ النُّورِ مَا بَيْنَ الْجُمُعَتَيْنِ»\nالحمد لله الذي بنعمته تتم الصالحات 🌿',
+        subtitle: 'ذكّر أحبابك بقراءة سورة الكهف • رفيق المسلم',
       ),
     );
   }
@@ -1441,42 +1461,77 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                           ),
                         ),
                       ),
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: _isCompletedToday
-                              ? null
-                              : _markSurahKahfCompleted,
-                          icon: Icon(
-                            _isCompletedToday
-                                ? Icons.verified_rounded
-                                : Icons.check_circle_outline_rounded,
-                            size: 20,
-                          ),
-                          label: Text(
-                            _isCompletedToday
-                                ? "تم إتمام قراءة سورة الكهف اليوم ✓"
-                                : "أتممت قراءة سورة الكهف",
-                            style: GoogleFonts.cairo(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14.5,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 48,
+                              child: ElevatedButton.icon(
+                                onPressed: _isCompletedToday
+                                    ? null
+                                    : _markSurahKahfCompleted,
+                                icon: Icon(
+                                  _isCompletedToday
+                                      ? Icons.verified_rounded
+                                      : Icons.check_circle_outline_rounded,
+                                  size: 20,
+                                ),
+                                label: Text(
+                                  _isCompletedToday
+                                      ? "تم إتمام قراءة سورة الكهف اليوم ✓"
+                                      : "أتممت قراءة سورة الكهف",
+                                  style: GoogleFonts.cairo(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _isCompletedToday
+                                      ? const Color(0xFF10B981)
+                                      : accent,
+                                  disabledBackgroundColor:
+                                      const Color(0xFF10B981)
+                                          .withValues(alpha: 0.85),
+                                  foregroundColor: Colors.white,
+                                  disabledForegroundColor: Colors.white,
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _isCompletedToday
-                                ? const Color(0xFF10B981)
-                                : accent,
-                            disabledBackgroundColor:
-                                const Color(0xFF10B981).withValues(alpha: 0.85),
-                            foregroundColor: Colors.white,
-                            disabledForegroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                          if (_isCompletedToday) ...[
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              height: 48,
+                              child: OutlinedButton.icon(
+                                onPressed: _openKahfAchievementCard,
+                                icon: const Icon(
+                                  Icons.style_rounded,
+                                  size: 18,
+                                  color: Color(0xFFD4AF37),
+                                ),
+                                label: Text(
+                                  'شارك 🎨',
+                                  style: GoogleFonts.cairo(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  side: const BorderSide(
+                                    color: Color(0xFFD4AF37),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                          ],
+                        ],
                       ),
                     ),
                   ),

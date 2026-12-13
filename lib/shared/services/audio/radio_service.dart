@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
-import 'package:religious_tasks_app/features/athkar/services/athkar_audio_service.dart';
-import 'package:religious_tasks_app/features/quran/services/quran_audio_service.dart';
+import 'package:religious_tasks_app/shared/services/audio/shared_audio_player_service.dart';
 
 class RadioStation {
   final String id;
@@ -33,8 +32,10 @@ class RadioService {
   factory RadioService() => _instance;
   RadioService._internal();
 
-  AudioPlayer? _playerInstance;
-  AudioPlayer get _player => _playerInstance ??= _createPlayer();
+  static const String _ownerId = 'radio';
+
+  AudioPlayer? get _playerInstance =>
+      SharedAudioPlayerService.instance.playerIfOwner(_ownerId);
 
   bool get isPlaying => _playerInstance?.playing ?? false;
   PlayerState get currentPlayerState =>
@@ -257,48 +258,41 @@ class RadioService {
     ),
   ];
 
-  AudioPlayer get player => _player;
-
-  static bool _backgroundConfigured = false;
-  static Future<void>? _backgroundConfigFuture;
   bool _isInitialized = false;
   Future<void>? _initFuture;
-  StreamSubscription<PlaybackEvent>? _playbackSub;
-  StreamSubscription<PlayerState>? _playerStateForwardSub;
-  StreamSubscription<IcyMetadata?>? _icyForwardSub;
 
-  AudioPlayer _createPlayer() {
-    final created = AudioPlayer();
-    _playerStateForwardSub = created.playerStateStream.listen(
-      (state) {
-        if (!_playerStateController.isClosed) {
-          _playerStateController.add(state);
-        }
-      },
-    );
-    _icyForwardSub = created.icyMetadataStream.listen(
-      (metadata) {
-        if (!_icyController.isClosed) {
-          _icyController.add(metadata);
-        }
-      },
-    );
-    return created;
+  void _handlePlayerState(PlayerState state) {
+    if (!SharedAudioPlayerService.instance.isOwner(_ownerId)) return;
+    if (!_playerStateController.isClosed) {
+      _playerStateController.add(state);
+    }
+  }
+
+  void _handlePlaybackError(Object error, StackTrace stackTrace) {
+    if (!SharedAudioPlayerService.instance.isOwner(_ownerId)) return;
+    debugPrint('A stream error occurred: $error');
+    _scheduleAutoReconnect();
+  }
+
+  void _handleIcyMetadata(IcyMetadata? metadata) {
+    if (!SharedAudioPlayerService.instance.isOwner(_ownerId)) return;
+    if (!_icyController.isClosed) {
+      _icyController.add(metadata);
+    }
+  }
+
+  Future<void> _onOwnershipLost() async {
+    _playToken++;
+    _manualStopOrPause = true;
+    _activeStation = null;
+    _reconnectAttempts = 0;
+    if (!_playerStateController.isClosed) {
+      _playerStateController.add(PlayerState(false, ProcessingState.idle));
+    }
   }
 
   static Future<void> ensureBackgroundConfigured() {
-    if (_backgroundConfigured) return Future<void>.value();
-    if (_backgroundConfigFuture != null) return _backgroundConfigFuture!;
-    _backgroundConfigFuture = JustAudioBackground.init(
-      androidNotificationChannelId: 'com.jimmy.religiousapp.channel.audio',
-      androidNotificationChannelName: 'راديو القرآن الكريم',
-      androidNotificationOngoing: true,
-    ).then((_) {
-      _backgroundConfigured = true;
-    }).whenComplete(() {
-      _backgroundConfigFuture = null;
-    });
-    return _backgroundConfigFuture!;
+    return SharedAudioPlayerService.ensureBackgroundConfigured();
   }
 
   Future<void> setVolume(double volume) async {
@@ -314,19 +308,16 @@ class RadioService {
     if (_initFuture != null) return _initFuture!;
     _initFuture = () async {
       await ensureBackgroundConfigured();
-
-      final activePlayer = _player;
+      final activePlayer = await SharedAudioPlayerService.instance.acquirePlayer(
+        ownerId: _ownerId,
+        onOwnershipLost: _onOwnershipLost,
+        onPlayerState: _handlePlayerState,
+        onPlaybackError: _handlePlaybackError,
+        onIcyMetadata: _handleIcyMetadata,
+      );
       if ((_volume - 1.0).abs() >= 0.001) {
         await activePlayer.setVolume(_volume);
       }
-
-      _playbackSub ??= activePlayer.playbackEventStream.listen(
-        (event) {},
-        onError: (Object e, StackTrace stackTrace) {
-          debugPrint('A stream error occurred: $e');
-          _scheduleAutoReconnect();
-        },
-      );
       _isInitialized = true;
     }().whenComplete(() {
       _initFuture = null;
@@ -365,15 +356,8 @@ class RadioService {
   }
 
   Future<void> dispose() async {
-    await _playbackSub?.cancel();
-    _playbackSub = null;
-    await _playerStateForwardSub?.cancel();
-    _playerStateForwardSub = null;
-    await _icyForwardSub?.cancel();
-    _icyForwardSub = null;
-    await _playerInstance?.dispose();
-    _playerInstance = null;
     _isInitialized = false;
+    await SharedAudioPlayerService.instance.releaseOwner(_ownerId);
   }
 
   void resume() {
@@ -400,13 +384,11 @@ class RadioService {
   }) async {
     _isStartingStation = true;
     try {
-      await QuranAudioService.instance.stop();
-      if (token != _playToken || _manualStopOrPause) return;
-      await AthkarAudioService.instance.stop();
-      if (token != _playToken || _manualStopOrPause) return;
-
+      _isInitialized = false;
       await init();
       if (token != _playToken || _manualStopOrPause) return;
+      final activePlayer = _playerInstance;
+      if (activePlayer == null) return;
 
       final urlsToTry = <String>{
         station.url,
@@ -448,39 +430,18 @@ class RadioService {
             ),
           );
 
-          await _player.stop().timeout(const Duration(seconds: 8));
-          if (token != _playToken || _manualStopOrPause) return;
-
-          await _player
-              .setAudioSource(source, preload: false)
-              .timeout(const Duration(seconds: 12));
-          if (token != _playToken || _manualStopOrPause) return;
-
-          final readyCompleter = Completer<void>();
-          late final StreamSubscription<PlayerState> stateSub;
-          late final StreamSubscription<PlaybackEvent> eventSub;
-          stateSub = _player.playerStateStream.listen((state) {
-            if (state.playing &&
-                state.processingState == ProcessingState.ready &&
-                !readyCompleter.isCompleted) {
-              readyCompleter.complete();
-            }
-          });
-          eventSub = _player.playbackEventStream.listen(
-            (_) {},
-            onError: (Object err, StackTrace st) {
-              if (!readyCompleter.isCompleted) {
-                readyCompleter.completeError(err, st);
-              }
-            },
+          final started = await SharedAudioPlayerService.instance.loadAndPlay(
+            ownerId: _ownerId,
+            player: activePlayer,
+            source: source,
+            isCancelled: () => token != _playToken || _manualStopOrPause,
+            loadTimeout: const Duration(seconds: 12),
+            verifyTimeout: const Duration(seconds: 12),
+            preload: false,
+            volume: _volume,
+            retryOnceOnStall: false,
           );
-          try {
-            unawaited(_player.play());
-            await readyCompleter.future.timeout(const Duration(seconds: 12));
-          } finally {
-            await stateSub.cancel();
-            await eventSub.cancel();
-          }
+          if (!started) return;
           if (token != _playToken || _manualStopOrPause) return;
           _reconnectAttempts = 0;
           return;
@@ -506,9 +467,11 @@ class RadioService {
     _manualStopOrPause = true;
     _activeStation = null;
     _reconnectAttempts = 0;
-    final player = _playerInstance;
-    if (player == null) return;
-    await player.stop();
+    _isInitialized = false;
+    await SharedAudioPlayerService.instance.releaseOwner(_ownerId);
+    if (!_playerStateController.isClosed) {
+      _playerStateController.add(PlayerState(false, ProcessingState.idle));
+    }
   }
 
   Future<void> pause() async {

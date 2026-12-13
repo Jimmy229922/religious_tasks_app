@@ -7,6 +7,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:religious_tasks_app/features/community/services/referral_verification_service.dart';
+
 enum CardThemePreset {
   emerald,
   midnight,
@@ -34,11 +36,48 @@ class IslamicCardGeneratorDialog extends StatefulWidget {
 
 class _IslamicCardGeneratorDialogState
     extends State<IslamicCardGeneratorDialog> {
+  static const String _defaultPlayStoreUrl =
+      'https://play.google.com/store/apps/details?id=com.jimmy.religiousapp';
+
   final GlobalKey _cardKey = GlobalKey();
   CardThemePreset _selectedTheme = CardThemePreset.emerald;
-  String _selectedFont = 'aref'; // 'aref', 'cairo', 'mono'
+  String _selectedFont = 'aref';
+  bool _isStoryFormat = false;
   bool _showWatermark = true;
   bool _isExporting = false;
+  String? _referralCode;
+  String _playStoreUrl = _defaultPlayStoreUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReferralMeta();
+  }
+
+  Future<void> _loadReferralMeta() async {
+    final service = ReferralVerificationService.instance;
+    final cached = service.profileNotifier.value;
+    if (cached != null) {
+      _referralCode = cached.referralCode.trim().isNotEmpty
+          ? cached.referralCode.trim()
+          : null;
+      _playStoreUrl = cached.playStoreUrl.trim().isNotEmpty
+          ? cached.playStoreUrl.trim()
+          : _defaultPlayStoreUrl;
+      return;
+    }
+    if (!service.hasAuthenticatedSession) return;
+    final loaded = await service.fetchMyProfile();
+    if (!mounted || loaded == null) return;
+    setState(() {
+      _referralCode = loaded.referralCode.trim().isNotEmpty
+          ? loaded.referralCode.trim()
+          : null;
+      _playStoreUrl = loaded.playStoreUrl.trim().isNotEmpty
+          ? loaded.playStoreUrl.trim()
+          : _defaultPlayStoreUrl;
+    });
+  }
 
   List<Color> _getGradients(CardThemePreset preset, bool isDark) {
     switch (preset) {
@@ -122,13 +161,22 @@ class _IslamicCardGeneratorDialogState
         if (byteData != null) {
           Uint8List pngBytes = byteData.buffer.asUint8List();
           final tempDir = await getTemporaryDirectory();
-          final file = File('${tempDir.path}/islamic_card.png');
+          final file = File(
+            '${tempDir.path}/islamic_card_${DateTime.now().millisecondsSinceEpoch}.png',
+          );
           await file.writeAsBytes(pngBytes);
+
+          final inviteLine = (_showWatermark && _referralCode != null)
+              ? '\n🔑 رمز الدعوة: $_referralCode'
+              : '';
+          final shareCaption = _showWatermark
+              ? '🌿 من تطبيق رفيق المسلم — الدال على الخير كفاعله\n📲 حمّل التطبيق مجاناً:\n$_playStoreUrl$inviteLine'
+              : widget.title;
 
           await SharePlus.instance.share(
             ShareParams(
               files: [XFile(file.path)],
-              text: '🌿 تم الإنشاء عبر تطبيق رفيق المسلم - الدال على الخير كفاعله',
+              text: shareCaption,
               subject: widget.title,
             ),
           );
@@ -151,15 +199,20 @@ class _IslamicCardGeneratorDialogState
   void _shareCardAsText() {
     final isQuran = widget.title.contains('آية');
     final body = isQuran ? '﴿ ${widget.content} ﴾' : '« ${widget.content} »';
+    final inviteLine =
+        _referralCode != null ? '\n🔑 كود الدعوة: $_referralCode' : '';
+    final watermarkBlock = _showWatermark
+        ? '🌿 تطبيق رفيق المسلم — الدال على الخير كفاعله\n📲 $_playStoreUrl$inviteLine'
+        : '';
     final String textToShare =
         '✨ ${widget.title} ✨\n\n'
         '$body\n'
         '${widget.subtitle != null ? "— ${widget.subtitle}\n" : ""}\n'
-        '${_showWatermark ? "🌿 تطبيق رفيق المسلم - الدال على الخير كفاعله\nhttps://whatsapp.com/channel/0029VaNwp3YDzgT3fxWoGx2z" : ""}';
+        '$watermarkBlock';
 
     SharePlus.instance.share(
       ShareParams(
-        text: textToShare,
+        text: textToShare.trim(),
         subject: widget.title,
       ),
     );
@@ -212,12 +265,17 @@ class _IslamicCardGeneratorDialogState
 
               const SizedBox(height: 16),
 
-              // Live Card Preview (Captured by RepaintBoundary)
               RepaintBoundary(
                 key: _cardKey,
                 child: Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(24),
+                  constraints: BoxConstraints(
+                    minHeight: _isStoryFormat ? 430 : 0,
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: _isStoryFormat ? 34 : 24,
+                  ),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: gradientColors,
@@ -225,6 +283,10 @@ class _IslamicCardGeneratorDialogState
                       end: Alignment.bottomRight,
                     ),
                     borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: accentColor.withValues(alpha: 0.35),
+                      width: 1.2,
+                    ),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(alpha: 0.15),
@@ -234,23 +296,30 @@ class _IslamicCardGeneratorDialogState
                     ],
                   ),
                   child: Column(
+                    mainAxisAlignment: _isStoryFormat
+                        ? MainAxisAlignment.spaceBetween
+                        : MainAxisAlignment.start,
                     children: [
-                      Icon(
-                        Icons.mosque_rounded,
-                        color: accentColor,
-                        size: 32,
+                      Column(
+                        children: [
+                          Icon(
+                            Icons.mosque_rounded,
+                            color: accentColor,
+                            size: _isStoryFormat ? 38 : 32,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            widget.title,
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.cairo(
+                              color: accentColor,
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        widget.title,
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.cairo(
-                          color: accentColor,
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
+                      SizedBox(height: _isStoryFormat ? 24 : 16),
                       Text(
                         '"${widget.content}"',
                         textAlign: TextAlign.center,
@@ -269,32 +338,117 @@ class _IslamicCardGeneratorDialogState
                         ),
                       ],
                       if (_showWatermark) ...[
-                        const SizedBox(height: 20),
+                        SizedBox(height: _isStoryFormat ? 28 : 20),
                         Divider(
-                            color: textColor.withValues(alpha: 0.2), height: 1),
+                          color: textColor.withValues(alpha: 0.2),
+                          height: 1,
+                        ),
                         const SizedBox(height: 10),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(Icons.mosque, size: 14, color: accentColor),
                             const SizedBox(width: 6),
-                            Text(
-                              "تطبيق رفيق المسلم • الدال على الخير كفاعله 🌿",
-                              style: GoogleFonts.cairo(
-                                color: textColor.withValues(alpha: 0.7),
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
+                            Flexible(
+                              child: Text(
+                                'تطبيق رفيق المسلم • متاح مجاناً على Google Play 🌿',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.cairo(
+                                  color: textColor.withValues(alpha: 0.78),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
                         ),
+                        if (_referralCode != null) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: accentColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: accentColor.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Text(
+                              '🔑 كود الدعوة: $_referralCode',
+                              style: GoogleFonts.cairo(
+                                color: accentColor,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ],
                   ),
                 ),
               ),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 14),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Center(
+                        child: Text(
+                          'بطاقة قياسية 🖼️',
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: !_isStoryFormat
+                                ? Colors.white
+                                : (isDark
+                                    ? Colors.tealAccent.shade100
+                                    : Colors.teal.shade900),
+                          ),
+                        ),
+                      ),
+                      selected: !_isStoryFormat,
+                      selectedColor: Colors.teal,
+                      backgroundColor: isDark
+                          ? Colors.teal.withValues(alpha: 0.16)
+                          : Colors.teal.withValues(alpha: 0.1),
+                      onSelected: (_) => setState(() => _isStoryFormat = false),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Center(
+                        child: Text(
+                          'مقاس ستوري 📱',
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: _isStoryFormat
+                                ? Colors.white
+                                : (isDark
+                                    ? Colors.tealAccent.shade100
+                                    : Colors.teal.shade900),
+                          ),
+                        ),
+                      ),
+                      selected: _isStoryFormat,
+                      selectedColor: Colors.teal,
+                      backgroundColor: isDark
+                          ? Colors.teal.withValues(alpha: 0.16)
+                          : Colors.teal.withValues(alpha: 0.1),
+                      onSelected: (_) => setState(() => _isStoryFormat = true),
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 16),
 
               // Theme Selector
               Align(
