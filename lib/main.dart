@@ -18,6 +18,8 @@ import 'core/services/storage_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/theme/theme_provider.dart';
 import 'features/athkar/providers/athkar_view_model.dart';
+import 'features/garden/providers/dhikr_garden_view_model.dart';
+import 'features/garden/services/dhikr_garden_service.dart';
 import 'features/tasbeeh/providers/tasbeeh_view_model.dart';
 import 'features/tasks/providers/tasks_view_model.dart';
 import 'features/radio/providers/radio_view_model.dart';
@@ -180,6 +182,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => TasbeehViewModel()),
         ChangeNotifierProvider(create: (_) => RadioViewModel()),
         ChangeNotifierProvider(create: (_) => CommunityViewModel()),
+        ChangeNotifierProvider(create: (_) => DhikrGardenViewModel()),
         ChangeNotifierProvider(create: (_) => NotificationsCenterViewModel()),
         ChangeNotifierProvider(create: (_) => UpdateViewModel()),
       ],
@@ -206,6 +209,8 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
       } finally {
         SeasonalCampaignService.completeSupabaseInit();
         GlobalChallengeService.completeSupabaseInit();
+        DhikrGardenService.instance.initLocal();
+        DhikrGardenService.instance.bindAuthListener();
       }
     }(),
     () async {

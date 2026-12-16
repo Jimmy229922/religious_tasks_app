@@ -381,7 +381,15 @@ class CommunityService {
     }
   }
 
-  Future<({bool liked, int likesCount})> toggleLike(String postId) async {
+  Future<
+      ({
+        bool liked,
+        int likesCount,
+        int challengeCount,
+        int challengeTarget,
+        bool challengeClaimed,
+        bool challengeJustGranted,
+      })> toggleLike(String postId) async {
     final client = _client;
     if (client == null || !hasAuthenticatedSession) {
       throw const CommunityException('يرجى ربط حساب Google أولاً للإعجاب.');
@@ -394,6 +402,10 @@ class CommunityService {
         return (
           liked: res['liked'] == true,
           likesCount: (res['likes_count'] as num?)?.toInt() ?? 0,
+          challengeCount: (res['challenge_count'] as num?)?.toInt() ?? 0,
+          challengeTarget: (res['challenge_target'] as num?)?.toInt() ?? 10,
+          challengeClaimed: res['challenge_claimed'] == true,
+          challengeJustGranted: res['challenge_just_granted'] == true,
         );
       }
       throw const CommunityException('تعذر تحديث الإعجاب الآن.');

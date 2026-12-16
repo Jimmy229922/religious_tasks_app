@@ -13,6 +13,7 @@ import 'package:religious_tasks_app/features/athkar/screens/friday_sunan_screen.
 import 'package:religious_tasks_app/features/athkar/screens/full_athkar_audio_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
 import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
+import 'package:religious_tasks_app/features/garden/screens/dhikr_garden_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/qibla/screens/qibla_screen.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
@@ -24,6 +25,8 @@ import 'package:religious_tasks_app/features/settings/screens/settings_screen.da
 import 'package:religious_tasks_app/features/statistics/screens/statistics_screen.dart';
 import 'package:religious_tasks_app/features/tasbeeh/screens/custom_tasbeeh_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
+import 'package:religious_tasks_app/features/videos/screens/islamic_videos_screen.dart';
+import 'package:religious_tasks_app/shared/widgets/app_refresh_indicator.dart';
 
 import '../models/app_inbox_notification.dart';
 import '../providers/notifications_center_view_model.dart';
@@ -62,12 +65,16 @@ Future<bool> openAppInboxRouteTarget(
     onSwitchTab(3);
     return true;
   }
-  if (target == 'statistics' && onSwitchTab != null) {
-    onSwitchTab(4);
+  if (target == 'videos' && onSwitchTab != null) {
+    onSwitchTab(5);
     return true;
   }
   if (target == 'services' && onSwitchTab != null) {
     onSwitchTab(2);
+    return true;
+  }
+  if (target == 'dhikr_garden' && onSwitchTab != null) {
+    onSwitchTab(4);
     return true;
   }
 
@@ -97,6 +104,8 @@ Future<bool> openAppInboxRouteTarget(
     'athkar_auto_evening' => const FullAthkarAudioScreen(isMorning: false),
     'radio' => const RadioScreen(),
     'happiness_jar' => const HappinessJarScreen(),
+    'dhikr_garden' => const DhikrGardenScreen(),
+    'videos' => const IslamicVideosScreen(),
     'qibla' => QiblaScreen(coordinates: coords),
     'statistics' => StatisticsScreen(
         morningStreak: tasksVm.morningStreak,
@@ -367,15 +376,13 @@ class _NotificationsInboxSheetState extends State<_NotificationsInboxSheet> {
                     )
                   else
                     Flexible(
-                      child: RefreshIndicator(
+                      child: AppRefreshIndicator(
                         onRefresh: vm.refreshNotifications,
                         color: _gold,
                         child: ListView.separated(
                           shrinkWrap: true,
                           padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
-                          physics: const AlwaysScrollableScrollPhysics(
-                            parent: BouncingScrollPhysics(),
-                          ),
+                          physics: kAppPullToRefreshPhysics,
                           itemCount: items.length,
                           separatorBuilder: (_, __) =>
                               const SizedBox(height: 10),

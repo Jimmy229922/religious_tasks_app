@@ -359,7 +359,7 @@ class _FullAdhanOverlayDialogState extends State<FullAdhanOverlayDialog>
               padding: const EdgeInsets.all(2.5),
               child: ClipOval(
                 child: Image.asset(
-                  'assets/icon/app_icon_dark.jpg',
+                  'assets/icon/app_icon_dark.webp',
                   fit: BoxFit.cover,
                   cacheWidth: 456,
                   cacheHeight: 456,

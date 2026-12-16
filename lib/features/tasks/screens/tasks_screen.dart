@@ -19,6 +19,7 @@ import 'package:religious_tasks_app/shared/services/notifications/notification_p
 import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/update_view_model.dart';
 import 'package:religious_tasks_app/shared/services/seasonal/seasonal_campaign_service.dart';
+import 'package:religious_tasks_app/shared/widgets/app_refresh_indicator.dart';
 import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
 import 'package:religious_tasks_app/shared/widgets/seasonal_campaign_dialog.dart';
 import '../models/task_item.dart';
@@ -39,6 +40,8 @@ import '../../notifications_center/providers/notifications_center_view_model.dar
 import '../../notifications_center/widgets/community_edit_request_sheet.dart';
 import '../../notifications_center/widgets/notifications_inbox_sheet.dart';
 import '../../community/screens/community_posts_screen.dart';
+import '../../garden/screens/dhikr_garden_screen.dart';
+import '../../garden/services/garden_ambient_sound_service.dart';
 import '../../happiness_jar/screens/happiness_jar_screen.dart';
 import '../../athkar/screens/full_athkar_audio_screen.dart';
 import '../../prayers/screens/prayer_details_screen.dart';
@@ -48,8 +51,8 @@ import '../../quran/screens/khatmah_screen.dart';
 import '../../quran/screens/quran_surah_reader_screen.dart';
 import '../../quran/services/khatmah_planner_service.dart';
 import '../../settings/screens/settings_screen.dart';
-import '../../statistics/screens/statistics_screen.dart';
 import '../../tasbeeh/screens/custom_tasbeeh_screen.dart';
+import '../../videos/screens/islamic_videos_screen.dart';
 import 'all_features_screen.dart';
 
 class TasksScreen extends StatefulWidget {
@@ -229,6 +232,10 @@ class _TasksScreenState extends State<TasksScreen>
       Provider.of<CommunityViewModel>(context, listen: false)
           .setTabVisible(_currentTabIndexNotifier.value == 3);
     } catch (_) {}
+    if (_currentTabIndexNotifier.value != 4 &&
+        GardenAmbientSoundService.instance.isPlayingNotifier.value) {
+      unawaited(GardenAmbientSoundService.instance.setEnabled(false));
+    }
   }
 
   void _syncCommunityBadgeOnStartup() {
@@ -257,6 +264,8 @@ class _TasksScreenState extends State<TasksScreen>
     await _refreshMoazzenSetupBanner();
     if (!mounted) return;
     await _refreshGoogleLinkBanner();
+    if (!mounted) return;
+    await ensureCommunityDisplayNameIfMissing(context);
     if (!mounted) return;
     await Future<void>.delayed(const Duration(milliseconds: 1200));
     if (!mounted) return;
@@ -441,6 +450,7 @@ class _TasksScreenState extends State<TasksScreen>
             ),
           ),
         );
+        await ensureCommunityDisplayNameIfMissing(context, forceRefresh: true);
       }
     } finally {
       if (mounted) {
@@ -1049,7 +1059,7 @@ class _TasksScreenState extends State<TasksScreen>
           child: SafeArea(
             child: PageView.builder(
               controller: _tabPageController,
-              itemCount: 5,
+              itemCount: 6,
               dragStartBehavior: DragStartBehavior.down,
               physics: const _MainTabScrollPhysics(
                 parent: ClampingScrollPhysics(),
@@ -1072,6 +1082,14 @@ class _TasksScreenState extends State<TasksScreen>
                     key: ValueKey<int>(3),
                     child: RepaintBoundary(
                       child: CommunityPostsScreen(embedded: true),
+                    ),
+                  );
+                }
+                if (tabIdx == 4) {
+                  return const _KeepAliveTabPage(
+                    key: ValueKey<int>(4),
+                    child: RepaintBoundary(
+                      child: DhikrGardenScreen(embedded: true),
                     ),
                   );
                 }
@@ -1130,16 +1148,13 @@ class _TasksScreenState extends State<TasksScreen>
       return const CommunityPostsScreen(embedded: true);
     }
     if (tabIndex == 4) {
-      return StatisticsScreen(
-        morningStreak: vm.morningStreak,
-        eveningStreak: vm.eveningStreak,
-        sleepStreak: vm.sleepStreak,
-        embedded: true,
-        themeProvider: widget.themeProvider,
-      );
+      return const DhikrGardenScreen(embedded: true);
+    }
+    if (tabIndex == 5) {
+      return const IslamicVideosScreen(embedded: true);
     }
 
-    return RefreshIndicator(
+    return AppRefreshIndicator(
       onRefresh: () => _handleRefresh(vm),
       child: LayoutBuilder(
         builder: (context, viewportConstraints) {
@@ -1148,9 +1163,7 @@ class _TasksScreenState extends State<TasksScreen>
           final isWide = screenWidth >= 720;
 
           return CustomScrollView(
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+            physics: kAppPullToRefreshPhysics,
             slivers: [
               if (tabIndex == 1)
                 SliverToBoxAdapter(
@@ -1319,7 +1332,8 @@ class _TasksScreenState extends State<TasksScreen>
       (label: 'العبادات', icon: Icons.task_alt_rounded),
       (label: 'الخدمات', icon: Icons.grid_view_rounded),
       (label: 'خواطر الخير', icon: Icons.volunteer_activism_rounded),
-      (label: 'إحصائياتي', icon: Icons.bar_chart_rounded),
+      (label: 'بستان الذكر', icon: Icons.park_rounded),
+      (label: 'مرئيات دعوية', icon: Icons.ondemand_video_rounded),
     ];
 
     return Container(
@@ -1346,7 +1360,7 @@ class _TasksScreenState extends State<TasksScreen>
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           child: ValueListenableBuilder<int>(
             valueListenable: _currentTabIndexNotifier,
             builder: (context, currentTab, _) {
@@ -1366,9 +1380,9 @@ class _TasksScreenState extends State<TasksScreen>
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 240),
                         curve: Curves.easeOutCubic,
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        margin: const EdgeInsets.symmetric(horizontal: 1.5),
                         padding: const EdgeInsets.symmetric(
-                            vertical: 8, horizontal: 3),
+                            vertical: 7, horizontal: 2),
                         decoration: BoxDecoration(
                           gradient: selected
                               ? const LinearGradient(
@@ -1388,7 +1402,7 @@ class _TasksScreenState extends State<TasksScreen>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             AnimatedScale(
-                              scale: selected ? 1.1 : 1.0,
+                              scale: selected ? 1.08 : 1.0,
                               duration: const Duration(milliseconds: 220),
                               curve: Curves.easeOutBack,
                               child: idx == 3
@@ -1400,7 +1414,7 @@ class _TasksScreenState extends State<TasksScreen>
                                     )
                                   : Icon(
                                       item.icon,
-                                      size: 22,
+                                      size: 20,
                                       color: selected
                                           ? const Color(0xFF041D16)
                                           : (isDark
@@ -1415,7 +1429,7 @@ class _TasksScreenState extends State<TasksScreen>
                                 item.label,
                                 maxLines: 1,
                                 style: GoogleFonts.cairo(
-                                  fontSize: 11,
+                                  fontSize: 10,
                                   fontWeight: selected
                                       ? FontWeight.bold
                                       : FontWeight.w600,
@@ -3085,8 +3099,8 @@ class _TasksScreenState extends State<TasksScreen>
         image: DecorationImage(
           image: AssetImage(
             isDark
-                ? 'assets/images/worship_hero_dark.jpg'
-                : 'assets/images/worship_hero_light.jpg',
+                ? 'assets/images/worship_hero_dark.webp'
+                : 'assets/images/worship_hero_light.webp',
           ),
           fit: BoxFit.cover,
         ),

@@ -1,13 +1,17 @@
 import { TELEGRAM_API, callTelegram, escapeHtml, supabaseRest, timingSafeEqual } from './helpers.ts';
 import { NOTIFY_MENU_REPLY_MARKUP, QUICK_TEMPLATES, ROUTE_LABELS, TEMPLATE_CATEGORIES, buildCategoryTemplatesMarkup, buildTemplateCategoriesMarkup } from './templates.ts';
 import { dispatchAppNotificationPush, handleAthkarDueCronDispatch, sendCommunityApprovalPush, sendCommunityLikesMilestonePush } from './fcm.ts';
-import { buildUserVerifyCardPayload, buildVerifyOverviewPayload, handleVerifyCallback, handleVerifySearchReply } from './verify.ts';
+import { buildUserVerifyCardPayload, buildVerifyOverviewPayload, handleVerifyCallback, handleVerifyReply } from './verify.ts';
+import { buildGardenOverviewPayload, handleGardenCallback, handleGardenReply } from './garden.ts';
+import { buildVideosOverviewPayload, handleVideosCallback, handleVideosReply } from './videos.ts';
 
 let commandsSynced = false;
 
 const BOT_COMMANDS = [
   { command: 'notify', description: '📢 إرسال إشعار عام أو تفاعلي للتطبيق' },
-  { command: 'verify', description: '☑️ إدارة توثيق الحسابات والدعوات (أزرق / رصاصي)' },
+  { command: 'videos', description: '🎬 إدارة الفيديوهات ومنشئ المحتوى' },
+  { command: 'verify', description: '☑️ إدارة توثيق الحسابات والدعوات (ذهبي / أزرق / رصاصي)' },
+  { command: 'garden', description: '🌴 إدارة وإحصائيات بستان الذكر والمواسم' },
   { command: 'manage', description: '🛠️ إدارة وإخفاء الإشعارات النشطة (عامة وخاصة)' },
   { command: 'stats', description: '📊 عرض إحصائيات التفاعل وسورة الكهف' },
   { command: 'help', description: '🤖 عرض تفاصيل وأوامر البوت' },
@@ -302,7 +306,7 @@ async function handleTelegramMessage(
     return new Response(JSON.stringify({ ok: false }), { status: 403 });
   }
 
-  const text = String(message.text ?? '').trim();
+  const text = String(message.text ?? message.caption ?? '').trim();
   const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
   const replyTo = (message.reply_to_message ?? null) as Record<string, unknown> | null;
   const replyText = String(replyTo?.text ?? '');
@@ -332,7 +336,9 @@ async function handleTelegramMessage(
         '🤖 <b>أوامر بوت رفيق المسلم</b>',
         '',
         '• /notify — إرسال إشعار عام أو تفاعلي لكل المستخدمين',
-        '• /verify — إدارة توثيق الحسابات والدعوات (تفعيل أزرق / رصاصي / إلغاء)',
+        '• /videos — إضافة وتعديل وحذف فيديوهات ومنشئي المحتوى',
+        '• /verify — إدارة توثيق الحسابات والدعوات (تفعيل ذهبي / أزرق / رصاصي / إلغاء)',
+        '• /garden — إدارة وإحصائيات بستان الذكر والمواسم',
         '• /manage — إدارة وإخفاء الإشعارات العامة والخاصة',
         '• /stats — عرض تفاعل وعدد من فتحوا الإشعارات أو أتمّوا سورة الكهف',
         '• /help — عرض قائمة الأوامر والتفاصيل',
@@ -347,6 +353,32 @@ async function handleTelegramMessage(
 
   if (cmd === '/verify' || cmd === '/توثيق') {
     const panel = await buildVerifyOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/garden' || cmd === '/بستان') {
+    const panel = await buildGardenOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/videos' || cmd === '/فيديوهات') {
+    const panel = await buildVideosOverviewPayload();
     await callTelegram(botToken, 'sendMessage', {
       chat_id: allowedChatId,
       text: panel.text,
@@ -412,8 +444,32 @@ async function handleTelegramMessage(
   }
 
 
-  if (replyText.includes('#vrf_search')) {
-    return handleVerifySearchReply(text, botToken, allowedChatId);
+  if (replyText.includes('#vrf_')) {
+    return handleVerifyReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#vid_')) {
+    return handleVideosReply({
+      text,
+      replyText,
+      message,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#grd_')) {
+    return handleGardenReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
   }
 
   const editMatch = replyText.match(/#edit_post:([0-9a-fA-F-]+):(\d+)/);
@@ -993,14 +1049,30 @@ async function handleTelegramCallback(
   }
 
 
-  if (
-    action === 'vrf_list' ||
-    action === 'vrf_u' ||
-    action === 'vrf_search' ||
-    action === 'vrf_set' ||
-    action === 'vrf_add'
-  ) {
+  if (action.startsWith('vrf_')) {
     return handleVerifyCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('grd_')) {
+    return handleGardenCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('vid_')) {
+    return handleVideosCallback({
       action,
       targetId,
       callbackId,

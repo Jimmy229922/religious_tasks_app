@@ -17,6 +17,8 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/shared/services/growth/in_app_review_service.dart';
 import 'package:religious_tasks_app/shared/widgets/completion_growth_banner.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
+import 'package:religious_tasks_app/features/garden/screens/dhikr_garden_screen.dart';
+import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_page_mapping.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
@@ -420,6 +422,11 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
       AthkarTrackingService.syncStreakWithStorage(streakType);
       if (!_isSleepAthkar) {
         AthkarTrackingService.markCompleted(isMorning: widget.isMorning);
+        DhikrGardenService.instance.recordMorningEveningCompleted(
+          isMorning: widget.isMorning,
+        );
+      } else {
+        DhikrGardenService.instance.recordNightWorshipCompleted();
       }
       InAppReviewService.instance.recordPositiveMoment();
 
@@ -505,6 +512,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
     setState(() {
       item.current++;
     });
+    DhikrGardenService.instance.recordFromAthkarItem(item.text);
     _saveProgress();
     final allIdx = _allAthkar.indexOf(item);
     if (allIdx != -1) {
@@ -1003,49 +1011,6 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
     );
   }
 
-  void _resetProgress() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("إعادة البدء"),
-        content: const Text("هل تريد تصفير العدادات والبدء من جديد؟"),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text("إلغاء")),
-          ElevatedButton(
-            onPressed: () {
-              setState(() {
-                for (var item in _allAthkar) {
-                  item.current = 0;
-                }
-                _hasCelebrated = false;
-                _removingItems.clear();
-                _visibleAthkar = _filterVisible(_allAthkar);
-                _focusIndex = 0;
-              });
-              _saveProgress();
-              if (StorageService.isInitialized) {
-                unawaited(
-                  StorageService.instance.prefs.remove(_celebratedDateKey),
-                );
-              }
-              AthkarAudioService.instance.syncAllProgress(
-                _audioCategoryKey,
-                _allAthkar,
-              );
-              if (AthkarAudioService.instance.state.categoryKey ==
-                  _audioCategoryKey) {
-                AthkarAudioService.instance.stop();
-              }
-              Navigator.pop(ctx);
-            },
-            child: const Text("تأكيد"),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showTipsDialog(BuildContext context) {
     final isDark = _isNightMode;
     final accent = isDark
@@ -1286,9 +1251,14 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
                     onPressed: () => _showTipsDialog(context),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.restart_alt),
-                    tooltip: "إعادة البدء",
-                    onPressed: _resetProgress,
+                    icon: const Icon(Icons.park_rounded),
+                    tooltip: "بستان الذكر",
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const DhikrGardenScreen(),
+                      ),
+                    ),
                   ),
                   IconButton(
                     icon: Icon(isDark

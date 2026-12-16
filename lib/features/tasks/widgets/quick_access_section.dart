@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/features/athkar/screens/duaa_safar_screen.dart';
+import 'package:religious_tasks_app/features/garden/screens/dhikr_garden_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/names_of_allah/screens/names_of_allah_screen.dart';
 import 'package:religious_tasks_app/features/qibla/screens/qibla_screen.dart';
@@ -152,6 +153,16 @@ class _QuickAccessSectionState extends State<QuickAccessSection> {
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const NamesOfAllahScreen()),
+        ),
+      ),
+      _buildToolTile(
+        context: context,
+        label: "بستان الذكر",
+        icon: Icons.park_rounded,
+        color: emeraldPrimary,
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const DhikrGardenScreen()),
         ),
       ),
       _buildToolTile(

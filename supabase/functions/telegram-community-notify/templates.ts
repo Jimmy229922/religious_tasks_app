@@ -218,6 +218,13 @@ export const QUICK_TEMPLATES: Record<string, QuickTemplate> = {
     body: 'سبّح ٣٣ واحمد ٣٣ وكبّر ٣٣ واختم بـ«لا إله إلا الله» لتنال مغفرة الذنوب ولو كانت مثل زبد البحر ✨',
     route: 'tasbeeh',
   },
+  athkar_garden_launch: {
+    category: 'athkar',
+    label: '🌴 بستان الذكر التفاعلي (اغرس في بستانك)',
+    title: 'ميزة جديدة: بستان الذكر التفاعلي 🌴✨',
+    body: 'كل تسبيحة تزرع نخلةً أو شجرةً أو تبني قصراً في بستانك التخيلي! ادخل الآن واغرس بذكرك وتنافس مع إخوتك في الخير 🤍',
+    route: 'dhikr_garden',
+  },
   pray_duha: {
     category: 'prayers',
     label: '🌤️ صلاة الضحى (صلاة الأوابين)',
@@ -321,6 +328,13 @@ export const QUICK_TEMPLATES: Record<string, QuickTemplate> = {
     label: '🌱 أثرٌ باقٍ وكلمة طيبة',
     title: 'اترك أثراً طيباً يذكرك به الناس في الدعاء 🌱',
     body: 'أجمل الخواطر تبقى وتُقرأ وتُثاب عليها كلما انتفع بها مسلم؛ تفقّد خواطر الخير الآن ✨',
+    route: 'community',
+  },
+  comm_like_challenge: {
+    category: 'community',
+    label: '☑️ تحدي الـ ١٠ تفاعلات للتوثيق الأزرق ٧ أيام',
+    title: 'هدية التوثيق الأزرق ٧ أيام في انتظارك ☑️✨',
+    body: 'ادخل إلى «خواطر الخير» وتفاعل بـ ١٠ (آمين / أعجبني) على خواطر إخوتك لتفعيل العلامة الزرقاء لحسابك لمدة ٧ أيام تلقائياً 🕊️',
     route: 'community',
   },
   heart_jar: {
@@ -470,6 +484,8 @@ export const ROUTE_LABELS: Record<string, string> = {
   services: 'الخدمات والمزايا',
   settings: 'الإعدادات والمؤذن',
   settings_account: 'حسابك والتوثيق والدعوات',
+  dhikr_garden: 'بستان الذكر التفاعلي',
+  videos: 'مرئيات دعوية',
 };
 
 export const NOTIFY_MENU_REPLY_MARKUP = {
@@ -494,6 +510,10 @@ export const NOTIFY_MENU_REPLY_MARKUP = {
     [
       { text: '📻 راديو القرآن', callback_data: 'notif_route:radio' },
       { text: '🧭 اتجاه القبلة', callback_data: 'notif_route:qibla' },
+    ],
+    [
+      { text: '🌴 بستان الذكر', callback_data: 'notif_route:dhikr_garden' },
+      { text: '🎬 مرئيات دعوية', callback_data: 'notif_route:videos' },
     ],
     [
       {

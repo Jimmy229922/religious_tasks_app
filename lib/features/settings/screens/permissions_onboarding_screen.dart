@@ -559,8 +559,8 @@ class _PermissionsOnboardingScreenState
             child: ClipOval(
               child: Image.asset(
                 isDark
-                    ? 'assets/icon/app_icon_dark.jpg'
-                    : 'assets/icon/app_icon_light.jpg',
+                    ? 'assets/icon/app_icon_dark.webp'
+                    : 'assets/icon/app_icon_light.webp',
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Icon(
                   Icons.mosque_rounded,

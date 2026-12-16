@@ -256,8 +256,8 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
                           child: ClipOval(
                             child: Image.asset(
                               isDark
-                                  ? 'assets/icon/app_icon_dark.jpg'
-                                  : 'assets/icon/app_icon_light.jpg',
+                                  ? 'assets/icon/app_icon_dark.webp'
+                                  : 'assets/icon/app_icon_light.webp',
                               fit: BoxFit.cover,
                               cacheWidth: 200,
                               cacheHeight: 200,
@@ -1019,8 +1019,8 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
             icon: Icons.menu_book_rounded,
             iconColor: isDark ? _goldLight : accent,
             imageAsset: isDark
-                ? 'assets/images/quran_icon_dark.jpg'
-                : 'assets/images/quran_icon_light.jpg',
+                ? 'assets/images/quran_icon_dark.webp'
+                : 'assets/images/quran_icon_light.webp',
             isDark: isDark,
             onTap: () => Navigator.push(
               context,
@@ -1040,8 +1040,8 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
                 isMorning ? Icons.wb_sunny_rounded : Icons.nights_stay_rounded,
             iconColor: const Color(0xFFF59E0B),
             imageAsset: isDark
-                ? 'assets/images/athkar_icon_dark.jpg'
-                : 'assets/images/athkar_icon_light.jpg',
+                ? 'assets/images/athkar_icon_dark.webp'
+                : 'assets/images/athkar_icon_light.webp',
             isDark: isDark,
             onTap: () => Navigator.push(
               context,
@@ -1062,8 +1062,8 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
             icon: Icons.card_giftcard_rounded,
             iconColor: const Color(0xFFD97706),
             imageAsset: isDark
-                ? 'assets/images/happiness_jar.jpg'
-                : 'assets/images/happiness_jar_light.jpg',
+                ? 'assets/images/happiness_jar.webp'
+                : 'assets/images/happiness_jar_light.webp',
             isDark: isDark,
             onTap: () => Navigator.push(
               context,

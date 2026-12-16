@@ -500,8 +500,8 @@ class _HappinessJarScreenState extends State<HappinessJarScreen>
                     child: ClipOval(
                       child: Image.asset(
                         isDark
-                            ? 'assets/images/happiness_jar.jpg'
-                            : 'assets/images/happiness_jar_light.jpg',
+                            ? 'assets/images/happiness_jar.webp'
+                            : 'assets/images/happiness_jar_light.webp',
                         fit: BoxFit.cover,
                       ),
                     ),

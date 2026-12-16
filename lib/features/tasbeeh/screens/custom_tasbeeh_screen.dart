@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/garden/screens/dhikr_garden_screen.dart';
 import '../providers/tasbeeh_view_model.dart';
 import '../widgets/custom/tasbeeh_counter.dart';
 
@@ -125,9 +126,42 @@ class CustomTasbeehScreen extends StatelessWidget {
                               onIncrement: vm.increment,
                               isCompleted: vm.isChallengeCompleted,
                               cycleSize: 33,
+                              cooldownDuration: vm.currentCooldown,
                             ),
                           ),
                           const SizedBox(height: 8),
+                          Center(
+                            child: OutlinedButton.icon(
+                              onPressed: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const DhikrGardenScreen(),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.park_rounded,
+                                size: 17,
+                                color: _gold,
+                              ),
+                              label: Text(
+                                'شاهد غرسك في بستان الذكر 🌴',
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark ? _goldLight : emerald,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(
+                                  color: _gold.withValues(alpha: 0.55),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),

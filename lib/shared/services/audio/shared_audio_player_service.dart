@@ -156,12 +156,16 @@ class SharedAudioPlayerService {
   StreamSubscription<PlayerState>? _stateSub;
   StreamSubscription<PlaybackEvent>? _eventSub;
   StreamSubscription<IcyMetadata?>? _icySub;
+  StreamSubscription<int?>? _indexSub;
+  StreamSubscription<Duration>? _positionSub;
 
   String? _activeOwnerId;
   Future<void> Function()? _onOwnershipLost;
   void Function(PlayerState state)? _onPlayerState;
   void Function(Object error, StackTrace stackTrace)? _onPlaybackError;
   void Function(IcyMetadata? metadata)? _onIcyMetadata;
+  void Function(int? index)? _onCurrentIndex;
+  void Function(Duration position)? _onPosition;
 
   String? get activeOwnerId => _activeOwnerId;
 
@@ -191,6 +195,8 @@ class SharedAudioPlayerService {
     void Function(PlayerState state)? onPlayerState,
     void Function(Object error, StackTrace stackTrace)? onPlaybackError,
     void Function(IcyMetadata? metadata)? onIcyMetadata,
+    void Function(int? index)? onCurrentIndex,
+    void Function(Duration position)? onPosition,
   }) async {
     await ensureBackgroundConfigured();
 
@@ -208,11 +214,26 @@ class SharedAudioPlayerService {
     }
 
     final player = _ensureSinglePlayer();
+    await _positionSub?.cancel();
+    _positionSub = null;
     _activeOwnerId = ownerId;
     _onOwnershipLost = onOwnershipLost;
     _onPlayerState = onPlayerState;
     _onPlaybackError = onPlaybackError;
     _onIcyMetadata = onIcyMetadata;
+    _onCurrentIndex = onCurrentIndex;
+    _onPosition = onPosition;
+    if (onPosition != null) {
+      _positionSub = player
+          .createPositionStream(
+            steps: 800,
+            minPeriod: const Duration(milliseconds: 24),
+            maxPeriod: const Duration(milliseconds: 40),
+          )
+          .listen((position) {
+        _onPosition?.call(position);
+      });
+    }
     return player;
   }
 
@@ -220,7 +241,18 @@ class SharedAudioPlayerService {
     final existing = _player;
     if (existing != null) return existing;
 
-    final created = AudioPlayer();
+    final created = AudioPlayer(
+      audioLoadConfiguration: const AudioLoadConfiguration(
+        androidLoadControl: AndroidLoadControl(
+          minBufferDuration: Duration(seconds: 15),
+          maxBufferDuration: Duration(seconds: 50),
+          bufferForPlaybackDuration: Duration(milliseconds: 500),
+          bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1000),
+          backBufferDuration: Duration(seconds: 5),
+          prioritizeTimeOverSizeThresholds: true,
+        ),
+      ),
+    );
     _player = created;
     _stateSub = created.playerStateStream.listen((state) {
       _onPlayerState?.call(state);
@@ -234,6 +266,9 @@ class SharedAudioPlayerService {
     _icySub = created.icyMetadataStream.listen((metadata) {
       _onIcyMetadata?.call(metadata);
     });
+    _indexSub = created.currentIndexStream.listen((index) {
+      _onCurrentIndex?.call(index);
+    });
     return created;
   }
 
@@ -243,6 +278,10 @@ class SharedAudioPlayerService {
     _onPlayerState = null;
     _onPlaybackError = null;
     _onIcyMetadata = null;
+    _onCurrentIndex = null;
+    _onPosition = null;
+    unawaited(_positionSub?.cancel());
+    _positionSub = null;
   }
 
   Future<void> releaseOwner(String ownerId, {bool stopPlayer = true}) async {
@@ -266,6 +305,7 @@ class SharedAudioPlayerService {
     Duration loadTimeout = const Duration(seconds: 12),
     Duration verifyTimeout = const Duration(seconds: 7),
     bool preload = true,
+    bool forcePreload = false,
     double volume = 1.0,
     bool retryOnceOnStall = true,
   }) async {
@@ -284,7 +324,8 @@ class SharedAudioPlayerService {
         } catch (_) {}
         if (isCancelled() || !isOwner(ownerId)) return false;
 
-        final effectivePreload = preload && _coldAudioReady && attempt == 0;
+        final effectivePreload =
+            forcePreload || (preload && _coldAudioReady && attempt == 0);
         await player
             .setAudioSource(
               source,
@@ -448,7 +489,12 @@ class SharedAudioPlayerService {
     try {
       return await completer.future.timeout(
         const Duration(milliseconds: 2200),
-        onTimeout: () => false,
+        onTimeout: () =>
+            !isCancelled() &&
+            isOwner(ownerId) &&
+            player.playing &&
+            (player.processingState == ProcessingState.ready ||
+                player.processingState == ProcessingState.completed),
       );
     } finally {
       await posSub.cancel();
@@ -465,6 +511,10 @@ class SharedAudioPlayerService {
     _eventSub = null;
     await _icySub?.cancel();
     _icySub = null;
+    await _indexSub?.cancel();
+    _indexSub = null;
+    await _positionSub?.cancel();
+    _positionSub = null;
     await _player?.dispose();
     _player = null;
   }

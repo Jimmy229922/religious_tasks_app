@@ -9,6 +9,7 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/community/providers/community_view_model.dart';
+import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
 import 'package:religious_tasks_app/features/settings/screens/settings_screen.dart';
 import '../../tasbeeh/providers/tasbeeh_view_model.dart';
 import 'achievements_screen.dart';
@@ -961,7 +962,15 @@ class _KhairImpactCardState extends State<_KhairImpactCard> {
             InkWell(
               onTap: communityVM.isLinkingAccount
                   ? null
-                  : () => communityVM.linkGoogleAccount(),
+                  : () async {
+                      final email = await communityVM.linkGoogleAccount();
+                      if (email != null && context.mounted) {
+                        await ensureCommunityDisplayNameIfMissing(
+                          context,
+                          forceRefresh: true,
+                        );
+                      }
+                    },
               borderRadius: BorderRadius.circular(12),
               child: Container(
                 padding:

@@ -120,7 +120,7 @@ class _SeasonalCampaignDialogState extends State<_SeasonalCampaignDialog> {
 
   Widget _buildBackgroundArtwork() {
     final fallback = Image.asset(
-      'assets/images/seasonal_bg.jpg',
+      'assets/images/seasonal_bg.webp',
       fit: BoxFit.cover,
     );
     final url = widget.campaign.imageUrl;
@@ -262,7 +262,7 @@ class _SeasonalCampaignDialogState extends State<_SeasonalCampaignDialog> {
                                               borderRadius:
                                                   BorderRadius.circular(5),
                                               child: Image.asset(
-                                                'assets/icon/app_icon_dark.jpg',
+                                                'assets/icon/app_icon_dark.webp',
                                                 width: 16,
                                                 height: 16,
                                                 fit: BoxFit.cover,

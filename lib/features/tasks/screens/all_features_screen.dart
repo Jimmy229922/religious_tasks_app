@@ -13,6 +13,7 @@ import 'package:religious_tasks_app/features/athkar/screens/prophet_prayers_scre
 import 'package:religious_tasks_app/features/athkar/screens/qiyam_layl_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/shared_dhikr_circles_screen.dart';
 import 'package:religious_tasks_app/features/athkar/screens/various_athkar_screen.dart';
+import 'package:religious_tasks_app/features/garden/screens/dhikr_garden_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/mosques/screens/nearby_mosques_screen.dart';
 import 'package:religious_tasks_app/features/names_of_allah/screens/names_of_allah_screen.dart';
@@ -25,6 +26,7 @@ import 'package:religious_tasks_app/features/settings/screens/settings_screen.da
 import 'package:religious_tasks_app/features/statistics/screens/statistics_screen.dart';
 import 'package:religious_tasks_app/features/tasbeeh/screens/custom_tasbeeh_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
+import 'package:religious_tasks_app/features/videos/screens/islamic_videos_screen.dart';
 
 class FeatureCategory {
   final String name;
@@ -109,6 +111,19 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
             color: const Color(0xFFD4AF37),
             onTap: () => Navigator.push(
                 context, MaterialPageRoute(builder: (_) => const KhatmahScreen())),
+          ),
+          AppFeatureItem(
+            title: "بستان الذكر",
+            description: "اغرس بذكرك نخلاً وقصوراً وتنافس مع إخوتك في بستان تخيلي تفاعلي",
+            icon: Icons.park_rounded,
+            color: const Color(0xFF059669),
+            badge: "تفاعلي",
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const DhikrGardenScreen(),
+              ),
+            ),
           ),
           AppFeatureItem(
             title: "حلقات الصدقة الجارية",
@@ -263,6 +278,19 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
         name: "الأدوات والخدمات التفاعلية 🧭",
         icon: Icons.explore_rounded,
         features: [
+          AppFeatureItem(
+            title: "مرئيات دعوية",
+            description: "مقاطع وخواطر دعوية مختارة بروابطها الرسمية ومشاهدة مباشرة",
+            icon: Icons.ondemand_video_rounded,
+            color: const Color(0xFFD97706),
+            badge: "جديد",
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const IslamicVideosScreen(),
+              ),
+            ),
+          ),
           AppFeatureItem(
             title: "المساجد القريبة",
             description: "خريطة تفاعلية لاكتشاف أقرب المساجد من موقعك والاتجاهات إليها",

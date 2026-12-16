@@ -1,7 +1,7 @@
 name: religious_tasks_app
 description: A religious daily tasks tracking application.
 publish_to: 'none'
-version: 6.0.0+63
+version: 7.0.0+64
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -88,16 +88,48 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/icon/app_icon_dark.jpg
-    - assets/icon/app_icon_light.jpg
-    - assets/images/athkar_icon_dark.jpg
-    - assets/images/athkar_icon_light.jpg
-    - assets/images/happiness_jar.jpg
-    - assets/images/happiness_jar_light.jpg
-    - assets/images/madinah_icon.png
-    - assets/images/makkah_icon.png
-    - assets/images/mushaf_left_page.png
-    - assets/images/mushaf_right_page.png
+    - assets/icon/app_icon_dark.webp
+    - assets/icon/app_icon_light.webp
+    - assets/images/athkar_icon_dark.webp
+    - assets/images/athkar_icon_light.webp
+    - assets/images/garden_icon_dark.webp
+    - assets/images/garden_icon_light.webp
+    - assets/images/happiness_jar.webp
+    - assets/images/happiness_jar_light.webp
+    - assets/images/garden/garden_bg_day.webp
+    - assets/images/garden/garden_bg_night.webp
+    - assets/images/garden/garden_bg_sunset.webp
+    - assets/images/garden/garden_biome_celestial.webp
+    - assets/images/garden/garden_biome_highland.webp
+    - assets/images/garden/garden_biome_oasis.webp
+    - assets/images/garden/sprites/sprite_floral_arch.webp
+    - assets/images/garden/sprites/sprite_golden_bridge.webp
+    - assets/images/garden/sprites/sprite_lantern_pillar.webp
+    - assets/images/garden/sprites/sprite_marble_fountain.webp
+    - assets/images/garden/sprites/sprite_palace_celestial.webp
+    - assets/images/garden/sprites/sprite_palace_grand.webp
+    - assets/images/garden/sprites/sprite_palace_imperial.webp
+    - assets/images/garden/sprites/sprite_palace_pavilion.webp
+    - assets/images/garden/sprites/sprite_palace_pearl.webp
+    - assets/images/garden/sprites/sprite_palm_golden.webp
+    - assets/images/garden/sprites/sprite_palm_lush.webp
+    - assets/images/garden/sprites/sprite_palm_royal.webp
+    - assets/images/garden/sprites/sprite_paradise_dove.webp
+    - assets/images/garden/sprites/sprite_river_stream.webp
+    - assets/images/garden/sprites/sprite_rose_bush.webp
+    - assets/images/garden/sprites/sprite_rose_crimson.webp
+    - assets/images/garden/sprites/sprite_rose_white.webp
+    - assets/images/garden/sprites/sprite_treasure_chest.webp
+    - assets/images/garden/sprites/sprite_treasure_jewels.webp
+    - assets/images/garden/sprites/sprite_treasure_urn.webp
+    - assets/images/garden/sprites/sprite_tree_flowering.webp
+    - assets/images/garden/sprites/sprite_tree_golden.webp
+    - assets/images/garden/sprites/sprite_tree_lush.webp
+    - assets/images/garden/sprites/sprite_waterfall_cascade.webp
+    - assets/images/madinah_icon.webp
+    - assets/images/makkah_icon.webp
+    - assets/images/mushaf_left_page.webp
+    - assets/images/mushaf_right_page.webp
     - assets/images/prayer_hero_asr.webp
     - assets/images/prayer_hero_asr_dark.webp
     - assets/images/prayer_hero_dark.webp
@@ -108,12 +140,12 @@ flutter:
     - assets/images/prayer_hero_light.webp
     - assets/images/prayer_hero_maghrib.webp
     - assets/images/prayer_hero_maghrib_light.webp
-    - assets/images/quran_icon_dark.jpg
-    - assets/images/quran_icon_light.jpg
-    - assets/images/seasonal_bg.jpg
-    - assets/images/tasbeeh_bg.jpg
-    - assets/images/worship_hero_dark.jpg
-    - assets/images/worship_hero_light.jpg
+    - assets/images/quran_icon_dark.webp
+    - assets/images/quran_icon_light.webp
+    - assets/images/seasonal_bg.webp
+    - assets/images/tasbeeh_bg.webp
+    - assets/images/worship_hero_dark.webp
+    - assets/images/worship_hero_light.webp
     - assets/data/quran.json
     - assets/data/quran_pages_mapping.json
 

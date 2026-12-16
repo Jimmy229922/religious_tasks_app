@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/garden/screens/garden_visit_screen.dart';
 
 import '../models/community_post.dart';
 import '../models/verification_badge.dart';
@@ -405,6 +406,49 @@ class CommunityPostCard extends StatelessWidget {
                 },
               ),
               const Spacer(),
+              if (post.status == CommunityPostStatus.approved &&
+                  !post.isMine &&
+                  post.authorId.isNotEmpty) ...[
+                InkWell(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => GardenVisitScreen(
+                          ownerUserId: post.authorId,
+                          initialDisplayName: post.authorName,
+                        ),
+                      ),
+                    );
+                  },
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: isPinned
+                        ? const EdgeInsets.symmetric(horizontal: 8, vertical: 4)
+                        : const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: isDark ? 0.16 : 0.1),
+                      borderRadius: BorderRadius.circular(isPinned ? 11 : 14),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Text(
+                      '🌴 بستانه',
+                      style: GoogleFonts.cairo(
+                        fontSize: isPinned ? 10 : 11,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? _goldLight : accent,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
               if (post.status == CommunityPostStatus.approved)
                 InkWell(
                   onTap: () {

@@ -19,6 +19,7 @@ import 'package:religious_tasks_app/core/widgets/full_adhan_overlay_dialog.dart'
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/providers/athkar_view_model.dart';
 import 'package:religious_tasks_app/features/athkar/screens/full_athkar_audio_screen.dart';
+import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
 import 'package:religious_tasks_app/features/community/services/referral_verification_service.dart';
 import 'package:religious_tasks_app/features/community/widgets/verification_referral_card.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
@@ -1631,6 +1632,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             );
           }
+          if (mounted) {
+            await ensureCommunityDisplayNameIfMissing(context, forceRefresh: true);
+          }
           return;
         }
       }
@@ -1648,6 +1652,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       );
+      await ensureCommunityDisplayNameIfMissing(context, forceRefresh: true);
     } finally {
       if (mounted) {
         setState(() => _isCloudBusy = false);
@@ -5195,8 +5200,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: ClipOval(
                   child: Image.asset(
                     isDark
-                        ? 'assets/icon/app_icon_dark.jpg'
-                        : 'assets/icon/app_icon_light.jpg',
+                        ? 'assets/icon/app_icon_dark.webp'
+                        : 'assets/icon/app_icon_light.webp',
                     fit: BoxFit.cover,
                     cacheWidth: 160,
                     cacheHeight: 160,

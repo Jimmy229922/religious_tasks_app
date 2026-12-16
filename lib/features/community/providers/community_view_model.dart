@@ -536,8 +536,8 @@ class CommunityViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> toggleLike(CommunityPost post) async {
-    if (_likingPostIds.contains(post.id)) return;
+  Future<bool> toggleLike(CommunityPost post) async {
+    if (_likingPostIds.contains(post.id)) return false;
     _likingPostIds.add(post.id);
 
     final oldLiked = post.isLikedByMe;
@@ -559,6 +559,16 @@ class CommunityViewModel extends ChangeNotifier {
           likesCount: server.likesCount,
         ),
       );
+      if (server.liked) {
+        unawaited(
+          ReferralVerificationService.instance.fetchMyProfile().then((_) {
+            if (server.challengeJustGranted && !_isDisposed) {
+              unawaited(loadFeed());
+            }
+          }),
+        );
+      }
+      return server.challengeJustGranted;
     } catch (e) {
       _replaceFeedPost(
         post.copyWith(isLikedByMe: oldLiked, likesCount: oldCount),

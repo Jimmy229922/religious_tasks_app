@@ -357,12 +357,26 @@ class _VerificationReferralCardState extends State<VerificationReferralCard> {
     );
 
     final statusTitle = switch (status) {
+      AccountBadgeStatus.gold => 'حسابك موثّق بالعلامة الذهبية',
       AccountBadgeStatus.blue => 'حسابك موثّق بالعلامة الزرقاء',
       AccountBadgeStatus.gray => 'توثيق سابق (العلامة الرصاصي)',
       AccountBadgeStatus.none => 'التوثيق الرسمي لحسابك',
     };
 
     final statusSubtitle = switch (status) {
+      AccountBadgeStatus.gold => () {
+          final gExp = profile.goldExpiresAt;
+          if (gExp == null || !gExp.isAfter(DateTime.now())) {
+            return 'العلامة الذهبية الدائمة مفعّلة لحسابك وتظهر للجميع';
+          }
+          final diff = gExp.difference(DateTime.now());
+          if (diff.inHours < 24) {
+            final hrs = diff.inHours < 1 ? 1 : (diff.inMinutes / 60).ceil();
+            final hrsAr = QuranTextFormatter.toArabicDigits(hrs.toString());
+            return 'العلامة الذهبية ظاهرة للجميع • متبقي $hrsAr ساعة';
+          }
+          return 'العلامة الذهبية ظاهرة للجميع • متبقي $daysRemAr يوماً';
+        }(),
       AccountBadgeStatus.blue => profile.badgeExpiresAt != null &&
               profile.daysRemaining > 0
           ? 'العلامة الزرقاء ظاهرة للجميع • متبقي $daysRemAr يوماً على التجديد'
@@ -374,6 +388,9 @@ class _VerificationReferralCardState extends State<VerificationReferralCard> {
     };
 
     final headerColors = switch (status) {
+      AccountBadgeStatus.gold => isDark
+          ? const [Color(0xFF3A2807), Color(0xFF1E1403)]
+          : const [Color(0xFFB45309), Color(0xFF78350F)],
       AccountBadgeStatus.blue => isDark
           ? const [Color(0xFF0C2A3E), Color(0xFF081B29)]
           : const [Color(0xFF0369A1), Color(0xFF0C4A6E)],
@@ -413,11 +430,12 @@ class _VerificationReferralCardState extends State<VerificationReferralCard> {
                     ),
                     child: Icon(
                       Icons.verified_rounded,
-                      color: status == AccountBadgeStatus.blue
-                          ? const Color(0xFF60A5FA)
-                          : (status == AccountBadgeStatus.gray
-                              ? const Color(0xFFCBD5E1)
-                              : _goldLight),
+                      color: switch (status) {
+                        AccountBadgeStatus.gold => const Color(0xFFFBBF24),
+                        AccountBadgeStatus.blue => const Color(0xFF60A5FA),
+                        AccountBadgeStatus.gray => const Color(0xFFCBD5E1),
+                        AccountBadgeStatus.none => _goldLight,
+                      },
                       size: 24,
                     ),
                   ),
@@ -509,9 +527,11 @@ class _VerificationReferralCardState extends State<VerificationReferralCard> {
                   minHeight: 7,
                   backgroundColor: Colors.white.withValues(alpha: 0.16),
                   valueColor: AlwaysStoppedAnimation<Color>(
-                    status == AccountBadgeStatus.blue
-                        ? const Color(0xFF60A5FA)
-                        : _gold,
+                    status == AccountBadgeStatus.gold
+                        ? const Color(0xFFFBBF24)
+                        : (status == AccountBadgeStatus.blue
+                            ? const Color(0xFF60A5FA)
+                            : _gold),
                   ),
                 ),
               ),

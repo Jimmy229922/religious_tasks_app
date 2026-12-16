@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:intl/intl.dart' as intl;
+import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
 
 class BackupService {
   static const String _backupHeader = 'RELIGIOUS_APP_BACKUP_V1';
@@ -118,6 +119,8 @@ class BackupService {
     'dhikr_cycle_start_time',
     'salawat_cycle_start_time',
     'moazzen_setup_banner_dismissed',
+    'dhikr_garden_mood_override_v1',
+    'dhikr_garden_realm_baselines_v1',
   };
 
   static const Set<String> _allowedBackupKeyPrefixes = {
@@ -167,6 +170,7 @@ class BackupService {
   static Future<void> unlinkGoogleAccount() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_googleAccountKey);
+    await DhikrGardenService.instance.clearLocalGarden();
     try {
       if (await _googleSignIn.isSignedIn()) {
         await _googleSignIn.signOut();
@@ -218,6 +222,7 @@ class BackupService {
       // row whose email matches the verified Google identity on the server.
       await Supabase.instance.client.rpc('claim_legacy_app_backup');
       await saveGoogleAccount(user.email!);
+      await DhikrGardenService.instance.handleSessionChanged(user.id);
       return user.email;
     } catch (e) {
       debugPrint('Google/Supabase authentication failed: $e');
@@ -336,6 +341,7 @@ class BackupService {
       final ownerId = _authenticatedOwnerId(googleEmail);
       if (ownerId == null) return false;
 
+      await DhikrGardenService.instance.syncWithCloud();
       final jsonStr = await exportBackupData();
 
       final supabase = Supabase.instance.client;
@@ -407,7 +413,13 @@ class BackupService {
       final metadata = await getCloudBackupMetadata(googleEmail);
 
       if (metadata != null && metadata['jsonStr'] != null) {
-        return await restoreBackupData(metadata['jsonStr'].toString());
+        final ok = await restoreBackupData(metadata['jsonStr'].toString());
+        if (ok) {
+          await DhikrGardenService.instance.handleSessionChanged(
+            _authenticatedOwnerId(googleEmail),
+          );
+        }
+        return ok;
       }
       return false;
     } catch (e) {

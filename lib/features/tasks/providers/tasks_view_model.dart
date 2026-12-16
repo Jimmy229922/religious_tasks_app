@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/constants/strings.dart';
+import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
 import '../models/task_item.dart';
 import 'package:religious_tasks_app/core/services/location_service.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
@@ -1269,7 +1270,13 @@ class TasksViewModel extends ChangeNotifier {
       if (completionValue) {
         if (_tasks[index].name == kAthkarMorning) _updateStreak('morning');
         if (_tasks[index].name == kAthkarEvening) _updateStreak('evening');
-        if (_tasks[index].name == kAthkarSleep) _updateStreak('sleep');
+        if (_tasks[index].name == kAthkarSleep) {
+          _updateStreak('sleep');
+          DhikrGardenService.instance.recordNightWorshipCompleted();
+        }
+        if (_tasks[index].name == kPrayerQiyam) {
+          DhikrGardenService.instance.recordNightWorshipCompleted();
+        }
       }
     } else {
       _tasks[index].isCompleted = !_tasks[index].isCompleted;
@@ -1283,7 +1290,13 @@ class TasksViewModel extends ChangeNotifier {
       if (_tasks[index].isCompleted) {
         if (_tasks[index].name == kAthkarMorning) _updateStreak('morning');
         if (_tasks[index].name == kAthkarEvening) _updateStreak('evening');
-        if (_tasks[index].name == kAthkarSleep) _updateStreak('sleep');
+        if (_tasks[index].name == kAthkarSleep) {
+          _updateStreak('sleep');
+          DhikrGardenService.instance.recordNightWorshipCompleted();
+        }
+        if (_tasks[index].name == kPrayerQiyam) {
+          DhikrGardenService.instance.recordNightWorshipCompleted();
+        }
       }
     }
     _saveTasks();

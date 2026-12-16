@@ -16,8 +16,8 @@ class MushafPageSideIndicator extends StatefulWidget {
     this.pageIndexOffset = 1,
   });
 
-  static const String rightPageAsset = 'assets/images/mushaf_right_page.png';
-  static const String leftPageAsset = 'assets/images/mushaf_left_page.png';
+  static const String rightPageAsset = 'assets/images/mushaf_right_page.webp';
+  static const String leftPageAsset = 'assets/images/mushaf_left_page.webp';
 
   static String assetForPage(int page) =>
       page.isOdd ? rightPageAsset : leftPageAsset;

@@ -198,8 +198,8 @@ class _SplashScreenState extends State<SplashScreen> {
                               child: ClipOval(
                                 child: Image.asset(
                                   isDark
-                                      ? 'assets/icon/app_icon_dark.jpg'
-                                      : 'assets/icon/app_icon_light.jpg',
+                                      ? 'assets/icon/app_icon_dark.webp'
+                                      : 'assets/icon/app_icon_light.webp',
                                   fit: BoxFit.cover,
                                   cacheWidth: 456,
                                   cacheHeight: 456,

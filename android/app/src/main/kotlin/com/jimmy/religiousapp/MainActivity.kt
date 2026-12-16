@@ -8,6 +8,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -32,6 +34,8 @@ class MainActivity : AudioServiceActivity() {
     private var assetPackChannel: MethodChannel? = null
     private var pendingWidgetTarget: String? = null
     private var communityChimePlayer: MediaPlayer? = null
+    private var gardenAmbientTrack: AudioTrack? = null
+    private var gardenFadeRunnable: Runnable? = null
     private val assetExecutor = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -496,6 +500,10 @@ class MainActivity : AudioServiceActivity() {
                         }
                         result.success(null)
                     }
+                    "setGardenAmbientSound" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        result.success(setGardenAmbientSound(enabled))
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -551,6 +559,116 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun stopGardenAmbientTrack() {
+        gardenFadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        gardenFadeRunnable = null
+        gardenAmbientTrack?.let { track ->
+            try {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.pause()
+                    track.flush()
+                }
+                track.release()
+            } catch (_: Exception) {}
+        }
+        gardenAmbientTrack = null
+    }
+
+    private fun setGardenAmbientSound(enabled: Boolean): Boolean {
+        stopGardenAmbientTrack()
+        if (!enabled) {
+            return true
+        }
+        return try {
+            val wavBytes = resources.openRawResource(R.raw.garden_ambient).use { it.readBytes() }
+            if (wavBytes.size <= 44) return false
+
+            var offset = 12
+            var sampleRate = 24000
+            var dataOffset = 44
+            var dataSize = wavBytes.size - 44
+
+            while (offset + 8 <= wavBytes.size) {
+                val id = String(wavBytes, offset, 4, Charsets.US_ASCII)
+                val chunkSize = (wavBytes[offset + 4].toInt() and 0xFF) or
+                    ((wavBytes[offset + 5].toInt() and 0xFF) shl 8) or
+                    ((wavBytes[offset + 6].toInt() and 0xFF) shl 16) or
+                    ((wavBytes[offset + 7].toInt() and 0xFF) shl 24)
+                val payloadStart = offset + 8
+                if (id == "fmt " && payloadStart + 8 <= wavBytes.size) {
+                    sampleRate = (wavBytes[payloadStart + 4].toInt() and 0xFF) or
+                        ((wavBytes[payloadStart + 5].toInt() and 0xFF) shl 8) or
+                        ((wavBytes[payloadStart + 6].toInt() and 0xFF) shl 16) or
+                        ((wavBytes[payloadStart + 7].toInt() and 0xFF) shl 24)
+                } else if (id == "data") {
+                    dataOffset = payloadStart
+                    dataSize = minOf(chunkSize, wavBytes.size - payloadStart)
+                    break
+                }
+                offset = payloadStart + chunkSize + (chunkSize and 1)
+            }
+
+            if (dataSize <= 0 || (dataSize % 2) != 0) {
+                dataSize = dataSize - (dataSize % 2)
+            }
+            if (dataSize <= 0) return false
+
+            val pcmBytes = wavBytes.copyOfRange(dataOffset, dataOffset + dataSize)
+            val frameCount = pcmBytes.size / 2
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setSampleRate(sampleRate)
+                .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setAudioFormat(format)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(pcmBytes.size)
+                .build()
+
+            val written = track.write(pcmBytes, 0, pcmBytes.size)
+            if (written <= 0) {
+                track.release()
+                return false
+            }
+            track.setLoopPoints(0, frameCount, -1)
+            track.setVolume(0.0f)
+            track.play()
+            gardenAmbientTrack = track
+
+            var step = 0
+            val totalSteps = 10
+            val targetVol = 0.45f
+            val fadeTask = object : Runnable {
+                override fun run() {
+                    val active = gardenAmbientTrack ?: return
+                    if (active !== track) return
+                    step++
+                    val vol = (targetVol * step) / totalSteps
+                    try {
+                        active.setVolume(vol)
+                    } catch (_: Exception) {
+                        return
+                    }
+                    if (step < totalSteps) {
+                        mainHandler.postDelayed(this, 50)
+                    }
+                }
+            }
+            gardenFadeRunnable = fadeTask
+            mainHandler.postDelayed(fadeTask, 30)
+            true
+        } catch (_: Exception) {
+            stopGardenAmbientTrack()
+            false
+        }
+    }
+
     private fun isBackgroundAudioRunning(): Boolean {
         if (AdhanPlaybackService.isAdhanActive || AdhanPlaybackService.isSalawatActive) {
             return true
@@ -583,6 +701,7 @@ class MainActivity : AudioServiceActivity() {
             } catch (_: Exception) {}
         }
         communityChimePlayer = null
+        stopGardenAmbientTrack()
         assetExecutor.shutdown()
         super.onDestroy()
         if (shouldCleanEngine) {

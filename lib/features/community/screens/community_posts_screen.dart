@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/shared/widgets/app_refresh_indicator.dart';
 
 import '../models/community_post.dart';
 import '../models/verification_badge.dart';
@@ -24,12 +25,63 @@ class CommunityPostsScreen extends StatefulWidget {
   State<CommunityPostsScreen> createState() => _CommunityPostsScreenState();
 }
 
+bool _isCommunityDisplayNamePromptOpen = false;
+
+Future<void> ensureCommunityDisplayNameIfMissing(
+  BuildContext context, {
+  bool forceRefresh = false,
+}) async {
+  if (!context.mounted || _isCommunityDisplayNamePromptOpen) return;
+  late final CommunityViewModel vm;
+  try {
+    vm = Provider.of<CommunityViewModel>(context, listen: false);
+  } catch (_) {
+    return;
+  }
+  if (!vm.isAuthenticated) return;
+  if (forceRefresh || vm.quota == null) {
+    await vm.loadMySpace();
+    if (!context.mounted) return;
+  }
+  final quota = vm.quota;
+  if (quota == null || quota.hasDisplayName) return;
+
+  _isCommunityDisplayNamePromptOpen = true;
+  try {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _EditDisplayNameDialog(
+        vm: vm,
+        initialName: vm.displayName ?? '',
+        mandatory: true,
+      ),
+    );
+    if (saved == true && context.mounted) {
+      _showCommunitySnack(
+        context,
+        'تم حفظ اسمك الظاهر في خواطر الخير بنجاح ✓',
+      );
+    }
+  } finally {
+    _isCommunityDisplayNamePromptOpen = false;
+  }
+}
+
 class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
   static const Color _gold = Color(0xFFD4AF37);
   static const Color _goldLight = Color(0xFFFDE68A);
 
+  final ScrollController _feedScrollController = ScrollController();
+
   int _selectedSegment = 0;
   bool _isManualRefreshing = false;
+
+  @override
+  void dispose() {
+    _feedScrollController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -55,33 +107,41 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
     final isLoading =
         _selectedSegment == 0 ? vm.isLoadingFeed : vm.isLoadingMyPosts;
 
-    final body = Column(
-      children: [
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: vm.refreshAll,
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _buildCompactTopCard(context, vm, isDark, accent),
-                        const SizedBox(height: 8),
-                        _buildSegmentSwitcher(isDark, accent, vm),
-                        if (_selectedSegment == 0) ...[
-                          const SizedBox(height: 8),
-                          _buildCategoryFilterBar(isDark, accent, vm),
-                        ],
-                      ],
-                    ),
-                  ),
+    final body = AppRefreshIndicator(
+      onRefresh: vm.refreshAll,
+      child: CustomScrollView(
+        controller: _feedScrollController,
+        physics: kAppPullToRefreshPhysics,
+        slivers: [
+          SliverFloatingHeader(
+            snapMode: FloatingHeaderSnapMode.overlay,
+            animationStyle: const AnimationStyle(
+              duration: Duration(milliseconds: 220),
+              reverseDuration: Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              reverseCurve: Curves.easeOutCubic,
+            ),
+            child: ColoredBox(
+              color: context.appScaffoldBg,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildCompactTopCard(context, vm, isDark, accent),
+                    const SizedBox(height: 8),
+                    _buildSegmentSwitcher(isDark, accent, vm),
+                    if (_selectedSegment == 0) ...[
+                      const SizedBox(height: 8),
+                      _buildCategoryFilterBar(isDark, accent, vm),
+                      _buildLikesChallengeBanner(isDark, accent, vm),
+                    ],
+                  ],
                 ),
+              ),
+            ),
+          ),
                 if (isLoading && posts.isEmpty)
                   const SliverFillRemaining(
                     hasScrollBody: false,
@@ -138,7 +198,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                   )
                 else
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 92),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 92),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {
@@ -165,11 +225,8 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                       ),
                     ),
                   ),
-              ],
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
 
     final scaffold = Scaffold(
@@ -574,6 +631,10 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                 if (_selectedSegment == idx) return;
                 HapticFeedback.selectionClick();
                 setState(() => _selectedSegment = idx);
+                if (_feedScrollController.hasClients &&
+                    _feedScrollController.offset > 0) {
+                  _feedScrollController.jumpTo(0);
+                }
                 if (idx == 1 && vm.isAuthenticated) {
                   vm.loadMySpace();
                 }
@@ -692,6 +753,10 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
           return GestureDetector(
             onTap: () {
               HapticFeedback.selectionClick();
+              if (_feedScrollController.hasClients &&
+                  _feedScrollController.offset > 0) {
+                _feedScrollController.jumpTo(0);
+              }
               vm.setSelectedCategory(category);
             },
             child: AnimatedContainer(
@@ -839,6 +904,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
       return;
     }
     _showSnack('تم ربط الحساب بنجاح ($email) ✓');
+    await ensureCommunityDisplayNameIfMissing(context, forceRefresh: true);
   }
 
   Future<void> _handleToggleLike(
@@ -855,7 +921,56 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
       return;
     }
     try {
-      await vm.toggleLike(post);
+      final granted = await vm.toggleLike(post);
+      if (granted && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+              title: Row(
+                children: [
+                  const Icon(
+                    Icons.verified_rounded,
+                    color: Color(0xFF1D9BF0),
+                    size: 28,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'مبارك التوثيق الأزرق ٧ أيام! 🎉',
+                      style: GoogleFonts.cairo(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: Text(
+                'أتممت ١٠ تفاعلات (آمين / أعجبني) على خواطر إخوتك! تم تفعيل علامة التوثيق الزرقاء لحسابك لمدة ٧ أيام هديةً لك وتظهر الآن بجانب اسمك.',
+                style: GoogleFonts.cairo(fontSize: 13.5, height: 1.65),
+              ),
+              actions: [
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: context.primaryColor,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: Text(
+                    'الحمد لله 🤍',
+                    style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
     } on CommunityException catch (e) {
       if (mounted) _showSnack(e.message, isError: true);
     } catch (_) {
@@ -871,6 +986,137 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
       context,
       vm,
       actionTitle: actionTitle,
+    );
+  }
+
+  Widget _buildLikesChallengeBanner(
+    bool isDark,
+    Color accent,
+    CommunityViewModel vm,
+  ) {
+    return ValueListenableBuilder<ReferralProfileStatus?>(
+      valueListenable: ReferralVerificationService.instance.profileNotifier,
+      builder: (context, profile, _) {
+        if (vm.isAuthenticated &&
+            (profile == null ||
+                profile.likesChallengeClaimed ||
+                profile.badgeStatus == AccountBadgeStatus.gold)) {
+          return const SizedBox.shrink();
+        }
+
+        final done = profile?.likesChallengeCount ?? 0;
+        final target = profile?.likesChallengeTarget ?? 10;
+        final remaining = profile?.likesChallengeRemaining ?? 10;
+        final ratio = profile?.likesChallengeRatio ?? 0.0;
+        final doneAr = QuranTextFormatter.toArabicDigits(done.toString());
+        final targetAr = QuranTextFormatter.toArabicDigits(target.toString());
+        final remainingAr =
+            QuranTextFormatter.toArabicDigits(remaining.toString());
+
+        return Container(
+          margin: const EdgeInsets.only(top: 8),
+          padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+          decoration: BoxDecoration(
+            color: isDark
+                ? const Color(0xFF0E2922)
+                : const Color(0xFFECFDF5),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: _gold.withValues(alpha: isDark ? 0.5 : 0.45),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.verified_rounded,
+                    size: 18,
+                    color: Color(0xFF1D9BF0),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      vm.isAuthenticated
+                          ? 'تحدي التفاعل: اضغط «آمين» أو «أعجبني» على ١٠ خواطر لنيل التوثيق الأزرق ٧ أيام 🎁'
+                          : 'تفاعل بـ ١٠ (آمين / أعجبني) واحصل على التوثيق الأزرق ٧ أيام مجاناً 🎁',
+                      style: GoogleFonts.cairo(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        height: 1.4,
+                        color: isDark ? _goldLight : const Color(0xFF064E3B),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 7),
+              if (!vm.isAuthenticated)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed:
+                        vm.isLinkingAccount ? null : () => _handleLinkGoogle(vm),
+                    icon: const Icon(Icons.login_rounded, size: 15),
+                    label: Text(
+                      'ربط Google للبدء الآن',
+                      style: GoogleFonts.cairo(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                )
+              else ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: ratio,
+                    minHeight: 6,
+                    backgroundColor: isDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : Colors.black.withValues(alpha: 0.08),
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      Color(0xFF1D9BF0),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'أنجزت $doneAr من $targetAr',
+                      style: GoogleFonts.cairo(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? Colors.white70 : const Color(0xFF047857),
+                      ),
+                    ),
+                    Text(
+                      'متبقي $remainingAr تفاعلات',
+                      style: GoogleFonts.cairo(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? _goldLight : const Color(0xFF92400E),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1111,6 +1357,10 @@ Future<void> _showCommunityAuthDialog(
                 _showCommunitySnack(
                   context,
                   'تم ربط الحساب بنجاح ($email) ✓',
+                );
+                await ensureCommunityDisplayNameIfMissing(
+                  context,
+                  forceRefresh: true,
                 );
               }
             },
@@ -1522,10 +1772,12 @@ class _ComposePostSheetState extends State<_ComposePostSheet> {
 class _EditDisplayNameDialog extends StatefulWidget {
   final CommunityViewModel vm;
   final String initialName;
+  final bool mandatory;
 
   const _EditDisplayNameDialog({
     required this.vm,
     required this.initialName,
+    this.mandatory = false,
   });
 
   @override
@@ -1584,7 +1836,7 @@ class _EditDisplayNameDialogState extends State<_EditDisplayNameDialog> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Directionality(
+    final dialog = Directionality(
       textDirection: TextDirection.rtl,
       child: AlertDialog(
         backgroundColor: isDark ? const Color(0xFF131D2B) : Colors.white,
@@ -1592,30 +1844,55 @@ class _EditDisplayNameDialogState extends State<_EditDisplayNameDialog> {
           borderRadius: BorderRadius.circular(20),
         ),
         title: Text(
-          'تعديل الاسم الظاهر للآخرين',
+          widget.mandatory
+              ? 'اختر اسمك الظاهر في خواطر الخير'
+              : 'تعديل الاسم الظاهر للآخرين',
           style: GoogleFonts.cairo(
             fontWeight: FontWeight.bold,
             fontSize: 16,
           ),
         ),
         content: SingleChildScrollView(
-          child: TextField(
-            controller: _controller,
-            maxLength: 35,
-            style: GoogleFonts.cairo(fontSize: 14),
-            decoration: InputDecoration(
-              hintText: 'اكتب الاسم الذي تحب ظهوره',
-              helperText: 'إيميلك يظل مخفياً عن الجميع دائماً',
-              helperStyle: GoogleFonts.cairo(fontSize: 11),
-              errorText: _error,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.mandatory) ...[
+                Text(
+                  'لإكمال ربط حسابك، اكتب الاسم الذي تحب ظهوره للمستخدمين عند المشاركة أو التفاعل في خواطر الخير:',
+                  style: GoogleFonts.cairo(
+                    fontSize: 12.5,
+                    height: 1.5,
+                    color: isDark ? Colors.white70 : const Color(0xFF334155),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              TextField(
+                controller: _controller,
+                autofocus: widget.mandatory,
+                maxLength: 35,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) {
+                  if (!_saving) _save();
+                },
+                style: GoogleFonts.cairo(fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'اكتب الاسم الذي تحب ظهوره',
+                  helperText: 'إيميلك يظل مخفياً عن الجميع دائماً',
+                  helperStyle: GoogleFonts.cairo(fontSize: 11),
+                  errorText: _error,
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context, false),
-            child: Text('إلغاء', style: GoogleFonts.cairo()),
-          ),
+          if (!widget.mandatory)
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.pop(context, false),
+              child: Text('إلغاء', style: GoogleFonts.cairo()),
+            ),
           ElevatedButton(
             onPressed: _saving ? null : _save,
             style: ElevatedButton.styleFrom(
@@ -1623,12 +1900,22 @@ class _EditDisplayNameDialogState extends State<_EditDisplayNameDialog> {
               foregroundColor: Colors.white,
             ),
             child: Text(
-              _saving ? 'جاري الحفظ...' : 'حفظ',
+              _saving
+                  ? 'جاري الحفظ...'
+                  : (widget.mandatory ? 'حفظ والمتابعة' : 'حفظ'),
               style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
             ),
           ),
         ],
       ),
     );
+
+    if (widget.mandatory) {
+      return PopScope(
+        canPop: false,
+        child: dialog,
+      );
+    }
+    return dialog;
   }
 }

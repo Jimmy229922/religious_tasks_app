@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/services/global_challenge_service.dart';
+import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
 
 class TasbeehViewModel extends ChangeNotifier {
   static const String _prefsKey = 'custom_tasbeeh_athkar';
@@ -21,7 +22,11 @@ class TasbeehViewModel extends ChangeNotifier {
   Timer? _syncTimer;
   StreamSubscription<Map<String, dynamic>>? _challengeSubscription;
   StreamSubscription<dynamic>? _authSubscription;
+  DateTime? _lastIncrementAt;
   bool _isDisposed = false;
+
+  Duration get currentCooldown =>
+      DhikrGardenService.cooldownForText(_selectedDhikr);
 
   final List<int> _milestones = [
     1000,
@@ -167,11 +172,18 @@ class TasbeehViewModel extends ChangeNotifier {
 
   void increment() {
     if (isChallengeCompleted) return;
+    final now = DateTime.now();
+    if (_lastIncrementAt != null &&
+        now.difference(_lastIncrementAt!) < currentCooldown) {
+      return;
+    }
+    _lastIncrementAt = now;
 
     _counter++;
     _totalCounter++;
     _localSessionCount++;
     HapticFeedback.lightImpact();
+    DhikrGardenService.instance.recordFromTasbeeh(_selectedDhikr);
     unawaited(
       StorageService.instance.prefs.setInt(_totalCountKey, _totalCounter),
     );

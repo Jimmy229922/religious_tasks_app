@@ -10,6 +10,7 @@ class TasbeehCounter extends StatefulWidget {
   final VoidCallback onIncrement;
   final bool isCompleted;
   final int cycleSize;
+  final Duration cooldownDuration;
 
   const TasbeehCounter({
     super.key,
@@ -17,6 +18,7 @@ class TasbeehCounter extends StatefulWidget {
     required this.onIncrement,
     this.isCompleted = false,
     this.cycleSize = 33,
+    this.cooldownDuration = const Duration(milliseconds: 1200),
   });
 
   @override
@@ -24,12 +26,14 @@ class TasbeehCounter extends StatefulWidget {
 }
 
 class _TasbeehCounterState extends State<TasbeehCounter>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const Color _gold = Color(0xFFD4AF37);
   static const Color _goldLight = Color(0xFFFDE68A);
 
   late final AnimationController _tapController;
+  late final AnimationController _cooldownController;
   late final Animation<double> _scaleAnimation;
+  bool _showSlowDownHint = false;
 
   @override
   void initState() {
@@ -38,20 +42,45 @@ class _TasbeehCounterState extends State<TasbeehCounter>
       vsync: this,
       duration: const Duration(milliseconds: 110),
     );
+    _cooldownController = AnimationController(
+      vsync: this,
+      duration: widget.cooldownDuration,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _showSlowDownHint = false);
+        }
+      });
     _scaleAnimation = Tween<double>(begin: 1.0, end: 0.94).animate(
       CurvedAnimation(parent: _tapController, curve: Curves.easeOutCubic),
     );
   }
 
   @override
+  void didUpdateWidget(covariant TasbeehCounter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cooldownDuration != widget.cooldownDuration) {
+      _cooldownController.duration = widget.cooldownDuration;
+    }
+  }
+
+  @override
   void dispose() {
     _tapController.dispose();
+    _cooldownController.dispose();
     super.dispose();
   }
 
   Future<void> _handleTap() async {
     if (widget.isCompleted) return;
+    if (_cooldownController.isAnimating) {
+      if (!_showSlowDownHint) {
+        setState(() => _showSlowDownHint = true);
+      }
+      return;
+    }
+    _showSlowDownHint = false;
     widget.onIncrement();
+    _cooldownController.forward(from: 0.0);
     try {
       await _tapController.forward();
       if (mounted) {
@@ -123,6 +152,24 @@ class _TasbeehCounterState extends State<TasbeehCounter>
                     isDark: isDark,
                   ),
                 ),
+              ),
+              AnimatedBuilder(
+                animation: _cooldownController,
+                builder: (context, _) {
+                  if (!_cooldownController.isAnimating) {
+                    return const SizedBox.shrink();
+                  }
+                  return SizedBox(
+                    width: 210,
+                    height: 210,
+                    child: CircularProgressIndicator(
+                      value: _cooldownController.value,
+                      strokeWidth: 4.5,
+                      backgroundColor: _gold.withValues(alpha: 0.14),
+                      valueColor: AlwaysStoppedAnimation<Color>(accent),
+                    ),
+                  );
+                },
               ),
               Container(
                 width: 194,
@@ -208,15 +255,23 @@ class _TasbeehCounterState extends State<TasbeehCounter>
                           color: isDark ? Colors.white54 : Colors.black45,
                         ),
                         const SizedBox(width: 4),
-                        Text(
-                          widget.isCompleted
-                              ? 'الهدف المليون'
-                              : 'اضغط للتسبيح',
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: isDark ? Colors.white60 : Colors.black54,
+                        Flexible(
+                          child: Text(
+                            widget.isCompleted
+                                ? 'الهدف المليون'
+                                : (_showSlowDownHint
+                                    ? 'تمهّل وانطق الذكر بقلبك 🤍'
+                                    : 'اضغط للتسبيح'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: _showSlowDownHint ? 10.5 : 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _showSlowDownHint
+                                  ? (isDark ? _goldLight : emerald)
+                                  : (isDark ? Colors.white60 : Colors.black54),
+                            ),
                           ),
                         ),
                       ],

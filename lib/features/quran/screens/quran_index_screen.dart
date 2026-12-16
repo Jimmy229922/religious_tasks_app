@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -6,7 +8,12 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
+import 'package:religious_tasks_app/features/quran/models/quran_reciter.dart';
+import 'package:religious_tasks_app/features/quran/screens/quran_audio_downloads_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_screen.dart';
+import 'package:religious_tasks_app/features/quran/services/quran_audio_service.dart';
+import 'package:religious_tasks_app/features/quran/services/quran_surah_download_service.dart';
+import 'package:religious_tasks_app/features/quran/widgets/quran_audio_mini_player.dart';
 
 class QuranIndexScreen extends StatefulWidget {
   final bool openLastReadOnStart;
@@ -43,10 +50,22 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
   void initState() {
     super.initState();
     QuranRepository.loadQuran();
+    unawaited(QuranSurahDownloadService.instance.ensureInitialized());
     _loadLastReadBookmark();
     if (widget.openLastReadOnStart) {
       _tryAutoOpenLastReadPage();
     }
+  }
+
+  void _openDownloadsScreen({int? focusSurahNumber}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => QuranAudioDownloadsScreen(
+          focusSurahNumber: focusSurahNumber,
+        ),
+      ),
+    );
   }
 
   void _tryAutoOpenLastReadPage() {
@@ -146,12 +165,14 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
             ),
           ),
           child: SafeArea(
-            child: Column(
+            child: Stack(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-                  child: _buildQuranDomeHeader(context, isDark, accent),
-                ),
+                Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                      child: _buildQuranDomeHeader(context, isDark, accent),
+                    ),
                 if (_savedPageBookmark != null ||
                     (_savedVersePage != null && _savedVerseNum != null))
                   Padding(
@@ -339,6 +360,8 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
                   ),
                 ),
 
+                _buildActiveDownloadMiniBanner(isDark, accent),
+
                 // Surah List
                 Expanded(
                   child: filteredSurahs.isEmpty
@@ -354,16 +377,52 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
                             ),
                           ),
                         )
-                      : ListView.builder(
-                          physics: const BouncingScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 6),
-                          itemCount: filteredSurahs.length,
-                          itemBuilder: (context, index) {
-                            final surah = filteredSurahs[index];
-                            return _buildSurahCard(context, surah, isDark, accent);
+                      : ValueListenableBuilder<String>(
+                          valueListenable: QuranSurahDownloadService
+                              .instance.selectedReciterIdNotifier,
+                          builder: (context, selectedReciterId, _) {
+                            return ValueListenableBuilder<
+                                Map<String, QuranSurahDownloadRecord>>(
+                              valueListenable: QuranSurahDownloadService
+                                  .instance.recordsNotifier,
+                              builder: (context, _, __) {
+                                final reciter =
+                                    QuranReciters.byId(selectedReciterId);
+                                return ListView.builder(
+                                  physics: const BouncingScrollPhysics(),
+                                  padding: const EdgeInsets.fromLTRB(
+                                      14, 6, 14, 90),
+                                  itemCount: filteredSurahs.length,
+                                  itemBuilder: (context, index) {
+                                    final surah = filteredSurahs[index];
+                                    final record = QuranSurahDownloadService
+                                        .instance
+                                        .recordFor(reciter.id, surah.number);
+                                    return _buildSurahCard(
+                                      context,
+                                      surah,
+                                      isDark,
+                                      accent,
+                                      reciter: reciter,
+                                      downloadRecord: record,
+                                    );
+                                  },
+                                );
+                              },
+                            );
                           },
                         ),
+                ),
+                  ],
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 10,
+                  child: QuranAudioMiniPlayer(
+                    isDark: isDark,
+                    accentColor: accent,
+                  ),
                 ),
               ],
             ),
@@ -570,7 +629,81 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 40),
+                ValueListenableBuilder<
+                    Map<String, QuranSurahDownloadRecord>>(
+                  valueListenable:
+                      QuranSurahDownloadService.instance.recordsNotifier,
+                  builder: (context, _, __) {
+                    final service = QuranSurahDownloadService.instance;
+                    final reciterId = service.selectedReciterIdNotifier.value;
+                    final downloadedCount =
+                        service.completedSurahsCountForReciter(reciterId);
+                    final isDownloading =
+                        service.activeRunningRecord != null;
+                    return InkWell(
+                      onTap: () => _openDownloadsScreen(),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.07)
+                                  : Colors.white.withValues(alpha: 0.9),
+                              border: Border.all(
+                                color: isDownloading
+                                    ? const Color(0xFF10B981)
+                                    : _gold.withValues(
+                                        alpha: isDark ? 0.45 : 0.6),
+                              ),
+                            ),
+                            child: Icon(
+                              isDownloading
+                                  ? Icons.downloading_rounded
+                                  : Icons.library_music_rounded,
+                              size: 20,
+                              color: isDownloading
+                                  ? const Color(0xFF10B981)
+                                  : (isDark ? _goldLight : accent),
+                            ),
+                          ),
+                          if (downloadedCount > 0)
+                            Positioned(
+                              top: -3,
+                              left: -3,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F766E),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: _goldLight,
+                                    width: 0.8,
+                                  ),
+                                ),
+                                child: Text(
+                                  QuranTextFormatter.toArabicDigits(
+                                    downloadedCount.toString(),
+                                  ),
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
@@ -625,12 +758,122 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
     );
   }
 
+  Widget _buildActiveDownloadMiniBanner(bool isDark, Color accent) {
+    return ValueListenableBuilder<Map<String, QuranSurahDownloadRecord>>(
+      valueListenable: QuranSurahDownloadService.instance.recordsNotifier,
+      builder: (context, _, __) {
+        final active = QuranSurahDownloadService.instance.activeOrPausedRecord;
+        if (active == null || active.isCompleted) {
+          return const SizedBox.shrink();
+        }
+        final surah = QuranData.surahs.firstWhere(
+          (s) => s.number == active.surahNumber,
+          orElse: () => QuranData.surahs.first,
+        );
+        final reciter = QuranReciters.byId(active.reciterId);
+        final arabicDone = QuranTextFormatter.toArabicDigits(
+          active.completedAyahs.toString(),
+        );
+        final arabicTotal = QuranTextFormatter.toArabicDigits(
+          active.totalAyahs.toString(),
+        );
+        final arabicPercent = QuranTextFormatter.toArabicDigits(
+          active.percent.toString(),
+        );
+        final isRunning = active.isActive;
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: InkWell(
+            onTap: () =>
+                _openDownloadsScreen(focusSurahNumber: active.surahNumber),
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF0E2923)
+                    : const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isRunning
+                      ? const Color(0xFF10B981).withValues(alpha: 0.7)
+                      : Colors.amber.withValues(alpha: 0.7),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        isRunning
+                            ? Icons.downloading_rounded
+                            : Icons.pause_circle_outline_rounded,
+                        size: 18,
+                        color: isRunning
+                            ? const Color(0xFF10B981)
+                            : Colors.amber.shade700,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${isRunning ? 'جاري تحميل' : 'متوقف:'} سورة ${surah.name} (${reciter.name})',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: isDark
+                                ? Colors.white
+                                : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$arabicDone/$arabicTotal • $arabicPercent٪',
+                        style: GoogleFonts.cairo(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? _goldLight : accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: active.progress,
+                      minHeight: 4,
+                      backgroundColor: isDark
+                          ? Colors.white.withValues(alpha: 0.1)
+                          : Colors.black.withValues(alpha: 0.08),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        isRunning
+                            ? const Color(0xFF10B981)
+                            : Colors.amber.shade700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildSurahCard(
     BuildContext context,
     SurahInfo surah,
     bool isDark,
-    Color accent,
-  ) {
+    Color accent, {
+    required QuranReciter reciter,
+    required QuranSurahDownloadRecord downloadRecord,
+  }) {
     final isCurrentSurah = _lastReadSurahNum == surah.number;
     final arabicNumber = QuranTextFormatter.toArabicDigits(surah.number.toString());
     final arabicAyahCount = QuranTextFormatter.toArabicDigits(surah.ayahCount.toString());
@@ -751,6 +994,14 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
                 ),
               ),
               const SizedBox(width: 8),
+              _buildSurahDownloadAction(
+                surah: surah,
+                reciter: reciter,
+                record: downloadRecord,
+                isDark: isDark,
+                accent: accent,
+              ),
+              const SizedBox(width: 8),
               _SurahRevelationBadge(
                 isMakki: surah.type == "مكية",
               ),
@@ -761,6 +1012,450 @@ class _QuranIndexScreenState extends State<QuranIndexScreen> {
                 color: _gold.withValues(alpha: isCurrentSurah ? 1.0 : 0.7),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showIndexReciterDownloadModal(
+    SurahInfo surah,
+    bool isDark,
+    Color accent,
+  ) async {
+    final service = QuranSurahDownloadService.instance;
+    await service.ensureInitialized();
+    if (!mounted) return;
+
+    final currentReciterId = service.selectedReciterIdNotifier.value;
+    final arabicAyahCount = QuranTextFormatter.toArabicDigits(
+      surah.ayahCount.toString(),
+    );
+
+    final picked = await showModalBottomSheet<QuranReciter>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor:
+          isDark ? const Color(0xFF0E1D1B) : const Color(0xFFFFFDF7),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: _gold.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: _gold.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: _gold.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.download_for_offline_rounded,
+                        color: isDark ? _goldLight : accent,
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'تحميل سورة ${surah.name}',
+                            style: GoogleFonts.cairo(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.bold,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF0F172A),
+                            ),
+                          ),
+                          Text(
+                            '$arabicAyahCount آية • اختر صوت القارئ لبدء التحميل',
+                            style: GoogleFonts.cairo(
+                              fontSize: 11.5,
+                              color: isDark
+                                  ? Colors.white60
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: Icon(
+                        Icons.close_rounded,
+                        color: isDark ? Colors.white60 : Colors.black54,
+                      ),
+                    ),
+                  ],
+                ),
+                Divider(
+                  color: _gold.withValues(alpha: 0.35),
+                  height: 18,
+                ),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: QuranReciters.all.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, index) {
+                      final reciter = QuranReciters.all[index];
+                      final isSelected = reciter.id == currentReciterId;
+                      final rec = service.recordFor(reciter.id, surah.number);
+                      final estimatedBytes =
+                          QuranSurahDownloadService.estimateSurahBytes(
+                        reciter: reciter,
+                        surahNumber: surah.number,
+                      );
+                      final sizeText = rec.isCompleted
+                          ? QuranSurahDownloadService.formatBytes(
+                              rec.downloadedBytes,
+                            )
+                          : '~${QuranSurahDownloadService.formatBytes(estimatedBytes)}';
+
+                      return Material(
+                        color: isSelected
+                            ? _gold.withValues(alpha: isDark ? 0.16 : 0.18)
+                            : (isDark
+                                ? const Color(0xFF132623)
+                                : const Color(0xFFF9F3E3)),
+                        borderRadius: BorderRadius.circular(16),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => Navigator.pop(ctx, reciter),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: rec.isCompleted
+                                    ? const Color(0xFF10B981)
+                                        .withValues(alpha: 0.65)
+                                    : (isSelected
+                                        ? _gold
+                                        : _gold.withValues(alpha: 0.3)),
+                                width: isSelected || rec.isCompleted ? 1.4 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  rec.isCompleted
+                                      ? Icons.check_circle_rounded
+                                      : Icons.record_voice_over_rounded,
+                                  color: rec.isCompleted
+                                      ? const Color(0xFF10B981)
+                                      : (isSelected
+                                          ? (isDark ? _goldLight : accent)
+                                          : (isDark
+                                              ? Colors.white60
+                                              : const Color(0xFF64748B))),
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        reciter.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.cairo(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: isDark
+                                              ? Colors.white
+                                              : const Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      Text(
+                                        reciter.subtitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.cairo(
+                                          fontSize: 11,
+                                          color: isDark
+                                              ? Colors.white60
+                                              : const Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                if (rec.isCompleted)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF10B981)
+                                          .withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      'تشغيل ✓ • $sizeText',
+                                      style: GoogleFonts.cairo(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: isDark
+                                            ? const Color(0xFF34D399)
+                                            : const Color(0xFF047857),
+                                      ),
+                                    ),
+                                  )
+                                else if (rec.canResume || rec.isActive)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          Colors.amber.withValues(alpha: 0.18),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      '${QuranTextFormatter.toArabicDigits(rec.percent.toString())}٪ • $sizeText',
+                                      style: GoogleFonts.cairo(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: isDark
+                                            ? Colors.amberAccent
+                                            : Colors.amber.shade900,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _gold.withValues(
+                                        alpha: isDark ? 0.14 : 0.18,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: _gold.withValues(alpha: 0.45),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          sizeText,
+                                          style: GoogleFonts.cairo(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: isDark
+                                                ? _goldLight
+                                                : const Color(0xFF78350F),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.download_rounded,
+                                          size: 15,
+                                          color: isDark ? _goldLight : accent,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (picked == null || !mounted) return;
+    service.selectReciter(picked);
+    if (!QuranAudioService.instance.currentState.isActive) {
+      unawaited(QuranAudioService.instance.setReciter(picked));
+    }
+
+    final pickedRecord = service.recordFor(picked.id, surah.number);
+    if (pickedRecord.isCompleted) {
+      unawaited(
+        QuranAudioService.instance.playSurah(
+          surahNumber: surah.number,
+          reciter: picked,
+        ),
+      );
+      return;
+    }
+
+    unawaited(
+      service.startOrResumeDownload(
+        reciter: picked,
+        surahNumber: surah.number,
+      ),
+    );
+    _openDownloadsScreen(focusSurahNumber: surah.number);
+  }
+
+  Widget _buildSurahDownloadAction({
+    required SurahInfo surah,
+    required QuranReciter reciter,
+    required QuranSurahDownloadRecord record,
+    required bool isDark,
+    required Color accent,
+  }) {
+    if (record.isCompleted) {
+      return Tooltip(
+        message: 'تشغيل السورة بدون نت (${reciter.name})',
+        child: InkWell(
+          onTap: () => QuranAudioService.instance.playSurah(
+            surahNumber: surah.number,
+            reciter: reciter,
+          ),
+          borderRadius: BorderRadius.circular(999),
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF10B981).withValues(alpha: 0.18),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: const Color(0xFF10B981).withValues(alpha: 0.75),
+              ),
+            ),
+            child: Icon(
+              Icons.play_arrow_rounded,
+              size: 18,
+              color: isDark
+                  ? const Color(0xFF34D399)
+                  : const Color(0xFF047857),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (record.isActive) {
+      final arabicPct = QuranTextFormatter.toArabicDigits(
+        record.percent.toString(),
+      );
+      return Tooltip(
+        message: 'جاري التحميل ($arabicPct٪) — اضغط لعرض شاشة التحميل',
+        child: InkWell(
+          onTap: () => _openDownloadsScreen(focusSurahNumber: surah.number),
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            width: 30,
+            height: 30,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CircularProgressIndicator(
+                  value: record.progress,
+                  strokeWidth: 2.3,
+                  color: const Color(0xFF10B981),
+                  backgroundColor: _gold.withValues(alpha: 0.2),
+                ),
+                Text(
+                  arabicPct,
+                  style: GoogleFonts.cairo(
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (record.canResume) {
+      return Tooltip(
+        message: 'استكمال التحميل من حيث توقف',
+        child: InkWell(
+          onTap: () {
+            unawaited(
+              QuranSurahDownloadService.instance.startOrResumeDownload(
+                reciter: reciter,
+                surahNumber: surah.number,
+              ),
+            );
+            _openDownloadsScreen(focusSurahNumber: surah.number);
+          },
+          borderRadius: BorderRadius.circular(999),
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.amber.withValues(alpha: 0.18),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.amber.shade700),
+            ),
+            child: Icon(
+              Icons.refresh_rounded,
+              size: 17,
+              color: isDark ? Colors.amberAccent : Colors.amber.shade800,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: 'تحميل السورة كاملة',
+      child: InkWell(
+        onTap: () => _showIndexReciterDownloadModal(surah, isDark, accent),
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: _gold.withValues(alpha: isDark ? 0.12 : 0.15),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: _gold.withValues(alpha: isDark ? 0.45 : 0.65),
+            ),
+          ),
+          child: Icon(
+            Icons.download_rounded,
+            size: 17,
+            color: isDark ? _goldLight : accent,
           ),
         ),
       ),
@@ -781,8 +1476,8 @@ class _SurahRevelationBadge extends StatelessWidget {
       message: isMakki ? "سورة مكية" : "سورة مدنية",
       child: Image.asset(
         isMakki
-            ? 'assets/images/makkah_icon.png'
-            : 'assets/images/madinah_icon.png',
+            ? 'assets/images/makkah_icon.webp'
+            : 'assets/images/madinah_icon.webp',
         width: 38,
         height: 38,
         cacheWidth: 96,

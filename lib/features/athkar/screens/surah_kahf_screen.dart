@@ -11,6 +11,7 @@ import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.d
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/shared/services/growth/in_app_review_service.dart';
 import 'package:religious_tasks_app/features/athkar/data/surah_kahf_data.dart';
+import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
 import 'package:religious_tasks_app/features/notifications_center/providers/notifications_center_view_model.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_repository.dart';
@@ -151,6 +152,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
       );
     } catch (_) {}
     InAppReviewService.instance.recordPositiveMoment();
+    DhikrGardenService.instance.recordSurahKahfCompleted();
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

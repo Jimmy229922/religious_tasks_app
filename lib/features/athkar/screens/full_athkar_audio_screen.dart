@@ -11,6 +11,7 @@ import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/data/athkar_data.dart';
 import 'package:religious_tasks_app/features/athkar/models/dhikr_item.dart';
 import 'package:religious_tasks_app/features/athkar/services/athkar_audio_service.dart';
+import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
 
 class FullAthkarAudioScreen extends StatefulWidget {
   final bool isMorning;
@@ -113,6 +114,9 @@ class _FullAthkarAudioScreenState extends State<FullAthkarAudioScreen>
     if (_playbackTriggered &&
         state.status == AthkarPlaybackStatus.idle &&
         !_finishedAll) {
+      DhikrGardenService.instance.recordMorningEveningCompleted(
+        isMorning: widget.isMorning,
+      );
       setState(() {
         _finishedAll = true;
       });

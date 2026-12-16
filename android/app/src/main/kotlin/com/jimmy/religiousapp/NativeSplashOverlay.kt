@@ -281,9 +281,9 @@ class NativeSplashOverlay(context: Context) : FrameLayout(context) {
                 }
             }
             val assetPath = if (isDarkTheme) {
-                "flutter_assets/assets/icon/app_icon_dark.jpg"
+                "flutter_assets/assets/icon/app_icon_dark.webp"
             } else {
-                "flutter_assets/assets/icon/app_icon_light.jpg"
+                "flutter_assets/assets/icon/app_icon_light.webp"
             }
             val bitmap = decodeSampledAssetBitmap(assetPath, dp(152))
             if (bitmap != null) {

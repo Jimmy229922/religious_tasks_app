@@ -112,9 +112,10 @@ class _CompletionGrowthActionsState extends State<CompletionGrowthActions> {
     return ValueListenableBuilder<ReferralProfileStatus?>(
       valueListenable: ReferralVerificationService.instance.profileNotifier,
       builder: (context, profile, _) {
-        final isAlreadyVerifiedBlue =
-            profile?.badgeStatus == AccountBadgeStatus.blue;
-        final showNudge = !_isDismissed && !isAlreadyVerifiedBlue;
+        final isAlreadyVerified =
+            profile?.badgeStatus == AccountBadgeStatus.blue ||
+            profile?.badgeStatus == AccountBadgeStatus.gold;
+        final showNudge = !_isDismissed && !isAlreadyVerified;
 
         if (!widget.showShareCardButton && !showNudge) {
           return const SizedBox.shrink();
