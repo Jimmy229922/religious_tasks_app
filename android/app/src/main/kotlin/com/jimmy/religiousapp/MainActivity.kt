@@ -7,8 +7,10 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.net.Uri
@@ -19,12 +21,14 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
@@ -38,22 +42,59 @@ class MainActivity : AudioServiceActivity() {
     private var gardenFadeRunnable: Runnable? = null
     private val assetExecutor = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var isActivityResumed: Boolean = false
 
     companion object {
         private const val REQUEST_CODE_PICK_ACCOUNT = 1009
         private const val AUDIO_SERVICE_ENGINE_ID = "audio_service_engine"
         @Volatile
         private var hasLiveUiEngine = false
+        @Volatile
+        private var activeUiActivityRef: WeakReference<MainActivity>? = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyCompatEdgeToEdge()
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        NativeCrashRecorder.install(applicationContext)
+        activeUiActivityRef = WeakReference(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.decorView.isForceDarkAllowed = false
         }
         extractWidgetTarget(intent)
         deliverPendingWidgetTarget()
+    }
+
+    private fun applyCompatEdgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT < 35) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = Color.TRANSPARENT
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = Color.TRANSPARENT
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isActivityResumed = true
+        activeUiActivityRef = WeakReference(this)
+    }
+
+    override fun onPause() {
+        isActivityResumed = false
+        super.onPause()
     }
 
     private fun deliverPendingWidgetTarget() {
@@ -189,16 +230,23 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun provideFlutterEngine(context: Context): FlutterEngine? {
+        val liveActivity = activeUiActivityRef?.get()
+        val otherLiveUi = liveActivity != null &&
+            liveActivity !== this &&
+            !liveActivity.isFinishing &&
+            !liveActivity.isDestroyed
         val cached = FlutterEngineCache.getInstance().get(AUDIO_SERVICE_ENGINE_ID)
         if (cached != null) {
             val engineHealthy = cached.dartExecutor.isExecutingDart
-            val keepCached = engineHealthy && (hasLiveUiEngine || isBackgroundAudioRunning())
+            val keepCached = !otherLiveUi && engineHealthy && (hasLiveUiEngine || isBackgroundAudioRunning())
             if (!keepCached) {
                 FlutterEngineCache.getInstance().remove(AUDIO_SERVICE_ENGINE_ID)
-                try {
-                    cached.destroy()
-                } catch (_: Exception) {}
-                hasLiveUiEngine = false
+                if (!otherLiveUi) {
+                    try {
+                        cached.destroy()
+                    } catch (_: Exception) {}
+                    hasLiveUiEngine = false
+                }
             }
         }
         return super.provideFlutterEngine(context)
@@ -279,6 +327,26 @@ class MainActivity : AudioServiceActivity() {
                         )
                         result.success(androidId ?: "")
                     }
+                    "getDeviceLabel" -> {
+                        val manufacturer = (Build.MANUFACTURER ?: "").trim()
+                        val model = (Build.MODEL ?: "").trim()
+                        val prettyManufacturer = if (manufacturer.isNotEmpty()) {
+                            manufacturer.replaceFirstChar { it.uppercase() }
+                        } else {
+                            ""
+                        }
+                        val label = if (prettyManufacturer.isNotEmpty() &&
+                            model.isNotEmpty() &&
+                            !model.lowercase().startsWith(manufacturer.lowercase())
+                        ) {
+                            "$prettyManufacturer $model"
+                        } else if (model.isNotEmpty()) {
+                            model
+                        } else {
+                            prettyManufacturer
+                        }
+                        result.success(label.trim())
+                    }
                     "consumeWidgetTasbeehDelta" -> {
                         val prefs = getSharedPreferences(WIDGET_STATE_PREFS, Context.MODE_PRIVATE)
                         val delta = prefs.safeInt(DhikrWidgetProvider.KEY_PENDING_TASBEEH, 0)
@@ -335,6 +403,64 @@ class MainActivity : AudioServiceActivity() {
                         NativeAdhanScheduler.cancel(this@MainActivity, requestCode)
                         result.success(null)
                     }
+                    "scheduleSalawatChain" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val intervalMinutes = call.argument<Number>("intervalMinutes")?.toInt() ?: 15
+                        val anchorMillis = call.argument<Number>("anchorMillis")?.toLong() ?: System.currentTimeMillis()
+                        val quietEnabled = call.argument<Boolean>("quietEnabled") ?: false
+                        val quietStartHour = call.argument<Number>("quietStartHour")?.toInt() ?: 23
+                        val quietStartMinute = call.argument<Number>("quietStartMinute")?.toInt() ?: 0
+                        val quietEndHour = call.argument<Number>("quietEndHour")?.toInt() ?: 5
+                        val quietEndMinute = call.argument<Number>("quietEndMinute")?.toInt() ?: 0
+                        val forceResetCycle = call.argument<Boolean>("forceResetCycle") ?: false
+
+                        NativeAdhanScheduler.scheduleSalawatChain(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            intervalMinutes = intervalMinutes,
+                            anchorMillis = anchorMillis,
+                            quietEnabled = quietEnabled,
+                            quietStartHour = quietStartHour,
+                            quietStartMinute = quietStartMinute,
+                            quietEndHour = quietEndHour,
+                            quietEndMinute = quietEndMinute,
+                            forceResetCycle = forceResetCycle
+                        )
+                        result.success(null)
+                    }
+                    "cancelSalawatChain" -> {
+                        NativeAdhanScheduler.cancelSalawatChain(this@MainActivity)
+                        result.success(null)
+                    }
+                    "scheduleFloatingDhikrChain" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val intervalMinutes = call.argument<Number>("intervalMinutes")?.toInt() ?: 15
+                        val anchorMillis = call.argument<Number>("anchorMillis")?.toLong() ?: System.currentTimeMillis()
+                        val quietEnabled = call.argument<Boolean>("quietEnabled") ?: false
+                        val quietStartHour = call.argument<Number>("quietStartHour")?.toInt() ?: 23
+                        val quietStartMinute = call.argument<Number>("quietStartMinute")?.toInt() ?: 0
+                        val quietEndHour = call.argument<Number>("quietEndHour")?.toInt() ?: 5
+                        val quietEndMinute = call.argument<Number>("quietEndMinute")?.toInt() ?: 0
+                        val forceResetCycle = call.argument<Boolean>("forceResetCycle") ?: false
+
+                        NativeAdhanScheduler.scheduleFloatingDhikrChain(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            intervalMinutes = intervalMinutes,
+                            anchorMillis = anchorMillis,
+                            quietEnabled = quietEnabled,
+                            quietStartHour = quietStartHour,
+                            quietStartMinute = quietStartMinute,
+                            quietEndHour = quietEndHour,
+                            quietEndMinute = quietEndMinute,
+                            forceResetCycle = forceResetCycle
+                        )
+                        result.success(null)
+                    }
+                    "cancelFloatingDhikrChain" -> {
+                        NativeAdhanScheduler.cancelFloatingDhikrChain(this@MainActivity)
+                        result.success(null)
+                    }
                     "stopPlayback" -> {
                         if (AdhanPlaybackService.isAdhanActive || AdhanPlaybackService.isSalawatActive) {
                             try {
@@ -364,6 +490,21 @@ class MainActivity : AudioServiceActivity() {
                         }
 
                         val isOreoOrHigher = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        val canStartFgs = !isOreoOrHigher ||
+                            isActivityResumed ||
+                            AdhanPlaybackService.isAdhanActive ||
+                            AdhanPlaybackService.isSalawatActive
+                        if (!canStartFgs && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            AdhanPlaybackService.postAlertNotification(
+                                context = this@MainActivity,
+                                prayerKey = prayerKey,
+                                prayerName = prayerName,
+                                playSound = true
+                            )
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+
                         val intent = Intent(this@MainActivity, AdhanPlaybackService::class.java).apply {
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_KEY, prayerKey)
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME, prayerName)
@@ -374,7 +515,7 @@ class MainActivity : AudioServiceActivity() {
 
                         try {
                             if (isOreoOrHigher) {
-                                this@MainActivity.startForegroundService(intent)
+                                ContextCompat.startForegroundService(this@MainActivity, intent)
                             } else {
                                 this@MainActivity.startService(intent)
                             }
@@ -390,6 +531,21 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "playSalawatNow" -> {
                         val isOreoOrHigher = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        val canStartFgs = !isOreoOrHigher ||
+                            isActivityResumed ||
+                            AdhanPlaybackService.isAdhanActive ||
+                            AdhanPlaybackService.isSalawatActive
+                        if (!canStartFgs && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            AdhanPlaybackService.postAlertNotification(
+                                context = this@MainActivity,
+                                prayerKey = "salawat",
+                                prayerName = "الصلاة على النبي",
+                                playSound = true
+                            )
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+
                         val intent = Intent(this@MainActivity, AdhanPlaybackService::class.java).apply {
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_KEY, "salawat")
                             putExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME, "الصلاة على النبي")
@@ -400,7 +556,7 @@ class MainActivity : AudioServiceActivity() {
 
                         try {
                             if (isOreoOrHigher) {
-                                this@MainActivity.startForegroundService(intent)
+                                ContextCompat.startForegroundService(this@MainActivity, intent)
                             } else {
                                 this@MainActivity.startService(intent)
                             }
@@ -475,6 +631,10 @@ class MainActivity : AudioServiceActivity() {
                         }
                         result.success(null)
                     }
+                    "cancelAllAthkarAutoAlarms" -> {
+                        NativeAdhanScheduler.cancelAllLegacyAthkarBubbles(this@MainActivity)
+                        result.success(null)
+                    }
                     "setLockScreenPresentation" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
                         setLockScreenPresentation(enabled)
@@ -503,6 +663,40 @@ class MainActivity : AudioServiceActivity() {
                     "setGardenAmbientSound" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
                         result.success(setGardenAmbientSound(enabled))
+                    }
+                    "hasOverlayPermission" -> {
+                        result.success(NativeOverlayController.canDrawOverlays(this@MainActivity))
+                    }
+                    "requestOverlayPermission" -> {
+                        NativeOverlayController.requestOverlayPermission(this@MainActivity)
+                        result.success(null)
+                    }
+                    "showNativeOverlay" -> {
+                        val mode = call.argument<String>("mode") ?: NativeOverlayController.MODE_DHIKR
+                        val text = call.argument<String>("text")
+                        val shown = when (mode) {
+                            NativeOverlayController.MODE_RADIO ->
+                                NativeOverlayController.showRadioOverlay(this@MainActivity)
+                            NativeOverlayController.MODE_MORNING,
+                            NativeOverlayController.MODE_EVENING,
+                            NativeOverlayController.MODE_SURAH_MULK ->
+                                NativeOverlayController.showAthkarBubble(this@MainActivity, mode)
+                            else ->
+                                NativeOverlayController.showDhikrOverlay(this@MainActivity, text)
+                        }
+                        result.success(shown)
+                    }
+                    "closeNativeOverlay" -> {
+                        val modeFilter = call.argument<String>("mode")
+                        NativeOverlayController.closeOverlay(this@MainActivity, modeFilter)
+                        result.success(null)
+                    }
+                    "isNativeOverlayActive" -> {
+                        val modeFilter = call.argument<String>("mode")
+                        result.success(NativeOverlayController.isActive(modeFilter))
+                    }
+                    "consumePendingNativeCrashes" -> {
+                        result.success(NativeCrashRecorder.consumePending(applicationContext))
                     }
                     else -> result.notImplemented()
                 }
@@ -693,6 +887,9 @@ class MainActivity : AudioServiceActivity() {
         val shouldCleanEngine = !changingConfig && !isBackgroundAudioRunning()
         if (!changingConfig) {
             hasLiveUiEngine = false
+            if (activeUiActivityRef?.get() === this) {
+                activeUiActivityRef = null
+            }
         }
         communityChimePlayer?.let { player ->
             try {

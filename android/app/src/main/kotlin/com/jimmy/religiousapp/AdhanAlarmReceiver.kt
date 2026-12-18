@@ -4,15 +4,33 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 
 class AdhanAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        requestWidgetUpdate(context, PrayerWidgetProvider::class.java)
         val prayerKey = intent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_KEY) ?: "fajr"
         val prayerName = intent.getStringExtra(AdhanPlaybackService.EXTRA_PRAYER_NAME) ?: "الصلاة"
         val soundType = intent.getIntExtra(AdhanPlaybackService.EXTRA_SOUND_TYPE, 0)
         val moazzenId = intent.getStringExtra(AdhanPlaybackService.EXTRA_MOAZZEN_ID) ?: "default"
+        val isSalawat = (soundType == 99 || prayerKey.lowercase() == "salawat")
+
+        if (isSalawat) {
+            val shouldPlayNow = NativeAdhanScheduler.onSalawatAlarmTriggered(context.applicationContext)
+            if (!shouldPlayNow) {
+                return
+            }
+            try {
+                val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val wakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "religiousapp:SalawatWake"
+                )
+                wakeLock?.acquire(12_000L)
+            } catch (_: Exception) {}
+        } else {
+            requestWidgetUpdate(context, PrayerWidgetProvider::class.java)
+        }
 
         // For silent prayer notifications, post directly without starting a background FGS
         if (soundType == 0) {

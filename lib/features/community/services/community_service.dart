@@ -32,6 +32,16 @@ class CommunityService {
   CommunityService._internal();
 
   RealtimeChannel? _postsChannel;
+  String? _likedStateUid;
+  final Set<String> _verifiedLikedPostIds = <String>{};
+  final Set<String> _unverifiedLikedPostIds = <String>{};
+
+  void _syncLikedUserScope(String? uid) {
+    if (_likedStateUid == uid) return;
+    _likedStateUid = uid;
+    _verifiedLikedPostIds.clear();
+    _unverifiedLikedPostIds.clear();
+  }
 
   SupabaseClient? get _client {
     try {
@@ -57,9 +67,10 @@ class CommunityService {
     if (client == null) return const [];
 
     final uid = client.auth.currentUser?.id;
+    _syncLikedUserScope(uid);
     final nowIso = DateTime.now().toUtc().toIso8601String();
 
-    final Future<dynamic> postsFuture = client
+    final rows = await client
         .from('community_posts')
         .select(
           'id, author_id, author_name, content, category, status, likes_count, is_pinned, pinned_at, created_at, approved_at, expires_at',
@@ -72,34 +83,14 @@ class CommunityService {
         .limit(100)
         .timeout(const Duration(seconds: 12));
 
-    final Future<Set<String>> likesFuture = uid == null
-        ? Future<Set<String>>.value(<String>{})
-        : _fetchMyLikedPostIds(client, uid);
-
-    final results = await Future.wait<dynamic>([postsFuture, likesFuture]);
-    final rows = results[0] as List<dynamic>;
-    final likedIds = results[1] as Set<String>;
-    final authorIds = rows
-        .whereType<Map>()
-        .map((row) => row['author_id']?.toString() ?? '')
-        .where((id) => id.isNotEmpty)
-        .toSet();
-    final authorBadges =
-        await ReferralVerificationService.instance.fetchAuthorBadges(authorIds);
-
-    final posts = rows
-        .whereType<Map>()
-        .map(
-          (row) => CommunityPost.fromMap(
-            Map<String, dynamic>.from(row),
-            currentUserId: uid,
-            likedPostIds: likedIds,
-            authorBadges: authorBadges,
-          ),
-        )
-        .where((post) => !post.isExpired)
-        .toList();
-    return sortApprovedFeed(posts);
+    final posts = await _buildHydratedPosts(
+      client,
+      uid,
+      rows as List<dynamic>,
+    );
+    return sortApprovedFeed(
+      posts.where((post) => !post.isExpired).toList(),
+    );
   }
 
   static List<CommunityPost> sortApprovedFeed(List<CommunityPost> posts) {
@@ -255,30 +246,100 @@ class CommunityService {
     }
   }
 
-  Future<Set<String>> _fetchMyLikedPostIds(
+  Future<List<CommunityPost>> _buildHydratedPosts(
+    SupabaseClient client,
+    String? uid,
+    List<dynamic> rows,
+  ) async {
+    _syncLikedUserScope(uid);
+    final postMaps = rows
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+    if (postMaps.isEmpty) return const [];
+
+    final postIds = postMaps
+        .map((row) => row['id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final authorIds = postMaps
+        .map((row) => row['author_id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty)
+        .toSet();
+
+    final likesFuture = uid == null
+        ? Future<Set<String>?>.value(<String>{})
+        : _fetchMyLikedPostIds(client, uid, postIds);
+    final badgesFuture =
+        ReferralVerificationService.instance.fetchAuthorBadges(authorIds);
+
+    final fetchedLikedIds = await likesFuture;
+    final authorBadges = await badgesFuture;
+    final effectiveLikedIds =
+        fetchedLikedIds ?? Set<String>.from(_verifiedLikedPostIds);
+
+    return postMaps
+        .map(
+          (row) => CommunityPost.fromMap(
+            row,
+            currentUserId: uid,
+            likedPostIds: effectiveLikedIds,
+            authorBadges: authorBadges,
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Future<Set<String>?> _fetchMyLikedPostIds(
     SupabaseClient client,
     String uid,
+    Iterable<String> postIds,
   ) async {
-    try {
-      final rows = await client
-          .from('community_post_likes')
-          .select('post_id')
-          .eq('user_id', uid)
-          .timeout(const Duration(seconds: 10));
-      return (rows as List<dynamic>)
-          .whereType<Map>()
-          .map((r) => r['post_id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet();
-    } catch (e) {
-      debugPrint('Failed loading user post likes: $e');
-      return <String>{};
+    _syncLikedUserScope(uid);
+    final targetIds = postIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (targetIds.isEmpty) return <String>{};
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final rows = await client
+            .from('community_post_likes')
+            .select('post_id')
+            .eq('user_id', uid)
+            .inFilter('post_id', targetIds)
+            .timeout(const Duration(seconds: 10));
+        final fetched = (rows as List<dynamic>)
+            .whereType<Map>()
+            .map((r) => r['post_id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        for (final id in targetIds) {
+          if (fetched.contains(id)) {
+            _verifiedLikedPostIds.add(id);
+          } else {
+            _verifiedLikedPostIds.remove(id);
+          }
+          _unverifiedLikedPostIds.remove(id);
+        }
+        return fetched;
+      } catch (e) {
+        if (attempt == 1) {
+          debugPrint('Failed loading user post likes: $e');
+        }
+      }
     }
+
+    _unverifiedLikedPostIds.addAll(targetIds);
+    return null;
   }
 
   Future<List<CommunityPost>> fetchMyPosts() async {
     final client = _client;
     final uid = client?.auth.currentUser?.id;
+    _syncLikedUserScope(uid);
     if (client == null || uid == null) return const [];
 
     final rows = await client
@@ -291,19 +352,11 @@ class CommunityService {
         .limit(50)
         .timeout(const Duration(seconds: 12));
 
-    final authorBadges =
-        await ReferralVerificationService.instance.fetchAuthorBadges([uid]);
-
-    return (rows as List<dynamic>)
-        .whereType<Map>()
-        .map(
-          (row) => CommunityPost.fromMap(
-            Map<String, dynamic>.from(row),
-            currentUserId: uid,
-            authorBadges: authorBadges,
-          ),
-        )
-        .toList();
+    return _buildHydratedPosts(
+      client,
+      uid,
+      rows as List<dynamic>,
+    );
   }
 
   Future<CommunityQuota?> fetchMyQuota() async {
@@ -389,23 +442,65 @@ class CommunityService {
         int challengeTarget,
         bool challengeClaimed,
         bool challengeJustGranted,
-      })> toggleLike(String postId) async {
+        bool wasAlreadySynced,
+      })> toggleLike(
+    String postId, {
+    bool expectedCurrentLiked = false,
+  }) async {
     final client = _client;
-    if (client == null || !hasAuthenticatedSession) {
+    final uid = client?.auth.currentUser?.id;
+    if (client == null || !hasAuthenticatedSession || uid == null) {
       throw const CommunityException('يرجى ربط حساب Google أولاً للإعجاب.');
     }
+    _syncLikedUserScope(uid);
     try {
+      if (_unverifiedLikedPostIds.contains(postId)) {
+        final verified = await _fetchMyLikedPostIds(client, uid, [postId]);
+        if (verified == null) {
+          throw const CommunityException(
+            'تعذر التحقق من حالة الإعجاب الآن، حاول مرة أخرى.',
+          );
+        }
+        final serverLiked = verified.contains(postId);
+        if (serverLiked != expectedCurrentLiked) {
+          final postRow = await client
+              .from('community_posts')
+              .select('likes_count')
+              .eq('id', postId)
+              .maybeSingle()
+              .timeout(const Duration(seconds: 8));
+          final freshCount = (postRow?['likes_count'] as num?)?.toInt();
+          return (
+            liked: serverLiked,
+            likesCount: freshCount ?? -1,
+            challengeCount: 0,
+            challengeTarget: 10,
+            challengeClaimed: false,
+            challengeJustGranted: false,
+            wasAlreadySynced: true,
+          );
+        }
+      }
+
       final res = await client
           .rpc('toggle_community_post_like', params: {'p_post_id': postId})
           .timeout(const Duration(seconds: 10));
       if (res is Map) {
+        final liked = res['liked'] == true;
+        _unverifiedLikedPostIds.remove(postId);
+        if (liked) {
+          _verifiedLikedPostIds.add(postId);
+        } else {
+          _verifiedLikedPostIds.remove(postId);
+        }
         return (
-          liked: res['liked'] == true,
+          liked: liked,
           likesCount: (res['likes_count'] as num?)?.toInt() ?? 0,
           challengeCount: (res['challenge_count'] as num?)?.toInt() ?? 0,
           challengeTarget: (res['challenge_target'] as num?)?.toInt() ?? 10,
           challengeClaimed: res['challenge_claimed'] == true,
           challengeJustGranted: res['challenge_just_granted'] == true,
+          wasAlreadySynced: false,
         );
       }
       throw const CommunityException('تعذر تحديث الإعجاب الآن.');

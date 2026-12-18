@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -19,9 +20,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -39,6 +42,8 @@ class AdhanPlaybackService : Service() {
     private var playbackRequestToken: Int = 0
     @Volatile
     private var isInForeground: Boolean = false
+    private var foregroundPromotedAtElapsedMs: Long = 0L
+    private var stopRunnable: Runnable? = null
     private var salawatFadeRunnable: Runnable? = null
     private lateinit var audioManager: AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -50,8 +55,7 @@ class AdhanPlaybackService : Service() {
             change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
         ) {
             stopAll()
-            stopForegroundAndRemove()
-            stopSelf()
+            finishServiceSafely()
         }
     }
 
@@ -64,7 +68,8 @@ class AdhanPlaybackService : Service() {
             val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
             if (streamType != AudioManager.STREAM_MUSIC &&
                 streamType != AudioManager.STREAM_ALARM &&
-                streamType != AudioManager.STREAM_RING
+                streamType != AudioManager.STREAM_RING &&
+                streamType != AudioManager.STREAM_NOTIFICATION
             ) {
                 return
             }
@@ -81,53 +86,98 @@ class AdhanPlaybackService : Service() {
         super.onCreate()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         ensureChannels(this)
+        ensureForegroundStarted("الصلاة", "fajr")
     }
 
     private fun ensureForegroundStarted(prayerName: String, prayerKey: String): Boolean {
         return try {
-            startForeground(
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(
+                this,
                 FOREGROUND_NOTIFICATION_ID,
-                buildPlayingNotification(this, prayerName, prayerKey)
+                buildPlayingNotification(this, prayerName, prayerKey),
+                fgsType
             )
             isInForeground = true
+            if (foregroundPromotedAtElapsedMs == 0L) {
+                foregroundPromotedAtElapsedMs = SystemClock.elapsedRealtime()
+            }
             true
         } catch (e: Exception) {
             isInForeground = false
             Log.e("AdhanService", "startForeground failed: ${e.message}")
+            NativeCrashRecorder.recordNonFatal(applicationContext, "AdhanPlaybackService.startForeground", e)
             false
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val prayerKey = intent?.getStringExtra(EXTRA_PRAYER_KEY) ?: "fajr"
-        val prayerName = intent?.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
-        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_IN_FOREGROUND, false) == true
+    private fun cancelScheduledStop() {
+        stopRunnable?.let { fadeHandler.removeCallbacks(it) }
+        stopRunnable = null
+    }
 
-        if (startedAsForeground && !isInForeground) {
-            ensureForegroundStarted(prayerName, prayerKey)
+    private fun finishServiceSafely() {
+        cancelScheduledStop()
+        val elapsed = if (foregroundPromotedAtElapsedMs > 0L) {
+            SystemClock.elapsedRealtime() - foregroundPromotedAtElapsedMs
+        } else {
+            500L
         }
-
-        if (intent?.action == ACTION_STOP_ADHAN) {
-            stopAll()
+        val delayMs = if (isInForeground && elapsed < 450L) (450L - elapsed) else 0L
+        if (delayMs == 0L) {
             stopForegroundAndRemove()
             stopSelf()
+            return
+        }
+        val r = Runnable {
+            stopRunnable = null
+            if (!isAdhanActive && !isSalawatActive) {
+                stopForegroundAndRemove()
+                stopSelf()
+            }
+        }
+        stopRunnable = r
+        fadeHandler.postDelayed(r, delayMs)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        cancelScheduledStop()
+        if (intent == null) {
+            finishServiceSafely()
             return START_NOT_STICKY
         }
 
-        if (intent?.action == ACTION_VOLUME_STOP) {
+        val prayerKey = intent.getStringExtra(EXTRA_PRAYER_KEY) ?: "fajr"
+        val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
+        val startedAsForeground = intent.getBooleanExtra(EXTRA_STARTED_IN_FOREGROUND, false)
+
+        if (startedAsForeground || !isInForeground) {
+            ensureForegroundStarted(prayerName, prayerKey)
+        }
+
+        if (intent.action == ACTION_STOP_ADHAN) {
+            stopAll()
+            finishServiceSafely()
+            return START_NOT_STICKY
+        }
+
+        if (intent.action == ACTION_VOLUME_STOP) {
             handleVolumeStopRequest()
             return START_NOT_STICKY
         }
 
-        val soundType = intent?.getIntExtra(EXTRA_SOUND_TYPE, 0) ?: 0 // 0: none, 1: short, 2: full, 99: salawat
-        val moazzenId = intent?.getStringExtra(EXTRA_MOAZZEN_ID) ?: "default"
+        val soundType = intent.getIntExtra(EXTRA_SOUND_TYPE, 0)
+        val moazzenId = intent.getStringExtra(EXTRA_MOAZZEN_ID) ?: "default"
         val isSalawat = (soundType == 99 || prayerKey.lowercase() == "salawat")
 
         if (soundType == 0) {
             postAlertNotification(this, prayerKey, prayerName, playSound = false)
             if (adhanPlayer?.isPlaying != true && salawatPlayer?.isPlaying != true) {
-                stopForegroundAndRemove()
-                stopSelf()
+                finishServiceSafely()
             }
             return START_NOT_STICKY
         }
@@ -135,7 +185,7 @@ class AdhanPlaybackService : Service() {
         if (isSalawat && (isAdhanActive || adhanPlayer?.isPlaying == true)) {
             if (!ensureForegroundStarted(activeAdhanName, activeAdhanKey)) {
                 postAlertNotification(this, activeAdhanKey, activeAdhanName, playSound = false)
-                stopSelf()
+                finishServiceSafely()
                 return START_NOT_STICKY
             }
             salawatPendingAfterAdhan = true
@@ -149,11 +199,11 @@ class AdhanPlaybackService : Service() {
 
         if (!ensureForegroundStarted(prayerName, prayerKey)) {
             postAlertNotification(this, prayerKey, prayerName, playSound = true)
-            stopSelf()
+            finishServiceSafely()
             return START_NOT_STICKY
         }
 
-        requestAudioFocus()
+        requestAudioFocus(forSalawat = isSalawat)
         registerVolumeReceiver()
 
         if (isSalawat) {
@@ -172,13 +222,11 @@ class AdhanPlaybackService : Service() {
         if (adhanPlaying && isStopAdhanOnVolumeEnabled(this)) {
             Log.d("AdhanService", "Volume key pressed -> stopping Adhan.")
             stopAll()
-            stopForegroundAndRemove()
-            stopSelf()
+            finishServiceSafely()
         } else if (!adhanPlaying && salawatPlaying && isStopSalawatOnVolumeEnabled(this)) {
             Log.d("AdhanService", "Volume key pressed -> stopping Salawat.")
             stopAll()
-            stopForegroundAndRemove()
-            stopSelf()
+            finishServiceSafely()
         }
     }
 
@@ -254,13 +302,25 @@ class AdhanPlaybackService : Service() {
         abandonAudioFocus()
     }
 
-    private fun requestAudioFocus(): Boolean {
+    private fun requestAudioFocus(forSalawat: Boolean = false): Boolean {
+        val focusGain = if (forSalawat) {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        } else {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        }
+        val usage = if (forSalawat) {
+            AudioAttributes.USAGE_MEDIA
+        } else {
+            AudioAttributes.USAGE_ALARM
+        }
+        val contentType = AudioAttributes.CONTENT_TYPE_MUSIC
+        val legacyStream = AudioManager.STREAM_MUSIC
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            val request = AudioFocusRequest.Builder(focusGain)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(usage)
+                        .setContentType(contentType)
                         .build()
                 )
                 .setOnAudioFocusChangeListener(audioFocusChangeListener)
@@ -271,8 +331,8 @@ class AdhanPlaybackService : Service() {
             @Suppress("DEPRECATION")
             audioManager.requestAudioFocus(
                 audioFocusChangeListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                legacyStream,
+                focusGain
             )
         }
         return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -290,6 +350,7 @@ class AdhanPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        cancelScheduledStop()
         stopAll()
         audioPrepExecutor.shutdownNow()
         super.onDestroy()
@@ -304,8 +365,14 @@ class AdhanPlaybackService : Service() {
 
     private fun startSalawatFadeIn(player: MediaPlayer) {
         cancelSalawatFadeIn()
-        val totalSteps = 30
-        val stepDelayMs = 100L
+        val durationMs = runCatching { player.duration }.getOrDefault(0)
+        val fadeWindowMs = if (durationMs > 1200) {
+            (durationMs * 0.45f).toLong().coerceIn(1100L, 2600L)
+        } else {
+            1800L
+        }
+        val totalSteps = 20
+        val stepDelayMs = (fadeWindowMs / totalSteps).coerceAtLeast(45L)
         var currentStep = 0
 
         val runnable = object : Runnable {
@@ -316,7 +383,8 @@ class AdhanPlaybackService : Service() {
                 }
                 currentStep++
                 val progress = (currentStep.toFloat() / totalSteps).coerceIn(0f, 1f)
-                val volume = 0.05f + 0.95f * (progress * progress)
+                val eased = progress * progress
+                val volume = (0.06f + 0.94f * eased).coerceIn(0.06f, 1f)
                 try {
                     player.setVolume(volume, volume)
                 } catch (_: Exception) {
@@ -363,7 +431,8 @@ class AdhanPlaybackService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
                 setAudioAttributes(attributes)
-                setVolume(0.05f, 0.05f)
+                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setVolume(0.06f, 0.06f)
 
                 setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
                 descriptor.close()
@@ -423,7 +492,8 @@ class AdhanPlaybackService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
                 setAudioAttributes(attributes)
-                setVolume(0.05f, 0.05f)
+                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setVolume(0.06f, 0.06f)
                 setDataSource(applicationContext, systemUri)
                 setOnCompletionListener {
                     cancelSalawatFadeIn()
@@ -460,6 +530,7 @@ class AdhanPlaybackService : Service() {
         } catch (e: Exception) {
             isSalawatActive = false
             Log.e("AdhanService", "Error playing system salawat audio: ${e.message}")
+            NativeCrashRecorder.recordNonFatal(applicationContext, "AdhanPlaybackService.playSystemSalawat", e)
             onSalawatAudioFinished()
         }
     }
@@ -469,8 +540,7 @@ class AdhanPlaybackService : Service() {
         postAlertNotification(this, "salawat", "الصلاة على النبي", playSound = false)
         val activeAdhan: MediaPlayer? = adhanPlayer
         if (activeAdhan == null || !activeAdhan.isPlaying) {
-            stopForegroundAndRemove()
-            stopSelf()
+            finishServiceSafely()
         }
     }
 
@@ -743,6 +813,7 @@ class AdhanPlaybackService : Service() {
         } catch (e: Exception) {
             isAdhanActive = false
             Log.e("AdhanService", "Error playing system audio: ${e.message}")
+            NativeCrashRecorder.recordNonFatal(applicationContext, "AdhanPlaybackService.playSystemAdhan", e)
             onAdhanAudioFinished()
         }
     }
@@ -767,12 +838,10 @@ class AdhanPlaybackService : Service() {
                 } catch (_: Exception) {
                     isSalawatActive = false
                     Log.e("AdhanService", "Failed to resume salawat after Adhan")
-                    stopForegroundAndRemove()
-                    stopSelf()
+                    finishServiceSafely()
                 }
             } else {
-                stopForegroundAndRemove()
-                stopSelf()
+                finishServiceSafely()
             }
         } else if (salawatPendingAfterAdhan) {
             salawatPendingAfterAdhan = false
@@ -780,12 +849,10 @@ class AdhanPlaybackService : Service() {
             if (ensureForegroundStarted("الصلاة على النبي", "salawat")) {
                 playSalawat()
             } else {
-                stopForegroundAndRemove()
-                stopSelf()
+                finishServiceSafely()
             }
         } else {
-            stopForegroundAndRemove()
-            stopSelf()
+            finishServiceSafely()
         }
     }
 
@@ -828,8 +895,13 @@ class AdhanPlaybackService : Service() {
         @Volatile
         var isSalawatActive: Boolean = false
 
+        @Volatile
+        private var channelsInitialized: Boolean = false
+
         fun ensureChannels(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            if (channelsInitialized) return
+            channelsInitialized = true
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
             val playbackChannel = NotificationChannel(

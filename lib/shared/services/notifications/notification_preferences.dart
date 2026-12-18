@@ -43,9 +43,7 @@ class NotificationPreferences {
   final bool postAdhanReminderEnabled;
   final int postAdhanReminderMinutes;
 
-  bool get floatingDhikrEnabled =>
-      hourlyDhikrEnabled &&
-      dhikrDisplayMode == DhikrDisplayMode.floatingOverlay;
+  bool get floatingDhikrEnabled => hourlyDhikrEnabled;
 
   const NotificationPreferences({
     required this.adhanEnabled,
@@ -58,12 +56,12 @@ class NotificationPreferences {
     this.eveningAthkarHour,
     this.eveningAthkarMinute,
     this.autoAthkarFullscreenEnabled = false,
-    this.surahMulkBubbleEnabled = true,
+    this.surahMulkBubbleEnabled = false,
     this.surahMulkHour = 22,
     this.surahMulkMinute = 0,
     required this.hourlyDhikrEnabled,
     required this.hourlyDhikrIntervalMinutes,
-    this.dhikrDisplayMode = DhikrDisplayMode.systemNotification,
+    this.dhikrDisplayMode = DhikrDisplayMode.floatingOverlay,
     this.quietHoursEnabled = false,
     this.quietHoursStartHour = 23,
     this.quietHoursStartMinute = 0,
@@ -109,7 +107,7 @@ class NotificationPreferences {
       surahMulkMinute: 0,
       hourlyDhikrEnabled: true,
       hourlyDhikrIntervalMinutes: 10,
-      dhikrDisplayMode: DhikrDisplayMode.systemNotification,
+      dhikrDisplayMode: DhikrDisplayMode.floatingOverlay,
       quietHoursEnabled: false,
       quietHoursStartHour: 23,
       quietHoursStartMinute: 0,

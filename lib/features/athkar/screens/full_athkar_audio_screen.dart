@@ -113,7 +113,10 @@ class _FullAthkarAudioScreenState extends State<FullAthkarAudioScreen>
     final state = _audioService.stateNotifier.value;
     if (_playbackTriggered &&
         state.status == AthkarPlaybackStatus.idle &&
+        state.completedNaturally &&
         !_finishedAll) {
+      unawaited(AthkarTrackingService.syncStreakWithStorage(_categoryKey));
+      unawaited(AthkarTrackingService.markCompleted(isMorning: widget.isMorning));
       DhikrGardenService.instance.recordMorningEveningCompleted(
         isMorning: widget.isMorning,
       );

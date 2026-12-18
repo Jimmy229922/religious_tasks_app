@@ -1,4 +1,14 @@
-import { callTelegram, escapeHtml, supabaseRest } from './helpers.ts';
+import {
+  buildNextBanTierHint,
+  callTelegram,
+  escapeHtml,
+  fetchUserEmailById,
+  formatBanStageLabel,
+  formatCairoTimestamp,
+  formatRemainingBan,
+  getCairoTodayDate,
+  supabaseRest,
+} from './helpers.ts';
 
 const SEASON_LABELS: Record<string, string> = {
   auto: 'تلقائي حسب التقويم',
@@ -10,15 +20,74 @@ const SEASON_LABELS: Record<string, string> = {
 
 const USERS_PAGE_SIZE = 8;
 
-function formatRemainingBan(banUntilRaw: unknown): string | null {
-  if (!banUntilRaw) return null;
-  const ms = Date.parse(String(banUntilRaw));
-  if (!Number.isFinite(ms)) return null;
-  const diffSec = Math.floor((ms - Date.now()) / 1000);
-  if (diffSec <= 0) return null;
-  const mins = Math.floor(diffSec / 60);
-  const secs = diffSec % 60;
-  return `${mins}:${String(secs).padStart(2, '0')} د`;
+export async function notifyGardenBanToTelegram(params: {
+  record: Record<string, unknown>;
+  botToken: string;
+  chatId: string;
+}): Promise<void> {
+  const { record, botToken, chatId } = params;
+  const uid = String(record.user_id ?? '');
+  if (!uid) return;
+
+  const isPerm = record.is_permanently_banned === true;
+  const stage = Number(record.spam_ban_stage ?? (isPerm ? 4 : 1));
+  const durationMins = Number(record.last_ban_duration_minutes ?? (stage === 3 ? 1440 : stage === 2 ? 60 : 5));
+  const rem = formatRemainingBan(record.spam_ban_until, isPerm);
+  if (!rem) return;
+
+  const name = String(record.display_name ?? 'ذاكر لله').trim() || 'ذاكر لله';
+  const email = await fetchUserEmailById(uid);
+  const count = Number(record.spam_ban_count ?? 1);
+  const reason = String(record.last_ban_reason ?? '').trim() || 'الضغط السريع المتكرر دون قراءة الذكر';
+  const stageLabel = formatBanStageLabel(stage, isPerm, durationMins);
+  const untilLabel = isPerm ? 'دائم — لا يُفك إلا من الإدارة 🛑' : formatCairoTimestamp(record.spam_ban_until);
+  const nextTierHint = buildNextBanTierHint(stage, isPerm);
+
+  const text = [
+    isPerm
+      ? '🛑 <b>تنبيه حظر دائم في بستان الذكر!</b>'
+      : '🚨 <b>إشعار حظر تلقائي في بستان الذكر</b>',
+    '',
+    `👤 <b>المستخدم:</b> ${escapeHtml(name)}`,
+    email ? `📧 <b>البريد:</b> <code>${escapeHtml(email)}</code>` : '',
+    `🆔 <code>${escapeHtml(uid)}</code>`,
+    `📊 <b>الدرجة:</b> ${escapeHtml(stageLabel)}`,
+    isPerm
+      ? `⏳ <b>المدة:</b> ${escapeHtml(untilLabel)}`
+      : `⏳ <b>ينتهي في (بتوقيت مصر):</b> ${escapeHtml(untilLabel || rem)}`,
+    `🔢 <b>إجمالي مرات الحظر:</b> ${count}`,
+    `📝 <b>السبب:</b> ${escapeHtml(reason)}`,
+    '',
+    nextTierHint,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const keyboard: Array<Array<Record<string, string>>> = [
+    [
+      { text: '🔓 فك الحظر وتصفير المخالفات', callback_data: `grd_unban:${uid}` },
+      { text: '👤 فتح بطاقة المستخدم', callback_data: `grd_u:${uid}` },
+    ],
+  ];
+
+  if (!isPerm) {
+    keyboard.push([
+      { text: '🛑 تحويل لحظر دائم', callback_data: `grd_ban_perm:${uid}` },
+      { text: '🚫 قائمة المحظورين', callback_data: 'grd_banned:1' },
+    ]);
+  } else {
+    keyboard.push([
+      { text: '🚫 قائمة المحظورين', callback_data: 'grd_banned:1' },
+      { text: '🌴 لوحة البستان', callback_data: 'grd_list:1' },
+    ]);
+  }
+
+  await callTelegram(botToken, 'sendMessage', {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: keyboard },
+  });
 }
 
 function hasActiveKahf(expiresRaw: unknown): boolean {
@@ -32,15 +101,18 @@ export async function buildGardenOverviewPayload(): Promise<{
   inlineKeyboard: Array<Array<Record<string, string>>>;
 }> {
   const nowIso = new Date().toISOString();
-  const [settingsRes, gardensRes, bannedRes] = await Promise.all([
+  const [settingsRes, gardensRes, bannedRes, shadowRes] = await Promise.all([
     supabaseRest(
       'garden_settings?id=eq.1&select=seasonal_theme,short_cooldown_ms,long_cooldown_ms,spam_max_rapid_taps,spam_ban_minutes&limit=1',
     ),
     supabaseRest(
-      'user_dhikr_gardens?order=total_score.desc&limit=6&select=user_id,display_name,palms_count,trees_count,salawat_roses_count,treasures_count,palaces_count,total_score,is_public,is_hidden_by_admin,spam_ban_until',
+      'user_dhikr_gardens?order=total_score.desc&limit=6&select=user_id,display_name,palms_count,trees_count,salawat_roses_count,treasures_count,palaces_count,total_score,is_public,is_hidden_by_admin,is_shadow_hidden_by_admin,spam_ban_until,is_permanently_banned',
     ),
     supabaseRest(
-      `user_dhikr_gardens?spam_ban_until=gt.${encodeURIComponent(nowIso)}&select=user_id`,
+      `user_dhikr_gardens?or=(is_permanently_banned.eq.true,spam_ban_until.gt.${encodeURIComponent(nowIso)})&select=user_id`,
+    ),
+    supabaseRest(
+      'user_dhikr_gardens?is_shadow_hidden_by_admin=eq.true&select=user_id',
     ),
   ]);
 
@@ -58,6 +130,9 @@ export async function buildGardenOverviewPayload(): Promise<{
   const bannedRows = bannedRes.ok
     ? ((await bannedRes.json()) as Array<Record<string, unknown>>)
     : [];
+  const shadowRows = shadowRes.ok
+    ? ((await shadowRes.json()) as Array<Record<string, unknown>>)
+    : [];
 
   let sumPalms = 0;
   let sumPalaces = 0;
@@ -72,8 +147,8 @@ export async function buildGardenOverviewPayload(): Promise<{
     '🌴 <b>إدارة وإحصائيات بستان الذكر</b>',
     '',
     `🎨 <b>الموسم النشط:</b> ${escapeHtml(SEASON_LABELS[season] ?? season)}`,
-    `🛡️ <b>حماية النقر السريع:</b> حظر عند <b>${maxRapid}</b> ضغطات سريعة لمدة <b>${banMins}</b> دقائق`,
-    `🚫 <b>المحظورون حالياً:</b> <b>${bannedRows.length}</b>`,
+    `🛡️ <b>حماية النقر السريع:</b> عند <b>${maxRapid}</b> ضغطات سريعة | تصعيد: <b>${banMins}د ← ١س ← ١ي ← دائم 🛑</b>`,
+    `🚫 <b>المحظورون حالياً:</b> <b>${bannedRows.length}</b> | 🥷 <b>المخفيون عن الآخرين:</b> <b>${shadowRows.length}</b>`,
     `👥 <b>أعلى البساتين:</b> ${gardens.length} • 🌴 نخيل: ${sumPalms} • 🏰 قصور: ${sumPalaces} • ✨ نقاط: ${sumTotal}`,
     '',
     'اختر مستخدماً لإدارة بستانه بالكامل أو ابحث بالاسم/المعرف:',
@@ -91,6 +166,12 @@ export async function buildGardenOverviewPayload(): Promise<{
         callback_data: 'grd_banned:1',
       },
       {
+        text: `🥷 المخفيون عن الآخرين (${shadowRows.length})`,
+        callback_data: 'grd_shadowed:1',
+      },
+    ],
+    [
+      {
         text: `⚙️ ضبط الحماية (${maxRapid} / ${banMins}د)`,
         callback_data: 'grd_cfg:1',
       },
@@ -105,10 +186,12 @@ export async function buildGardenOverviewPayload(): Promise<{
     const uid = String(g.user_id ?? '');
     const name = String(g.display_name ?? 'ذاكر لله').trim() || 'ذاكر لله';
     const hidden = g.is_hidden_by_admin === true;
-    const isBanned = formatRemainingBan(g.spam_ban_until) !== null;
+    const shadowHidden = g.is_shadow_hidden_by_admin === true;
+    const isPerm = g.is_permanently_banned === true;
+    const isBanned = isPerm || formatRemainingBan(g.spam_ban_until, isPerm) !== null;
     const score = Number(g.total_score ?? 0);
     const palaces = Number(g.palaces_count ?? 0);
-    const icon = isBanned ? '⛔' : (hidden ? '🚫' : (g.is_public === true ? '🌴' : '🔒'));
+    const icon = isPerm ? '🛑' : (isBanned ? '⛔' : (hidden ? '🚫' : (shadowHidden ? '🥷' : (g.is_public === true ? '🌴' : '🔒'))));
     kb.push([
       {
         text: `${icon} ${name.slice(0, 22)} (✨${score} | 🏰${palaces})`,
@@ -128,7 +211,7 @@ export async function buildGardenAllUsersPayload(page = 0): Promise<{
   const safePage = Math.max(0, page);
   const offset = safePage * USERS_PAGE_SIZE;
   const res = await supabaseRest(
-    `user_dhikr_gardens?order=updated_at.desc&limit=${USERS_PAGE_SIZE + 1}&offset=${offset}&select=user_id,display_name,palaces_count,total_score,spam_ban_until,is_hidden_by_admin,is_public`,
+    `user_dhikr_gardens?order=updated_at.desc&limit=${USERS_PAGE_SIZE + 1}&offset=${offset}&select=user_id,display_name,palaces_count,total_score,spam_ban_until,is_permanently_banned,is_hidden_by_admin,is_shadow_hidden_by_admin,is_public`,
   );
   const rawRows = res.ok ? ((await res.json()) as Array<Record<string, unknown>>) : [];
   const hasNext = rawRows.length > USERS_PAGE_SIZE;
@@ -145,9 +228,11 @@ export async function buildGardenAllUsersPayload(page = 0): Promise<{
   const kb: Array<Array<Record<string, string>>> = rows.map((g) => {
     const uid = String(g.user_id ?? '');
     const name = String(g.display_name ?? 'ذاكر لله').trim() || 'ذاكر لله';
-    const isBanned = formatRemainingBan(g.spam_ban_until) !== null;
+    const isPerm = g.is_permanently_banned === true;
+    const isBanned = isPerm || formatRemainingBan(g.spam_ban_until, isPerm) !== null;
     const hidden = g.is_hidden_by_admin === true;
-    const icon = isBanned ? '⛔' : (hidden ? '🚫' : (g.is_public === true ? '🌴' : '🔒'));
+    const shadowHidden = g.is_shadow_hidden_by_admin === true;
+    const icon = isPerm ? '🛑' : (isBanned ? '⛔' : (hidden ? '🚫' : (shadowHidden ? '🥷' : (g.is_public === true ? '🌴' : '🔒'))));
     const score = Number(g.total_score ?? 0);
     const palaces = Number(g.palaces_count ?? 0);
     return [
@@ -176,13 +261,57 @@ export async function buildGardenAllUsersPayload(page = 0): Promise<{
   return { text: lines.join('\n'), inlineKeyboard: kb };
 }
 
+export async function buildGardenShadowHiddenListPayload(): Promise<{
+  text: string;
+  inlineKeyboard: Array<Array<Record<string, string>>>;
+}> {
+  const res = await supabaseRest(
+    'user_dhikr_gardens?is_shadow_hidden_by_admin=eq.true&order=updated_at.desc&limit=20&select=user_id,display_name,palaces_count,total_score,is_public',
+  );
+  const rows = res.ok ? ((await res.json()) as Array<Record<string, unknown>>) : [];
+
+  const lines: string[] = [
+    '🥷 <b>قائمة المخفيين عن الآخرين (يظهر لهم فقط)</b>',
+    '',
+    rows.length === 0
+      ? '✅ لا يوجد أي مستخدم مخفي صامتاً حالياً.'
+      : 'هؤلاء المستخدمون يرون أنفسهم وبساتينهم في بستان الذاكرين بشكل طبيعي، بينما لا يراهم أي مستخدم آخر:',
+  ];
+
+  const kb: Array<Array<Record<string, string>>> = [];
+  for (const r of rows) {
+    const uid = String(r.user_id ?? '');
+    const name = String(r.display_name ?? 'ذاكر لله').trim() || 'ذاكر لله';
+    const score = Number(r.total_score ?? 0);
+    const palaces = Number(r.palaces_count ?? 0);
+    lines.push(`• 🥷 <b>${escapeHtml(name)}</b> (✨${score} | 🏰${palaces})`);
+    kb.push([
+      {
+        text: `✅ إظهاره للجميع: ${name.slice(0, 16)}`,
+        callback_data: `grd_shadow_list:${uid}`,
+      },
+      {
+        text: '👤 تفاصيل',
+        callback_data: `grd_u:${uid}`,
+      },
+    ]);
+  }
+
+  kb.push([
+    { text: '🔄 تحديث القائمة', callback_data: 'grd_shadowed:1' },
+    { text: '🔙 رجوع لبستان الذكر', callback_data: 'grd_list:1' },
+  ]);
+
+  return { text: lines.join('\n'), inlineKeyboard: kb };
+}
+
 export async function buildGardenBannedListPayload(): Promise<{
   text: string;
   inlineKeyboard: Array<Array<Record<string, string>>>;
 }> {
   const nowIso = new Date().toISOString();
   const res = await supabaseRest(
-    `user_dhikr_gardens?spam_ban_until=gt.${encodeURIComponent(nowIso)}&order=spam_ban_until.desc&limit=15&select=user_id,display_name,spam_ban_until,spam_ban_count,last_ban_reason`,
+    `user_dhikr_gardens?or=(is_permanently_banned.eq.true,spam_ban_until.gt.${encodeURIComponent(nowIso)})&order=is_permanently_banned.desc,spam_ban_until.desc&limit=20&select=user_id,display_name,spam_ban_until,spam_ban_count,spam_ban_stage,is_permanently_banned,last_ban_duration_minutes,last_ban_reason`,
   );
   const rows = res.ok ? ((await res.json()) as Array<Record<string, unknown>>) : [];
 
@@ -199,18 +328,24 @@ export async function buildGardenBannedListPayload(): Promise<{
     for (const r of rows) {
       const uid = String(r.user_id ?? '');
       const name = String(r.display_name ?? 'ذاكر لله').trim() || 'ذاكر لله';
-      const rem = formatRemainingBan(r.spam_ban_until) ?? 'منتهي';
+      const isPerm = r.is_permanently_banned === true;
+      const rem = formatRemainingBan(r.spam_ban_until, isPerm) ?? 'منتهي';
       const count = Number(r.spam_ban_count ?? 0);
+      const stage = Number(r.spam_ban_stage ?? (isPerm ? 4 : 1));
       const reason = String(r.last_ban_reason ?? '').trim();
       lines.push(
-        `• ⛔ <b>${escapeHtml(name)}</b> — متبقي: <b>${escapeHtml(rem)}</b> (مرات الحظر: ${count})`,
+        isPerm
+          ? `• 🛑 <b>${escapeHtml(name)}</b> — <b>حظر دائم</b> (مرحلة ${stage}/4 | مرات الحظر: ${count})`
+          : `• ⛔ <b>${escapeHtml(name)}</b> — متبقي: <b>${escapeHtml(rem)}</b> (مرحلة ${stage}/4 | مرات الحظر: ${count})`,
       );
       if (reason) {
         lines.push(`  📝 ${escapeHtml(reason)}`);
       }
       kb.push([
         {
-          text: `🔓 فك حظر: ${name.slice(0, 16)} (${rem})`,
+          text: isPerm
+            ? `🔓 فك الدائم: ${name.slice(0, 16)}`
+            : `🔓 فك حظر: ${name.slice(0, 14)} (${rem})`,
           callback_data: `grd_unban_list:${uid}`,
         },
         {
@@ -277,7 +412,7 @@ export async function buildGardenUserCardPayload(userId: string): Promise<{
   inlineKeyboard: Array<Array<Record<string, string>>>;
 } | null> {
   const res = await supabaseRest(
-    `user_dhikr_gardens?user_id=eq.${encodeURIComponent(userId)}&select=user_id,display_name,intention_banner,palms_count,trees_count,salawat_roses_count,treasures_count,palaces_count,rawatib_palaces_count,morning_evening_completions,night_lanterns_count,kahf_light_expires_at,blessings_count,total_score,weekly_points,is_public,is_hidden_by_admin,spam_ban_until,spam_ban_count,last_ban_reason&limit=1`,
+    `user_dhikr_gardens?user_id=eq.${encodeURIComponent(userId)}&select=user_id,display_name,intention_banner,palms_count,trees_count,salawat_roses_count,treasures_count,palaces_count,rawatib_palaces_count,morning_evening_completions,night_lanterns_count,kahf_light_expires_at,blessings_count,total_score,weekly_points,is_public,is_hidden_by_admin,is_shadow_hidden_by_admin,spam_ban_until,spam_ban_count,spam_ban_stage,is_permanently_banned,last_ban_duration_minutes,last_ban_reason&limit=1`,
   );
   const rows = res.ok
     ? ((await res.json()) as Array<Record<string, unknown>>)
@@ -286,18 +421,30 @@ export async function buildGardenUserCardPayload(userId: string): Promise<{
 
   const g = rows[0];
   const uid = String(g.user_id ?? '');
+  const email = await fetchUserEmailById(uid);
   const hidden = g.is_hidden_by_admin === true;
+  const shadowHidden = g.is_shadow_hidden_by_admin === true;
   const intention = String(g.intention_banner ?? '').trim();
-  const remBan = formatRemainingBan(g.spam_ban_until);
-  const isBanned = remBan !== null;
+  const isPerm = g.is_permanently_banned === true;
+  const remBan = formatRemainingBan(g.spam_ban_until, isPerm);
+  const isBanned = isPerm || remBan !== null;
   const banCount = Number(g.spam_ban_count ?? 0);
+  const banStage = Number(g.spam_ban_stage ?? (isPerm ? 4 : 0));
+  const lastDurMins = Number(g.last_ban_duration_minutes ?? 0);
   const banReason = String(g.last_ban_reason ?? '').trim();
   const kahfOn = hasActiveKahf(g.kahf_light_expires_at);
+
+  const banStatusLine = isPerm
+    ? '🛑 <b>حالة الحظر:</b> <b>حظر دائم (لا يُفك إلا من الإدارة)</b>'
+    : (isBanned
+        ? `⛔ <b>حالة الحظر:</b> محظور مؤقتاً (متبقي <b>${escapeHtml(remBan)}</b>)`
+        : '✅ <b>حالة الحظر:</b> غير محظور');
 
   const text = [
     '🌴 <b>تفاصيل بستان مستخدم</b>',
     '',
     `👤 <b>الاسم:</b> ${escapeHtml(g.display_name ?? 'ذاكر لله')}`,
+    email ? `📧 <b>البريد:</b> <code>${escapeHtml(email)}</code>` : '',
     `🆔 <code>${escapeHtml(uid)}</code>`,
     intention ? `🤍 <b>النية:</b> ${escapeHtml(intention)}` : '🤍 <b>النية:</b> غير محددة',
     `🌴 النخيل: <b>${Number(g.palms_count ?? 0)}</b> | 🌳 الأشجار: <b>${Number(g.trees_count ?? 0)}</b>`,
@@ -305,10 +452,9 @@ export async function buildGardenUserCardPayload(userId: string): Promise<{
     `🏰 القصور: <b>${Number(g.palaces_count ?? 0)}</b> (رواتب: ${Number(g.rawatib_palaces_count ?? 0)})`,
     `💧 النهر: <b>${Number(g.morning_evening_completions ?? 0)}</b> | 🏮 فوانيس: <b>${Number(g.night_lanterns_count ?? 0)}</b> | 🌧️ الغيث: <b>${Number(g.blessings_count ?? 0)}</b>`,
     `🕌 نور الكهف: <b>${kahfOn ? 'مضيء ✨' : 'غير مفعل'}</b> | ✨ النقاط: <b>${Number(g.total_score ?? 0)}</b> (أسبوعي: ${Number(g.weekly_points ?? 0)})`,
-    `👁️ <b>الظهور:</b> ${hidden ? 'مخفي من الإدارة 🚫' : (g.is_public === true ? 'ظاهر للجميع ✅' : 'خاص 🔒')}`,
-    isBanned
-      ? `⛔ <b>حالة الحظر:</b> محظور مؤقتاً (متبقي <b>${escapeHtml(remBan)}</b>)`
-      : `✅ <b>حالة الحظر:</b> غير محظور`,
+    `👁️ <b>الظهور:</b> ${hidden ? 'مخفي كلياً عن الجميع 🚫' : (shadowHidden ? 'مخفي عن الآخرين (يظهر له فقط 🥷)' : (g.is_public === true ? 'ظاهر للجميع ✅' : 'خاص 🔒'))}`,
+    banStatusLine,
+    `📊 <b>درجة التصعيد الحالية:</b> ${escapeHtml(formatBanStageLabel(banStage, isPerm, lastDurMins))}`,
     `🔢 <b>إجمالي مرات الحظر السابقة:</b> ${banCount}`,
     banReason ? `📝 <b>آخر سبب حظر:</b> ${escapeHtml(banReason)}` : '',
   ]
@@ -317,12 +463,16 @@ export async function buildGardenUserCardPayload(userId: string): Promise<{
 
   const banRow: Array<Record<string, string>> = isBanned
     ? [
-        { text: '🔓 فك الحظر الآن', callback_data: `grd_unban:${uid}` },
-        { text: '⏱️ حظر ١٥ د', callback_data: `grd_ban:${uid}:15` },
+        { text: '🔓 فك الحظر وتصفير المرحلة', callback_data: `grd_unban:${uid}` },
+        isPerm
+          ? { text: '⏱️ تخفيف لـ ١٥ د', callback_data: `grd_ban:${uid}:15` }
+          : { text: '🛑 تحويل لحظر دائم', callback_data: `grd_ban_perm:${uid}` },
       ]
     : [
-        { text: '⛔ حظر ٥ دقائق', callback_data: `grd_ban:${uid}:5` },
-        { text: '⛔ حظر ١٥ دقيقة', callback_data: `grd_ban:${uid}:15` },
+        { text: '⛔ ٥ د', callback_data: `grd_ban:${uid}:5` },
+        { text: '⛔ ساعة', callback_data: `grd_ban:${uid}:60` },
+        { text: '⛔ يوم', callback_data: `grd_ban:${uid}:1440` },
+        { text: '🛑 دائم', callback_data: `grd_ban_perm:${uid}` },
       ];
 
   return {
@@ -331,6 +481,11 @@ export async function buildGardenUserCardPayload(userId: string): Promise<{
       [{ text: '🎛️ تعديل عناصر البستان (شجر / قصور / نخل / ...)', callback_data: `grd_ed:${uid}` }],
       banRow,
       [{ text: '✏️ حظر بمدة مخصصة وسبب', callback_data: `grd_ban_ask:${uid}` }],
+      [
+        shadowHidden
+          ? { text: '✅ إلغاء الإخفاء الصامت وإظهاره للجميع', callback_data: `grd_shadow:${uid}:0` }
+          : { text: '🥷 إخفاء عن الآخرين (يظهر له فقط)', callback_data: `grd_shadow:${uid}:1` },
+      ],
       [
         hidden
           ? { text: '✅ إلغاء الإخفاء وإظهاره', callback_data: `grd_hide:${uid}:0` }
@@ -442,7 +597,7 @@ async function applyGardenElementPatch(
   patch: GardenElementPatch,
 ): Promise<boolean> {
   const res = await supabaseRest(
-    `user_dhikr_gardens?user_id=eq.${encodeURIComponent(userId)}&select=palms_count,trees_count,salawat_roses_count,treasures_count,palaces_count,rawatib_palaces_count,morning_evening_completions,night_lanterns_count,blessings_count,kahf_light_expires_at,total_score,weekly_points,last_watered_date&limit=1`,
+    `user_dhikr_gardens?user_id=eq.${encodeURIComponent(userId)}&select=palms_count,trees_count,salawat_roses_count,treasures_count,palaces_count,rawatib_palaces_count,morning_evening_completions,challenge_rivers_count,challenge_tasbeeh_progress,night_lanterns_count,kahf_completions_count,blessings_count,kahf_light_expires_at,total_score,weekly_points,last_watered_date&limit=1`,
   );
   const rows = res.ok ? ((await res.json()) as Array<Record<string, unknown>>) : [];
   if (rows.length === 0) return false;
@@ -458,6 +613,9 @@ async function applyGardenElementPatch(
   let nextNight = Number(cur.night_lanterns_count ?? 0);
   let nextBlessings = Number(cur.blessings_count ?? 0);
   let nextKahf = cur.kahf_light_expires_at ? String(cur.kahf_light_expires_at) : null;
+  let nextChallengeRivers = Number(cur.challenge_rivers_count ?? 0);
+  let nextChallengeProg = Number(cur.challenge_tasbeeh_progress ?? 0);
+  let nextKahfCount = Number(cur.kahf_completions_count ?? 0);
 
   if (patch.resetAll) {
     nextPalms = 0;
@@ -470,6 +628,9 @@ async function applyGardenElementPatch(
     nextNight = 0;
     nextBlessings = 0;
     nextKahf = null;
+    nextChallengeRivers = 0;
+    nextChallengeProg = 0;
+    nextKahfCount = 0;
   } else {
     if (patch.palmsSet !== undefined) nextPalms = patch.palmsSet;
     if (patch.palmsDelta !== undefined) nextPalms += patch.palmsDelta;
@@ -505,6 +666,7 @@ async function applyGardenElementPatch(
   nextMorning = clampCount(nextMorning);
   nextNight = clampCount(nextNight);
   nextBlessings = clampCount(nextBlessings);
+  nextChallengeRivers = Math.min(clampCount(nextChallengeRivers), nextMorning);
 
   const prevTotal = Number(cur.total_score ?? 0);
   const prevWeekly = Number(cur.weekly_points ?? 0);
@@ -515,46 +677,70 @@ async function applyGardenElementPatch(
     nextTreasures +
     nextPalaces * 15 +
     nextMorning * 5 +
-    nextNight * 5;
+    nextNight * 5 +
+    nextKahfCount * 10;
   const nextWeekly = patch.resetAll
     ? 0
     : Math.max(0, prevWeekly + (nextTotal - prevTotal));
   const nowIso = new Date().toISOString();
   const todayDate = nowIso.slice(0, 10);
 
+  const patchBody: Record<string, unknown> = {
+    palms_count: nextPalms,
+    trees_count: nextTrees,
+    salawat_roses_count: nextRoses,
+    treasures_count: nextTreasures,
+    palaces_count: nextPalaces,
+    rawatib_palaces_count: nextRawatib,
+    morning_evening_completions: nextMorning,
+    challenge_rivers_count: nextChallengeRivers,
+    challenge_tasbeeh_progress: nextChallengeProg,
+    night_lanterns_count: nextNight,
+    kahf_completions_count: nextKahfCount,
+    blessings_count: nextBlessings,
+    kahf_light_expires_at: nextKahf,
+    total_score: nextTotal,
+    weekly_points: nextWeekly,
+    last_watered_date: nextTotal > prevTotal ? todayDate : cur.last_watered_date,
+    last_synced_at: nowIso,
+    updated_at: nowIso,
+  };
+  if (patch.resetAll) {
+    patchBody.realm_baselines = {};
+  }
+
   const updateRes = await supabaseRest(
     `user_dhikr_gardens?user_id=eq.${encodeURIComponent(userId)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify({
-        palms_count: nextPalms,
-        trees_count: nextTrees,
-        salawat_roses_count: nextRoses,
-        treasures_count: nextTreasures,
-        palaces_count: nextPalaces,
-        rawatib_palaces_count: nextRawatib,
-        morning_evening_completions: nextMorning,
-        night_lanterns_count: nextNight,
-        blessings_count: nextBlessings,
-        kahf_light_expires_at: nextKahf,
-        total_score: nextTotal,
-        weekly_points: nextWeekly,
-        last_watered_date: nextTotal > prevTotal ? todayDate : cur.last_watered_date,
-        last_synced_at: nowIso,
-        updated_at: nowIso,
-      }),
+      body: JSON.stringify(patchBody),
     },
   );
-  return updateRes.ok;
+  if (!updateRes.ok) return false;
+
+  if (!patch.resetAll) {
+    try {
+      await supabaseRest('rpc/admin_reconcile_garden_baselines', {
+        method: 'POST',
+        body: JSON.stringify({ p_uid: userId }),
+      });
+    } catch (_) {}
+  }
+  return true;
 }
 
 async function applyAdminBan(
   userId: string,
   minutes: number,
   reason: string,
+  permanent = false,
 ): Promise<void> {
-  const safeMins = Math.max(1, Math.min(1440, Math.round(minutes)));
-  const banUntilIso = new Date(Date.now() + safeMins * 60_000).toISOString();
+  const safeMins = permanent ? 0 : Math.max(1, Math.min(1440, Math.round(minutes)));
+  const banUntilIso = permanent ? null : new Date(Date.now() + safeMins * 60_000).toISOString();
+  const stage = permanent
+    ? 4
+    : (safeMins >= 1440 ? 3 : (safeMins >= 60 ? 2 : 1));
+  const cairoToday = getCairoTodayDate();
   const res = await supabaseRest(
     `user_dhikr_gardens?user_id=eq.${encodeURIComponent(userId)}&select=spam_ban_count&limit=1`,
   );
@@ -565,6 +751,11 @@ async function applyAdminBan(
     body: JSON.stringify({
       spam_ban_until: banUntilIso,
       spam_ban_count: prevCount + 1,
+      spam_ban_stage: stage,
+      spam_ban_stage_date: cairoToday,
+      is_permanently_banned: permanent,
+      last_ban_duration_minutes: safeMins,
+      last_ban_source: 'admin',
       last_ban_reason: reason.slice(0, 200),
       updated_at: new Date().toISOString(),
     }),
@@ -577,6 +768,11 @@ async function applyAdminUnban(userId: string): Promise<void> {
     method: 'PATCH',
     body: JSON.stringify({
       spam_ban_until: null,
+      is_permanently_banned: false,
+      spam_ban_stage: 0,
+      spam_ban_stage_date: null,
+      last_ban_duration_minutes: 0,
+      last_ban_source: '',
       unbanned_at: nowIso,
       updated_at: nowIso,
     }),
@@ -683,6 +879,37 @@ export async function handleGardenCallback(params: {
       text: 'تم تحديث قائمة المحظورين ✓',
     });
     const panel = await buildGardenBannedListPayload();
+    await sendOrEdit(panel.text, panel.inlineKeyboard);
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'grd_shadowed') {
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'تم تحديث قائمة المخفيين عن الآخرين ✓',
+    });
+    const panel = await buildGardenShadowHiddenListPayload();
+    await sendOrEdit(panel.text, panel.inlineKeyboard);
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'grd_shadow_list') {
+    await supabaseRest(`user_dhikr_gardens?user_id=eq.${encodeURIComponent(targetId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        is_shadow_hidden_by_admin: false,
+        updated_at: new Date().toISOString(),
+      }),
+    });
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'تم إظهار البستان للجميع ✅',
+    });
+    const panel = await buildGardenShadowHiddenListPayload();
     await sendOrEdit(panel.text, panel.inlineKeyboard);
     return new Response(JSON.stringify({ ok: true }), {
       headers: { 'Content-Type': 'application/json' },
@@ -951,14 +1178,39 @@ export async function handleGardenCallback(params: {
       method: 'PATCH',
       body: JSON.stringify({
         is_hidden_by_admin: hideFlag,
+        ...(hideFlag ? { is_shadow_hidden_by_admin: false } : {}),
         updated_at: new Date().toISOString(),
       }),
     });
     toastText = hideFlag ? 'تم إخفاء البستان من المعرض العام 🚫' : 'تم إعادة إظهار البستان ✅';
+  } else if (action === 'grd_shadow') {
+    const lastColon = targetId.lastIndexOf(':');
+    cardUid = lastColon > 0 ? targetId.slice(0, lastColon) : targetId;
+    const shadowFlag = lastColon > 0 ? targetId.slice(lastColon + 1) === '1' : true;
+    await supabaseRest(`user_dhikr_gardens?user_id=eq.${encodeURIComponent(cardUid)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        is_shadow_hidden_by_admin: shadowFlag,
+        ...(shadowFlag ? { is_hidden_by_admin: false } : {}),
+        updated_at: new Date().toISOString(),
+      }),
+    });
+    toastText = shadowFlag
+      ? 'تم إخفاء البستان عن الآخرين (يظهر له فقط 🥷)'
+      : 'تم إعادة إظهار البستان للجميع ✅';
   } else if (action === 'grd_unban') {
     cardUid = targetId;
     await applyAdminUnban(cardUid);
-    toastText = 'تم فك الحظر عن المستخدم فوراً 🔓✅';
+    toastText = 'تم فك الحظر وتصفير المخالفات فوراً 🔓✅';
+  } else if (action === 'grd_ban_perm') {
+    cardUid = targetId;
+    await applyAdminBan(
+      cardUid,
+      0,
+      'حظر إداري دائم بسبب تكرار مخالفة آداب الذكر',
+      true,
+    );
+    toastText = 'تم تطبيق الحظر الدائم على المستخدم 🛑';
   } else if (action === 'grd_ban') {
     const lastColon = targetId.lastIndexOf(':');
     cardUid = lastColon > 0 ? targetId.slice(0, lastColon) : targetId;
@@ -1101,8 +1353,8 @@ export async function handleGardenReply(params: {
     }
     const isUuid = /^[0-9a-fA-F-]{8,36}$/.test(q);
     const query = isUuid
-      ? `user_dhikr_gardens?or=(user_id.eq.${encodeURIComponent(q)},display_name.ilike.*${encodeURIComponent(q)}*)&limit=10&select=user_id,display_name,total_score,spam_ban_until`
-      : `user_dhikr_gardens?display_name=ilike.*${encodeURIComponent(q)}*&order=total_score.desc&limit=10&select=user_id,display_name,total_score,spam_ban_until`;
+      ? `user_dhikr_gardens?or=(user_id.eq.${encodeURIComponent(q)},display_name.ilike.*${encodeURIComponent(q)}*)&limit=10&select=user_id,display_name,total_score,spam_ban_until,is_permanently_banned,is_hidden_by_admin,is_shadow_hidden_by_admin,is_public`
+      : `user_dhikr_gardens?display_name=ilike.*${encodeURIComponent(q)}*&order=total_score.desc&limit=10&select=user_id,display_name,total_score,spam_ban_until,is_permanently_banned,is_hidden_by_admin,is_shadow_hidden_by_admin,is_public`;
 
     const res = await supabaseRest(query);
     const rows = res.ok ? ((await res.json()) as Array<Record<string, unknown>>) : [];
@@ -1121,8 +1373,13 @@ export async function handleGardenReply(params: {
     const kb: Array<Array<Record<string, string>>> = rows.map((r) => {
       const uid = String(r.user_id ?? '');
       const name = String(r.display_name ?? 'ذاكر لله').trim() || 'ذاكر لله';
-      const rem = formatRemainingBan(r.spam_ban_until);
-      const icon = rem ? `⛔ (${rem})` : '🌴';
+      const isPerm = r.is_permanently_banned === true;
+      const rem = formatRemainingBan(r.spam_ban_until, isPerm);
+      const hidden = r.is_hidden_by_admin === true;
+      const shadowHidden = r.is_shadow_hidden_by_admin === true;
+      const icon = isPerm
+        ? '🛑 (دائم)'
+        : (rem ? `⛔ (${rem})` : (hidden ? '🚫' : (shadowHidden ? '🥷' : (r.is_public === true ? '🌴' : '🔒'))));
       return [
         {
           text: `${icon} ${name.slice(0, 22)} (✨${Number(r.total_score ?? 0)})`,

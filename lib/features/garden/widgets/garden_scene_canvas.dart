@@ -17,7 +17,6 @@ class _GardenSpritePlacement {
   final double swayFactor;
   final bool flipX;
   final double shadowScale;
-  final int cacheWidth;
   final GardenDhikrType? category;
   final bool isHeroGlow;
   final bool hideShadow;
@@ -31,7 +30,6 @@ class _GardenSpritePlacement {
     this.swayFactor = 0.0,
     this.flipX = false,
     this.shadowScale = 1.0,
-    this.cacheWidth = 300,
     this.category,
     this.isHeroGlow = false,
     this.hideShadow = false,
@@ -81,7 +79,7 @@ class GardenSceneCanvas extends StatefulWidget {
 }
 
 class _GardenSceneCanvasState extends State<GardenSceneCanvas>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const String _spritePalmLush =
       'assets/images/garden/sprites/sprite_palm_lush.webp';
   static const String _spritePalmGolden =
@@ -131,32 +129,37 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
   static const String _spriteFloralArch =
       'assets/images/garden/sprites/sprite_floral_arch.webp';
 
-  static const List<String> _allSpriteAssets = [
-    _spritePalmLush,
-    _spritePalmGolden,
-    _spritePalmRoyal,
-    _spriteTreeLush,
-    _spriteTreeFlowering,
-    _spriteTreeGolden,
-    _spriteRoseBush,
-    _spriteRoseWhite,
-    _spriteRoseCrimson,
-    _spriteTreasureChest,
-    _spriteTreasureJewels,
-    _spriteTreasureUrn,
-    _spritePalacePavilion,
-    _spritePalacePearl,
-    _spritePalaceGrand,
-    _spritePalaceImperial,
-    _spritePalaceCelestial,
-    _spriteGoldenBridge,
-    _spriteMarbleFountain,
-    _spriteRiverStream,
-    _spriteParadiseDove,
-    _spriteLanternPillar,
-    _spriteWaterfallCascade,
-    _spriteFloralArch,
-  ];
+  static const int _bgCacheWidth = 960;
+
+  static const Map<String, int> _spriteCacheWidths = <String, int>{
+    _spritePalmLush: 220,
+    _spritePalmGolden: 220,
+    _spritePalmRoyal: 220,
+    _spriteTreeLush: 220,
+    _spriteTreeFlowering: 220,
+    _spriteTreeGolden: 220,
+    _spriteRoseBush: 140,
+    _spriteRoseWhite: 140,
+    _spriteRoseCrimson: 140,
+    _spriteTreasureChest: 140,
+    _spriteTreasureJewels: 140,
+    _spriteTreasureUrn: 140,
+    _spritePalacePavilion: 340,
+    _spritePalacePearl: 260,
+    _spritePalaceGrand: 260,
+    _spritePalaceImperial: 520,
+    _spritePalaceCelestial: 260,
+    _spriteGoldenBridge: 384,
+    _spriteMarbleFountain: 260,
+    _spriteRiverStream: 420,
+    _spriteParadiseDove: 144,
+    _spriteLanternPillar: 180,
+    _spriteWaterfallCascade: 360,
+    _spriteFloralArch: 320,
+  };
+
+  static int _cacheWidthForSprite(String assetPath) =>
+      _spriteCacheWidths[assetPath] ?? 300;
 
   static const List<_SlotSpec> _meadowPalmSlots = [
     _SlotSpec(1, 0.22, 0.56, 0.80),
@@ -753,6 +756,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 7),
@@ -763,7 +767,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     )..repeat();
     _burstController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 950),
+      duration: const Duration(milliseconds: 1400),
     );
   }
 
@@ -772,19 +776,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     super.didChangeDependencies();
     if (_precached) return;
     _precached = true;
-    for (final bg in const [
-      'assets/images/garden/garden_bg_day.webp',
-      'assets/images/garden/garden_bg_sunset.webp',
-      'assets/images/garden/garden_bg_night.webp',
-      'assets/images/garden/garden_biome_oasis.webp',
-      'assets/images/garden/garden_biome_highland.webp',
-      'assets/images/garden/garden_biome_celestial.webp',
-    ]) {
-      precacheImage(AssetImage(bg), context);
-    }
-    for (final path in _allSpriteAssets) {
-      precacheImage(AssetImage(path), context);
-    }
+    _warmGardenAssets();
   }
 
   @override
@@ -793,10 +785,80 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     if (widget.burstNonce != oldWidget.burstNonce && widget.burstNonce > 0) {
       _burstController.forward(from: 0);
     }
+    if (widget.realmNumber != oldWidget.realmNumber ||
+        widget.moodOverride != oldWidget.moodOverride ||
+        widget.profile.totalPlantings != oldWidget.profile.totalPlantings ||
+        widget.profile.riverTier != oldWidget.profile.riverTier ||
+        widget.profile.palacesCount != oldWidget.profile.palacesCount) {
+      _warmGardenAssets();
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    _precached = false;
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _precached = true;
+      _warmGardenAssets();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _warmGardenAssets();
+    }
+  }
+
+  void _warmGardenAssets() {
+    if (!mounted) return;
+    final mood = _resolveTimeMood();
+    final effectiveProfile = widget.profile.forRealm(widget.realmNumber);
+    final activeBg = _bgAssetFor(mood);
+    precacheImage(
+      ResizeImage.resizeIfNeeded(_bgCacheWidth, null, AssetImage(activeBg)),
+      context,
+      onError: (_, __) {},
+    );
+
+    final neededSprites = <String>{
+      if (effectiveProfile.riverTier > 0) _spriteRiverStream,
+      if (effectiveProfile.salawatRosesCount >= 15) _spriteParadiseDove,
+      ..._buildPlacements(
+        effectiveProfile,
+        isExpanded: widget.height >= 290,
+      ).map((p) => p.assetPath),
+    };
+    for (final path in neededSprites) {
+      precacheImage(
+        ResizeImage.resizeIfNeeded(
+          _cacheWidthForSprite(path),
+          null,
+          AssetImage(path),
+        ),
+        context,
+        onError: (_, __) {},
+      );
+    }
+
+    if (widget.profile.unlockedRealmsCount > 1) {
+      final nextBiomeIdx = (widget.realmNumber % 4).clamp(0, 3);
+      final nextBg = _bgAssetForBiome(nextBiomeIdx, mood);
+      if (nextBg != activeBg) {
+        precacheImage(
+          ResizeImage.resizeIfNeeded(_bgCacheWidth, null, AssetImage(nextBg)),
+          context,
+          onError: (_, __) {},
+        );
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ambientController.dispose();
     _waterController.dispose();
     _burstController.dispose();
@@ -820,8 +882,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
 
   int get _biomeIndex => ((widget.realmNumber - 1) % 4).clamp(0, 3);
 
-  String _bgAssetFor(GardenTimeMood mood) {
-    final biomeIdx = _biomeIndex;
+  String _bgAssetForBiome(int biomeIdx, GardenTimeMood mood) {
     if (biomeIdx > 0) {
       return _extraBiomes[biomeIdx - 1];
     }
@@ -832,6 +893,8 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       GardenTimeMood.night => 'assets/images/garden/garden_bg_night.webp',
     };
   }
+
+  String _bgAssetFor(GardenTimeMood mood) => _bgAssetForBiome(_biomeIndex, mood);
 
   double _riverCenterXFor(int biomeIdx) => switch (biomeIdx) {
         1 => 0.56,
@@ -892,9 +955,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         (nx - f2X).abs() < 0.085) {
       return GardenElementZone.fountain;
     }
-    final bridgeReady = effective.hasGoldenBridge &&
-        effective.riverTier > 0 &&
-        (biomeIdx != 2 || effective.riverTier >= 2);
+    final bridgeReady = effective.hasGoldenBridge && effective.riverTier > 0;
     final bridgeY = biomeIdx == 2 ? 0.85 : 0.69;
     if (bridgeReady &&
         ny >= bridgeY - 0.18 &&
@@ -946,7 +1007,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         anchorY: cy,
         widthFactor: heroW,
         heightFactor: heroH,
-        cacheWidth: 520,
         category: GardenDhikrType.ikhlas,
         isHeroGlow: true,
       ));
@@ -957,7 +1017,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         anchorY: cy,
         widthFactor: 0.22,
         heightFactor: 0.31,
-        cacheWidth: 340,
         category: GardenDhikrType.ikhlas,
         isHeroGlow: true,
       ));
@@ -1001,7 +1060,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         widthFactor: w.$5,
         heightFactor: w.$5 * 1.44,
         flipX: w.$6,
-        cacheWidth: 260,
         category: GardenDhikrType.ikhlas,
       ));
     }
@@ -1030,8 +1088,11 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
   }) {
     if (riverTier <= 0) return false;
     final riverX = _riverCenterXFor(biomeIdx);
-    if (biomeIdx == 2 && riverTier == 1) {
-      return (x - 0.50).abs() < (0.125 + itemPadX) && y >= 0.48 && y <= 0.87;
+    if (biomeIdx == 2 &&
+        (x - 0.50).abs() < (0.125 + itemPadX) &&
+        y >= 0.48 &&
+        y <= 0.82) {
+      return true;
     }
     final double riverTop = biomeIdx == 2 ? 0.70 : 0.46;
     if (y < riverTop - 0.025) return false;
@@ -1076,7 +1137,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       final clearX = lm.assetPath == _spriteMarbleFountain
           ? 0.082
           : (lm.widthFactor * 0.44);
-      final maxFrontY = lm.assetPath == _spriteMarbleFountain ? 0.12 : 0.12;
+      const double maxFrontY = 0.12;
       if ((slot.x - lm.anchorX).abs() < clearX &&
           slot.y <= lm.anchorY + maxFrontY) {
         return true;
@@ -1192,7 +1253,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         anchorY: biomeIdx == 1 ? 0.59 : 0.58,
         widthFactor: 0.068,
         heightFactor: 0.175,
-        cacheWidth: 180,
         shadowScale: 0.55,
         isHeroGlow: true,
       ));
@@ -1205,7 +1265,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         widthFactor: 0.068,
         heightFactor: 0.175,
         flipX: biomeIdx != 1,
-        cacheWidth: 180,
         shadowScale: 0.55,
         isHeroGlow: true,
       ));
@@ -1218,14 +1277,11 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         anchorY: 0.81,
         widthFactor: 0.29,
         heightFactor: 0.37,
-        cacheWidth: 360,
         hideShadow: true,
       ));
     }
 
-    final bridgeReady = profile.hasGoldenBridge &&
-        profile.riverTier > 0 &&
-        (biomeIdx != 2 || profile.riverTier >= 2);
+    final bridgeReady = profile.hasGoldenBridge && profile.riverTier > 0;
     final double bridgeY = biomeIdx == 2 ? 0.85 : 0.69;
 
     if (profile.salawatRosesCount >= 15 || profile.palacesCount >= 5) {
@@ -1235,7 +1291,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         anchorY: 0.565,
         widthFactor: 0.155,
         heightFactor: 0.215,
-        cacheWidth: 320,
         shadowScale: 0.72,
         isHeroGlow: true,
       ));
@@ -1248,7 +1303,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         anchorY: bridgeY,
         widthFactor: biomeIdx == 2 ? 0.24 : 0.25,
         heightFactor: biomeIdx == 2 ? 0.17 : 0.185,
-        cacheWidth: 384,
         hideShadow: true,
         isHeroGlow: true,
       ));
@@ -1266,7 +1320,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         anchorY: f1Y,
         widthFactor: 0.132,
         heightFactor: 0.19,
-        cacheWidth: 260,
         shadowScale: 0.85,
         isHeroGlow: true,
       ));
@@ -1279,7 +1332,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         widthFactor: 0.132,
         heightFactor: 0.19,
         flipX: true,
-        cacheWidth: 260,
         shadowScale: 0.85,
         isHeroGlow: true,
       ));
@@ -1330,7 +1382,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         swayFactor: i < 12 ? 0.024 + (i % 3) * 0.005 : 0.0,
         flipX: slot.flipX,
         shadowScale: 0.70 * slot.scale * horizonScale,
-        cacheWidth: 220,
         category: GardenDhikrType.palm,
       ));
     }
@@ -1355,7 +1406,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
           heightFactor: 0.31 * slot.scale,
           flipX: slot.flipX,
           shadowScale: 0.70 * slot.scale,
-          cacheWidth: 220,
           category: GardenDhikrType.palm,
         ));
       }
@@ -1395,7 +1445,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         swayFactor: i < 12 ? 0.018 + (i % 2) * 0.005 : 0.0,
         flipX: slot.flipX,
         shadowScale: 0.80 * slot.scale * horizonScale,
-        cacheWidth: 220,
         category: GardenDhikrType.tree,
       ));
     }
@@ -1420,7 +1469,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
           heightFactor: 0.28 * slot.scale,
           flipX: slot.flipX,
           shadowScale: 0.80 * slot.scale,
-          cacheWidth: 220,
           category: GardenDhikrType.tree,
         ));
       }
@@ -1456,7 +1504,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         heightFactor: 0.135 * slot.scale,
         flipX: slot.flipX,
         shadowScale: 0.62 * slot.scale,
-        cacheWidth: 140,
         category: GardenDhikrType.salawat,
       ));
     }
@@ -1480,7 +1527,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
           heightFactor: 0.138 * slot.scale,
           flipX: slot.flipX,
           shadowScale: 0.62 * slot.scale,
-          cacheWidth: 140,
           category: GardenDhikrType.salawat,
         ));
       }
@@ -1516,7 +1562,6 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         heightFactor: 0.115 * slot.scale,
         flipX: slot.flipX,
         shadowScale: 0.70 * slot.scale,
-        cacheWidth: 140,
         category: GardenDhikrType.treasure,
         isHeroGlow: i < 4 && profile.treasureTier >= 3,
       ));
@@ -1561,41 +1606,47 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 550),
-                    child: ColorFiltered(
-                      key: ValueKey<String>('${bgAsset}_${mood.name}'),
-                      colorFilter: biomeIdx > 0 && isNight
-                          ? ColorFilter.mode(
-                              const Color(0xFF0A1D3A).withValues(alpha: 0.56),
-                              BlendMode.multiply,
-                            )
-                          : (biomeIdx > 0 && mood == GardenTimeMood.sunset
-                              ? ColorFilter.mode(
-                                  const Color(0xFFEA580C).withValues(alpha: 0.22),
-                                  BlendMode.softLight,
-                                )
-                              : const ColorFilter.mode(
-                                  Colors.transparent,
-                                  BlendMode.dst,
-                                )),
-                      child: Image.asset(
-                        bgAsset,
-                        fit: BoxFit.cover,
-                        width: width,
-                        height: widget.height,
-                        errorBuilder: (_, __, ___) => Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: isNight
-                                  ? const [Color(0xFF061026), Color(0xFF0A2E25)]
-                                  : const [Color(0xFF1E5F52), Color(0xFF0B2E22)],
-                            ),
-                          ),
+                  if (isNight)
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFF061026), Color(0xFF0A2E25)],
                         ),
                       ),
+                    )
+                  else
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFF1E5F52), Color(0xFF0B2E22)],
+                        ),
+                      ),
+                    ),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 550),
+                    child: Image.asset(
+                      bgAsset,
+                      key: ValueKey<String>('${bgAsset}_${mood.name}'),
+                      fit: BoxFit.cover,
+                      width: width,
+                      height: widget.height,
+                      cacheWidth: _bgCacheWidth,
+                      gaplessPlayback: true,
+                      color: biomeIdx > 0 && isNight
+                          ? const Color(0xFF0A1D3A).withValues(alpha: 0.56)
+                          : (biomeIdx > 0 && mood == GardenTimeMood.sunset
+                              ? const Color(0xFFEA580C).withValues(alpha: 0.22)
+                              : null),
+                      colorBlendMode: biomeIdx > 0 && isNight
+                          ? BlendMode.multiply
+                          : (biomeIdx > 0 && mood == GardenTimeMood.sunset
+                              ? BlendMode.softLight
+                              : null),
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                     ),
                   ),
                   Container(
@@ -1611,8 +1662,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
                       ),
                     ),
                   ),
-                  if (effectiveProfile.riverTier > 0 &&
-                      (biomeIdx != 2 || effectiveProfile.riverTier >= 2))
+                  if (effectiveProfile.riverTier > 0)
                     _buildRiverLayer(
                       width,
                       widget.height,
@@ -1750,12 +1800,12 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     final (cx, cy, label) = switch (type) {
       GardenDhikrType.palm => (
           biomeIdx == 1 || biomeIdx == 2 ? 0.76 : 0.22,
-          0.50,
+          0.52,
           '+١ 🌴',
         ),
       GardenDhikrType.tree => (
           biomeIdx == 1 || biomeIdx == 2 ? 0.22 : 0.76,
-          0.50,
+          0.52,
           '+١ 🌳',
         ),
       GardenDhikrType.treasure => (0.68, 0.74, '+١ 💎'),
@@ -1766,45 +1816,80 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         ),
       GardenDhikrType.salawat => (0.48, 0.72, '+١ 🌸'),
     };
+    const double badgeWidth = 88.0;
+    final double left = ((width * cx) - (badgeWidth / 2))
+        .clamp(8.0, math.max(8.0, width - badgeWidth - 8.0))
+        .toDouble();
+    final double baseTop =
+        (height * cy).clamp(24.0, math.max(24.0, height - 48.0)).toDouble();
 
-    return AnimatedBuilder(
-      animation: _burstController,
-      builder: (context, _) {
-        final t = _burstController.value;
-        if (t <= 0.0 || t >= 1.0) return const SizedBox.shrink();
-        final opacity = t < 0.2 ? (t / 0.2) : (1.0 - ((t - 0.2) / 0.8));
-        final dy = -t * 26.0;
-        return Positioned(
-          left: (width * cx) - 34,
-          top: (height * cy) + dy,
-          width: 68,
-          child: IgnorePointer(
-            child: Opacity(
-              opacity: opacity.clamp(0.0, 1.0),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF071A14).withValues(alpha: 0.84),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: const Color(0xFFFDE68A),
-                    width: 1.2,
-                  ),
-                ),
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.cairo(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold,
-                    color: const Color(0xFFFDE68A),
+    return Positioned(
+      left: left,
+      top: baseTop - 36,
+      width: badgeWidth,
+      height: 72,
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _burstController,
+          builder: (context, child) {
+            final status = _burstController.status;
+            final t = _burstController.value;
+            if (status == AnimationStatus.dismissed ||
+                status == AnimationStatus.completed ||
+                t >= 1.0) {
+              return const SizedBox.shrink();
+            }
+            final double opacity = t < 0.14
+                ? (t / 0.14)
+                : (t < 0.72 ? 1.0 : (1.0 - ((t - 0.72) / 0.28)));
+            final double scale = t < 0.20
+                ? (0.72 + 0.38 * Curves.easeOut.transform(t / 0.20))
+                : (t < 0.32 ? (1.10 - 0.10 * ((t - 0.20) / 0.12)) : 1.0);
+            final double offsetY = 36.0 - (t * 34.0);
+            return Transform.translate(
+              offset: Offset(0, offsetY),
+              child: Opacity(
+                opacity: opacity.clamp(0.0, 1.0),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Transform.scale(
+                    scale: scale,
+                    child: child,
                   ),
                 ),
               ),
+            );
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFF071A14).withValues(alpha: 0.90),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: const Color(0xFFFDE68A),
+                width: 1.4,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFFD4AF37).withValues(alpha: 0.45),
+                  blurRadius: 10,
+                  spreadRadius: 1,
+                ),
+              ],
+            ),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              style: GoogleFonts.cairo(
+                fontSize: 12.5,
+                fontWeight: FontWeight.bold,
+                color: const Color(0xFFFDE68A),
+              ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -1855,7 +1940,8 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
                 width: doveSize,
                 height: doveSize,
                 fit: BoxFit.contain,
-                cacheWidth: 144,
+                cacheWidth: _cacheWidthForSprite(_spriteParadiseDove),
+                gaplessPlayback: true,
                 filterQuality: FilterQuality.medium,
               );
               if (anchor.$4) {
@@ -1907,7 +1993,8 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
             child: Image.asset(
               _spriteRiverStream,
               fit: BoxFit.fill,
-              cacheWidth: 420,
+              cacheWidth: _cacheWidthForSprite(_spriteRiverStream),
+              gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
             ),
           ),
@@ -1992,7 +2079,8 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       height: spriteH,
       fit: BoxFit.contain,
       alignment: Alignment.bottomCenter,
-      cacheWidth: item.cacheWidth,
+      cacheWidth: _cacheWidthForSprite(item.assetPath),
+      gaplessPlayback: true,
       filterQuality: FilterQuality.medium,
     );
 
@@ -2268,7 +2356,7 @@ class _GardenAtmospherePainter extends CustomPainter {
         radius,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.8
+          ..strokeWidth = 3.2
           ..color = _goldLight.withValues(alpha: alpha),
       );
     }

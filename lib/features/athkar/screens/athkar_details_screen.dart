@@ -11,6 +11,7 @@ import '../models/dhikr_item.dart';
 import '../providers/athkar_view_model.dart';
 import '../services/athkar_audio_service.dart';
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
+import 'package:religious_tasks_app/core/navigation/app_route_tracker.dart';
 import 'package:religious_tasks_app/core/services/athkar_tracking_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
@@ -195,6 +196,12 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_isSleepAthkar) {
+      AppRouteTracker.instance.tagRoute(
+        ModalRoute.of(context),
+        AppRouteTracker.athkarRouteFor(isMorning: widget.isMorning),
+      );
+    }
     final globalIsDark = Theme.of(context).brightness == Brightness.dark;
     final themeProvider = Provider.of<ThemeProvider>(context);
     if (!_manualThemeOverride &&
@@ -512,7 +519,6 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
     setState(() {
       item.current++;
     });
-    DhikrGardenService.instance.recordFromAthkarItem(item.text);
     _saveProgress();
     final allIdx = _allAthkar.indexOf(item);
     if (allIdx != -1) {
@@ -1253,11 +1259,11 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
                   IconButton(
                     icon: const Icon(Icons.park_rounded),
                     tooltip: "بستان الذكر",
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const DhikrGardenScreen(),
-                      ),
+                    onPressed: () => AppRouteTracker.instance.openNamedOrPopBack(
+                      context: context,
+                      tag: AppRouteTracker.dhikrGardenRoute,
+                      builder: (_) => const DhikrGardenScreen(),
+                      checkEmbeddedGardenRoot: true,
                     ),
                   ),
                   IconButton(

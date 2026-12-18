@@ -7,8 +7,9 @@ import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 
 class TasbeehCounter extends StatefulWidget {
   final int count;
-  final VoidCallback onIncrement;
+  final bool Function() onIncrement;
   final bool isCompleted;
+  final bool requiresAuth;
   final int cycleSize;
   final Duration cooldownDuration;
 
@@ -17,6 +18,7 @@ class TasbeehCounter extends StatefulWidget {
     required this.count,
     required this.onIncrement,
     this.isCompleted = false,
+    this.requiresAuth = false,
     this.cycleSize = 33,
     this.cooldownDuration = const Duration(milliseconds: 1200),
   });
@@ -72,14 +74,14 @@ class _TasbeehCounterState extends State<TasbeehCounter>
 
   Future<void> _handleTap() async {
     if (widget.isCompleted) return;
-    if (_cooldownController.isAnimating) {
-      if (!_showSlowDownHint) {
+    final accepted = widget.onIncrement();
+    if (!accepted) {
+      if (_cooldownController.isAnimating && !_showSlowDownHint) {
         setState(() => _showSlowDownHint = true);
       }
       return;
     }
     _showSlowDownHint = false;
-    widget.onIncrement();
     _cooldownController.forward(from: 0.0);
     try {
       await _tapController.forward();
@@ -250,27 +252,35 @@ class _TasbeehCounterState extends State<TasbeehCounter>
                         Icon(
                           widget.isCompleted
                               ? Icons.emoji_events_rounded
-                              : Icons.touch_app_rounded,
+                              : (widget.requiresAuth
+                                  ? Icons.lock_outline_rounded
+                                  : Icons.touch_app_rounded),
                           size: 14,
-                          color: isDark ? Colors.white54 : Colors.black45,
+                          color: widget.requiresAuth
+                              ? _gold
+                              : (isDark ? Colors.white54 : Colors.black45),
                         ),
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
                             widget.isCompleted
                                 ? 'الهدف المليون'
-                                : (_showSlowDownHint
-                                    ? 'تمهّل وانطق الذكر بقلبك 🤍'
-                                    : 'اضغط للتسبيح'),
+                                : (widget.requiresAuth
+                                    ? 'اربط Gmail للتسبيح'
+                                    : (_showSlowDownHint
+                                        ? 'تمهّل وانطق الذكر بقلبك 🤍'
+                                        : 'اضغط للتسبيح')),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: _showSlowDownHint ? 10.5 : 11.5,
                               fontWeight: FontWeight.w600,
-                              color: _showSlowDownHint
-                                  ? (isDark ? _goldLight : emerald)
-                                  : (isDark ? Colors.white60 : Colors.black54),
+                              color: widget.requiresAuth
+                                  ? (isDark ? _goldLight : const Color(0xFF92400E))
+                                  : (_showSlowDownHint
+                                      ? (isDark ? _goldLight : emerald)
+                                      : (isDark ? Colors.white60 : Colors.black54)),
                             ),
                           ),
                         ),

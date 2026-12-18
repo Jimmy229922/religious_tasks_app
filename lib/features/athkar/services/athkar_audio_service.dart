@@ -28,6 +28,7 @@ class AthkarPlaybackState {
   final int currentRepeat;
   final int totalRepeats;
   final bool continuous;
+  final bool completedNaturally;
   final String? errorMessage;
 
   const AthkarPlaybackState({
@@ -39,6 +40,7 @@ class AthkarPlaybackState {
     required this.currentRepeat,
     required this.totalRepeats,
     required this.continuous,
+    this.completedNaturally = false,
     this.errorMessage,
   });
 
@@ -51,6 +53,7 @@ class AthkarPlaybackState {
     currentRepeat: 1,
     totalRepeats: 1,
     continuous: false,
+    completedNaturally: false,
   );
 
   bool get isActive => status != AthkarPlaybackStatus.idle;
@@ -64,6 +67,7 @@ class AthkarPlaybackState {
     int? currentRepeat,
     int? totalRepeats,
     bool? continuous,
+    bool? completedNaturally,
     String? errorMessage,
     bool clearTrack = false,
     bool clearError = false,
@@ -77,6 +81,7 @@ class AthkarPlaybackState {
       currentRepeat: clearTrack ? 1 : (currentRepeat ?? this.currentRepeat),
       totalRepeats: clearTrack ? 1 : (totalRepeats ?? this.totalRepeats),
       continuous: continuous ?? this.continuous,
+      completedNaturally: completedNaturally ?? this.completedNaturally,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
@@ -553,7 +558,7 @@ class AthkarAudioService {
       skipCompleted: _skipCompletedOnAutoAdvance,
     );
     if (nextIdx == null) {
-      await _finishToIdle();
+      await _finishToIdle(completedNaturally: true);
       return;
     }
 
@@ -612,13 +617,27 @@ class AthkarAudioService {
     } catch (_) {}
   }
 
-  Future<void> _finishToIdle() async {
+  Future<void> _finishToIdle({bool completedNaturally = false}) async {
     _playToken++;
     _sourceReadyToken = -1;
     _startedPlayingToken = -1;
     _completedToken = -1;
     await SharedAudioPlayerService.instance.releaseOwner(_ownerId);
-    _emitState(AthkarPlaybackState.idle);
+    _emitState(
+      completedNaturally
+          ? const AthkarPlaybackState(
+              status: AthkarPlaybackStatus.idle,
+              categoryKey: null,
+              categoryTitle: null,
+              allIndex: null,
+              audioTitle: null,
+              currentRepeat: 1,
+              totalRepeats: 1,
+              continuous: false,
+              completedNaturally: true,
+            )
+          : AthkarPlaybackState.idle,
+    );
   }
 
   Future<void> pause() async {

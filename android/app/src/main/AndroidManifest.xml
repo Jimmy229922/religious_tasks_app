@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -36,7 +37,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
@@ -131,7 +132,15 @@
             android:exported="false" />
 
         <receiver
+            android:name=".FloatingDhikrAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".AthkarBubbleWakeReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".FloatingDhikrDismissReceiver"
             android:exported="false" />
 
         <service
@@ -189,31 +198,18 @@
 
         <service
             android:name="com.ryanheise.audioservice.AudioService"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="mediaPlayback"
-            android:permission="android.permission.BIND_JOB_SERVICE">
-            <intent-filter>
-                <action android:name="android.intent.action.MEDIA_BUTTON" />
-            </intent-filter>
-        </service>
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            tools:replace="android:exported" />
 
         <receiver
             android:name="com.ryanheise.audioservice.MediaButtonReceiver"
-            android:exported="true"
-            android:permission="android.permission.BIND_JOB_SERVICE">
-            <intent-filter>
-                <action android:name="android.intent.action.MEDIA_BUTTON" />
-            </intent-filter>
-        </receiver>
+            tools:node="remove" />
 
         <service
             android:name="flutter.overlay.window.flutter_overlay_window.OverlayService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Religious daily tasks and dhikr reminders overlay"/>
-        </service>
+            tools:node="remove" />
 
         <service
             android:name="dev.fluttercommunity.plus.androidalarmmanager.AlarmService"

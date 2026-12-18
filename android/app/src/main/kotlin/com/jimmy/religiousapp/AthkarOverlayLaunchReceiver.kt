@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import flutter.overlay.window.flutter_overlay_window.OverlayService
 
 class AthkarOverlayLaunchReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -24,9 +23,7 @@ class AthkarOverlayLaunchReceiver : BroadcastReceiver() {
             else -> 9071
         }
 
-        try {
-            appContext.stopService(Intent(appContext, OverlayService::class.java))
-        } catch (_: Exception) {}
+        NativeOverlayController.closeOverlay(appContext)
 
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             putExtra("widget_target", target)

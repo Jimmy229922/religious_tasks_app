@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
+import 'package:religious_tasks_app/core/navigation/app_route_tracker.dart';
+import 'package:religious_tasks_app/core/services/app_navigation_config_service.dart';
 import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
@@ -82,9 +84,13 @@ class _TasksScreenState extends State<TasksScreen>
   @override
   void initState() {
     super.initState();
-    _tabPageController =
-        PageController(initialPage: _currentTabIndexNotifier.value);
+    _tabPageController = PageController(initialPage: 0);
     _currentTabIndexNotifier.addListener(_onTabChanged);
+    AppNavigationConfigService.instance.configNotifier
+        .addListener(_onNavConfigChanged);
+    BackupService.linkedGoogleEmailNotifier.addListener(_onLinkedGoogleChanged);
+    BackupService.backupRestoredTickNotifier.addListener(_onBackupRestoredSync);
+    unawaited(AppNavigationConfigService.instance.refreshFromCloud());
     WidgetsBinding.instance.addObserver(this);
     FcmPushService.instance.pendingTapDataNotifier.addListener(
       _onFcmNotificationTapped,
@@ -228,6 +234,13 @@ class _TasksScreenState extends State<TasksScreen>
 
   void _onTabChanged() {
     if (!mounted) return;
+    AppRouteTracker.instance.isEmbeddedGardenTabActive =
+        _currentTabIndexNotifier.value == 4;
+    if (_currentTabIndexNotifier.value == 4 &&
+        !AppNavigationConfigService.instance.configNotifier.value
+            .isLogicalTabVisible(4)) {
+      AppRouteTracker.instance.isEmbeddedGardenTabActive = false;
+    }
     try {
       Provider.of<CommunityViewModel>(context, listen: false)
           .setTabVisible(_currentTabIndexNotifier.value == 3);
@@ -240,6 +253,13 @@ class _TasksScreenState extends State<TasksScreen>
 
   void _syncCommunityBadgeOnStartup() {
     if (!mounted) return;
+    AppRouteTracker.instance.isEmbeddedGardenTabActive =
+        _currentTabIndexNotifier.value == 4;
+    if (_currentTabIndexNotifier.value == 4 &&
+        !AppNavigationConfigService.instance.configNotifier.value
+            .isLogicalTabVisible(4)) {
+      AppRouteTracker.instance.isEmbeddedGardenTabActive = false;
+    }
     try {
       final communityVm =
           Provider.of<CommunityViewModel>(context, listen: false);
@@ -386,6 +406,7 @@ class _TasksScreenState extends State<TasksScreen>
     if (_isLinkingGoogleBanner) return;
     setState(() => _isLinkingGoogleBanner = true);
     try {
+      final tickBefore = BackupService.backupRestoredTickNotifier.value;
       final email = await BackupService.selectGoogleAccount();
       if (!mounted) return;
       if (email == null) {
@@ -399,41 +420,8 @@ class _TasksScreenState extends State<TasksScreen>
         return;
       }
 
-      final existingCloud = await BackupService.getCloudBackupMetadata(email);
-      if (!mounted) return;
-      if (existingCloud != null) {
-        final restore = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => Directionality(
-            textDirection: TextDirection.rtl,
-            child: AlertDialog(
-              title: const Text('تم العثور على نسخة سحابية سابقة'),
-              content: Text(
-                'تم ربط حسابك ($email) ووجدنا نسخة محفوظة بتاريخ (${existingCloud['formattedDate']}).\n\nهل تريد استعادتها إلى هذا الهاتف؟',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('الاحتفاظ بالبيانات الحالية'),
-                ),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('استعادة النسخة'),
-                ),
-              ],
-            ),
-          ),
-        );
-        if (!mounted) return;
-        if (restore == true) {
-          await BackupService.restoreFromCloud(email);
-        } else {
-          await BackupService.uploadToCloud(email);
-        }
-      } else {
-        await BackupService.uploadToCloud(email);
-      }
-
+      final didRestore =
+          BackupService.backupRestoredTickNotifier.value > tickBefore;
       unawaited(ReferralVerificationService.instance.fetchMyProfile());
       if (mounted) {
         setState(() => _showGoogleLinkBanner = false);
@@ -444,9 +432,11 @@ class _TasksScreenState extends State<TasksScreen>
           );
         } catch (_) {}
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'تم ربط حساب Gmail وتفعيل رمز دعوتك وعلامة التوثيق ✓☁️',
+              didRestore
+                  ? 'تم ربط ($email) واستعادة أحدث نسخة احتياطية تلقائياً ✓☁️'
+                  : 'تم ربط حساب Gmail ($email) وتفعيل حسابك عبر التطبيق ✓☁️',
             ),
           ),
         );
@@ -577,8 +567,68 @@ class _TasksScreenState extends State<TasksScreen>
     }
   }
 
+  void _onNavConfigChanged() {
+    if (!mounted) return;
+    final visibleTabs = AppNavigationConfigService
+        .instance.configNotifier.value.visibleLogicalTabs;
+    if (!visibleTabs.contains(_currentTabIndexNotifier.value)) {
+      _currentTabIndexNotifier.value = 0;
+    }
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_tabPageController.hasClients) return;
+      final pageIdx = visibleTabs.indexOf(_currentTabIndexNotifier.value);
+      final targetPage = pageIdx >= 0 ? pageIdx : 0;
+      if (_tabPageController.page?.round() != targetPage) {
+        _tabPageController.jumpToPage(targetPage);
+      }
+    });
+  }
+
+  void _onLinkedGoogleChanged() {
+    if (!mounted) return;
+    unawaited(_refreshGoogleLinkBanner());
+    try {
+      unawaited(
+        Provider.of<NotificationsCenterViewModel>(context, listen: false)
+            .refreshNotifications(force: true),
+      );
+    } catch (_) {}
+  }
+
+  void _onBackupRestoredSync() {
+    if (!mounted) return;
+    unawaited(() async {
+      try {
+        await widget.themeProvider.reloadPreferences();
+      } catch (_) {}
+      if (!mounted) return;
+      try {
+        await Future.wait([
+          Provider.of<TasksViewModel>(context, listen: false).refreshAll(),
+          Provider.of<AthkarViewModel>(context, listen: false).loadDailyData(),
+        ]);
+      } catch (_) {}
+      unawaited(AppNotificationService().syncRecurringSchedules());
+      try {
+        if (mounted) {
+          unawaited(
+            Provider.of<NotificationsCenterViewModel>(context, listen: false)
+                .refreshNotifications(force: true),
+          );
+        }
+      } catch (_) {}
+    }());
+  }
+
   @override
   void dispose() {
+    BackupService.linkedGoogleEmailNotifier
+        .removeListener(_onLinkedGoogleChanged);
+    BackupService.backupRestoredTickNotifier
+        .removeListener(_onBackupRestoredSync);
+    AppNavigationConfigService.instance.configNotifier
+        .removeListener(_onNavConfigChanged);
     FcmPushService.instance.pendingTapDataNotifier.removeListener(
       _onFcmNotificationTapped,
     );
@@ -599,6 +649,7 @@ class _TasksScreenState extends State<TasksScreen>
       SystemNavigator.setFrameworkHandlesBack(true);
       Provider.of<TasksViewModel>(context, listen: false)
           .syncWidgetTasbeehDelta();
+      unawaited(AppNavigationConfigService.instance.refreshFromCloud());
       try {
         Provider.of<CommunityViewModel>(context, listen: false)
             .refreshFeedIfStale();
@@ -916,6 +967,7 @@ class _TasksScreenState extends State<TasksScreen>
     await Future.wait([
       vm.refreshAll(),
       athkarVm.loadDailyData(),
+      AppNavigationConfigService.instance.refreshFromCloud(force: true),
     ]);
     if (!mounted) return;
     setState(() => _lanternReplayTick++);
@@ -952,27 +1004,55 @@ class _TasksScreenState extends State<TasksScreen>
     );
   }
 
-  void _switchToTab(int targetIndex) {
+  void _switchToTab(int targetLogicalTab) {
+    final visibleTabs = AppNavigationConfigService
+        .instance.configNotifier.value.visibleLogicalTabs;
+    final targetPageIdx = visibleTabs.indexOf(targetLogicalTab);
+    if (targetPageIdx == -1) {
+      if (targetLogicalTab == 3) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const CommunityPostsScreen()),
+        );
+      } else if (targetLogicalTab == 4) {
+        AppRouteTracker.instance.openNamedOrPopBack(
+          context: context,
+          tag: AppRouteTracker.dhikrGardenRoute,
+          builder: (_) => const DhikrGardenScreen(),
+        );
+      } else if (targetLogicalTab == 5) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const IslamicVideosScreen()),
+        );
+      } else if (_currentTabIndexNotifier.value != 0) {
+        _switchToTab(0);
+      }
+      return;
+    }
+
     final current = _currentTabIndexNotifier.value;
-    if (current == targetIndex) return;
+    if (current == targetLogicalTab) return;
     _lastBackPressTime = null;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    final distance = (targetIndex - current).abs();
-    _currentTabIndexNotifier.value = targetIndex;
+    final currentPageIdx =
+        visibleTabs.indexOf(current).clamp(0, visibleTabs.length - 1);
+    final distance = (targetPageIdx - currentPageIdx).abs();
+    _currentTabIndexNotifier.value = targetLogicalTab;
     if (!_tabPageController.hasClients) return;
-    _programmaticTargetTab = targetIndex;
+    _programmaticTargetTab = targetPageIdx;
     if (distance > 1) {
-      _tabPageController.jumpToPage(targetIndex);
+      _tabPageController.jumpToPage(targetPageIdx);
       _programmaticTargetTab = null;
     } else {
       _tabPageController
           .animateToPage(
-        targetIndex,
+        targetPageIdx,
         duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
       )
           .whenComplete(() {
-        if (_programmaticTargetTab == targetIndex) {
+        if (_programmaticTargetTab == targetPageIdx) {
           _programmaticTargetTab = null;
         }
       });
@@ -1057,65 +1137,77 @@ class _TasksScreenState extends State<TasksScreen>
             ),
           ),
           child: SafeArea(
-            child: PageView.builder(
-              controller: _tabPageController,
-              itemCount: 6,
-              dragStartBehavior: DragStartBehavior.down,
-              physics: const _MainTabScrollPhysics(
-                parent: ClampingScrollPhysics(),
-              ),
-              onPageChanged: (index) {
-                if (_programmaticTargetTab != null &&
-                    _programmaticTargetTab != index) {
-                  return;
-                }
-                _programmaticTargetTab = null;
-                if (_currentTabIndexNotifier.value == index) return;
-                HapticFeedback.selectionClick();
-                _lastBackPressTime = null;
-                ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                _currentTabIndexNotifier.value = index;
-              },
-              itemBuilder: (context, tabIdx) {
-                if (tabIdx == 3) {
-                  return const _KeepAliveTabPage(
-                    key: ValueKey<int>(3),
-                    child: RepaintBoundary(
-                      child: CommunityPostsScreen(embedded: true),
-                    ),
-                  );
-                }
-                if (tabIdx == 4) {
-                  return const _KeepAliveTabPage(
-                    key: ValueKey<int>(4),
-                    child: RepaintBoundary(
-                      child: DhikrGardenScreen(embedded: true),
-                    ),
-                  );
-                }
-                return _KeepAliveTabPage(
-                  key: ValueKey<int>(tabIdx),
-                  child: RepaintBoundary(
-                    child: Consumer<TasksViewModel>(
-                      builder: (context, vm, _) {
-                        final allSunnah = vm.otherTasks;
-                        final displayedSunnah = _showRemainingSunnahOnly
-                            ? allSunnah.where((t) => !t.isCompleted).toList()
-                            : allSunnah;
-                        return _buildTabContent(
-                          tabIndex: tabIdx,
-                          context: context,
-                          vm: vm,
-                          isDark: isDark,
-                          backgroundColor: backgroundColor,
-                          iconColor: iconColor,
-                          textScale: textScale,
-                          allSunnah: allSunnah,
-                          displayedSunnah: displayedSunnah,
-                        );
-                      },
-                    ),
+            child: ValueListenableBuilder<AppNavigationConfig>(
+              valueListenable:
+                  AppNavigationConfigService.instance.configNotifier,
+              builder: (context, navConfig, _) {
+                final visibleTabs = navConfig.visibleLogicalTabs;
+                return PageView.builder(
+                  controller: _tabPageController,
+                  itemCount: visibleTabs.length,
+                  dragStartBehavior: DragStartBehavior.down,
+                  physics: const _MainTabScrollPhysics(
+                    parent: ClampingScrollPhysics(),
                   ),
+                  onPageChanged: (pageIndex) {
+                    if (_programmaticTargetTab != null &&
+                        _programmaticTargetTab != pageIndex) {
+                      return;
+                    }
+                    _programmaticTargetTab = null;
+                    if (pageIndex < 0 || pageIndex >= visibleTabs.length) {
+                      return;
+                    }
+                    final logicalIndex = visibleTabs[pageIndex];
+                    if (_currentTabIndexNotifier.value == logicalIndex) return;
+                    HapticFeedback.selectionClick();
+                    _lastBackPressTime = null;
+                    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                    _currentTabIndexNotifier.value = logicalIndex;
+                  },
+                  itemBuilder: (context, pageIdx) {
+                    final tabIdx = visibleTabs[pageIdx];
+                    if (tabIdx == 3) {
+                      return const _KeepAliveTabPage(
+                        key: ValueKey<int>(3),
+                        child: RepaintBoundary(
+                          child: CommunityPostsScreen(embedded: true),
+                        ),
+                      );
+                    }
+                    if (tabIdx == 4) {
+                      return const _KeepAliveTabPage(
+                        key: ValueKey<int>(4),
+                        child: RepaintBoundary(
+                          child: DhikrGardenScreen(embedded: true),
+                        ),
+                      );
+                    }
+                    return _KeepAliveTabPage(
+                      key: ValueKey<int>(tabIdx),
+                      child: RepaintBoundary(
+                        child: Consumer<TasksViewModel>(
+                          builder: (context, vm, _) {
+                            final allSunnah = vm.otherTasks;
+                            final displayedSunnah = _showRemainingSunnahOnly
+                                ? allSunnah.where((t) => !t.isCompleted).toList()
+                                : allSunnah;
+                            return _buildTabContent(
+                              tabIndex: tabIdx,
+                              context: context,
+                              vm: vm,
+                              isDark: isDark,
+                              backgroundColor: backgroundColor,
+                              iconColor: iconColor,
+                              textScale: textScale,
+                              allSunnah: allSunnah,
+                              displayedSunnah: displayedSunnah,
+                            );
+                          },
+                        ),
+                      ),
+                    );
+                  },
                 );
               },
             ),
@@ -1324,134 +1416,145 @@ class _TasksScreenState extends State<TasksScreen>
     );
   }
 
+  static const List<({int logicalIndex, String label, IconData icon})>
+      _allBottomNavItems = [
+    (logicalIndex: 0, label: 'الرئيسية', icon: Icons.home_rounded),
+    (logicalIndex: 1, label: 'العبادات', icon: Icons.task_alt_rounded),
+    (logicalIndex: 2, label: 'الخدمات', icon: Icons.grid_view_rounded),
+    (logicalIndex: 3, label: 'خواطر الخير', icon: Icons.volunteer_activism_rounded),
+    (logicalIndex: 4, label: 'بستان الذكر', icon: Icons.park_rounded),
+    (logicalIndex: 5, label: 'مرئيات دعوية', icon: Icons.ondemand_video_rounded),
+  ];
+
   Widget _buildBottomNavigationBar(BuildContext context, bool isDark) {
     const gold = Color(0xFFD4AF37);
     const goldLight = Color(0xFFFDE68A);
-    const items = [
-      (label: 'الرئيسية', icon: Icons.home_rounded),
-      (label: 'العبادات', icon: Icons.task_alt_rounded),
-      (label: 'الخدمات', icon: Icons.grid_view_rounded),
-      (label: 'خواطر الخير', icon: Icons.volunteer_activism_rounded),
-      (label: 'بستان الذكر', icon: Icons.park_rounded),
-      (label: 'مرئيات دعوية', icon: Icons.ondemand_video_rounded),
-    ];
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: context.appCardGradient,
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        ),
-        border: Border(
-          top: BorderSide(
-            color: gold.withValues(alpha: isDark ? 0.45 : 0.65),
-            width: 1.2,
+    return ValueListenableBuilder<AppNavigationConfig>(
+      valueListenable: AppNavigationConfigService.instance.configNotifier,
+      builder: (context, navConfig, _) {
+        final items = _allBottomNavItems
+            .where((item) => navConfig.isLogicalTabVisible(item.logicalIndex))
+            .toList(growable: false);
+
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: context.appCardGradient,
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+            ),
+            border: Border(
+              top: BorderSide(
+                color: gold.withValues(alpha: isDark ? 0.45 : 0.65),
+                width: 1.2,
+              ),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
+                blurRadius: 16,
+                offset: const Offset(0, -4),
+              ),
+            ],
           ),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
-            blurRadius: 16,
-            offset: const Offset(0, -4),
-          ),
-        ],
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          child: ValueListenableBuilder<int>(
-            valueListenable: _currentTabIndexNotifier,
-            builder: (context, currentTab, _) {
-              return Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: List.generate(items.length, (idx) {
-                  final item = items[idx];
-                  final selected = currentTab == idx;
-                  return Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        if (currentTab == idx) return;
-                        HapticFeedback.selectionClick();
-                        _switchToTab(idx);
-                      },
-                      behavior: HitTestBehavior.opaque,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOutCubic,
-                        margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                        padding: const EdgeInsets.symmetric(
-                            vertical: 7, horizontal: 2),
-                        decoration: BoxDecoration(
-                          gradient: selected
-                              ? const LinearGradient(
-                                  colors: [goldLight, gold],
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                )
-                              : null,
-                          color: selected ? null : Colors.transparent,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: selected ? gold : Colors.transparent,
-                            width: 1.1,
-                          ),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AnimatedScale(
-                              scale: selected ? 1.08 : 1.0,
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOutBack,
-                              child: idx == 3
-                                  ? _buildCommunityNavIcon(
-                                      context,
-                                      icon: item.icon,
-                                      selected: selected,
-                                      isDark: isDark,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: ValueListenableBuilder<int>(
+                valueListenable: _currentTabIndexNotifier,
+                builder: (context, currentTab, _) {
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: List.generate(items.length, (idx) {
+                      final item = items[idx];
+                      final selected = currentTab == item.logicalIndex;
+                      return Expanded(
+                        child: GestureDetector(
+                          onTap: () {
+                            if (currentTab == item.logicalIndex) return;
+                            HapticFeedback.selectionClick();
+                            _switchToTab(item.logicalIndex);
+                          },
+                          behavior: HitTestBehavior.opaque,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 7, horizontal: 2),
+                            decoration: BoxDecoration(
+                              gradient: selected
+                                  ? const LinearGradient(
+                                      colors: [goldLight, gold],
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
                                     )
-                                  : Icon(
-                                      item.icon,
-                                      size: 20,
+                                  : null,
+                              color: selected ? null : Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: selected ? gold : Colors.transparent,
+                                width: 1.1,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AnimatedScale(
+                                  scale: selected ? 1.08 : 1.0,
+                                  duration: const Duration(milliseconds: 220),
+                                  curve: Curves.easeOutBack,
+                                  child: item.logicalIndex == 3
+                                      ? _buildCommunityNavIcon(
+                                          context,
+                                          icon: item.icon,
+                                          selected: selected,
+                                          isDark: isDark,
+                                        )
+                                      : Icon(
+                                          item.icon,
+                                          size: 20,
+                                          color: selected
+                                              ? const Color(0xFF041D16)
+                                              : (isDark
+                                                  ? Colors.white60
+                                                  : const Color(0xFF475569)),
+                                        ),
+                                ),
+                                const SizedBox(height: 3),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    style: GoogleFonts.cairo(
+                                      fontSize: 10,
+                                      fontWeight: selected
+                                          ? FontWeight.bold
+                                          : FontWeight.w600,
                                       color: selected
                                           ? const Color(0xFF041D16)
                                           : (isDark
                                               ? Colors.white60
                                               : const Color(0xFF475569)),
                                     ),
-                            ),
-                            const SizedBox(height: 3),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                item.label,
-                                maxLines: 1,
-                                style: GoogleFonts.cairo(
-                                  fontSize: 10,
-                                  fontWeight: selected
-                                      ? FontWeight.bold
-                                      : FontWeight.w600,
-                                  color: selected
-                                      ? const Color(0xFF041D16)
-                                      : (isDark
-                                          ? Colors.white60
-                                          : const Color(0xFF475569)),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                   );
-                }),
-              );
-            },
+                },
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

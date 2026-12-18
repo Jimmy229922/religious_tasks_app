@@ -546,31 +546,36 @@ class CommunityViewModel extends ChangeNotifier {
     final optimisticCount =
         (oldCount + (optimisticLiked ? 1 : -1)).clamp(0, 1 << 30);
 
-    _replaceFeedPost(
+    _replacePostEverywhere(
       post.copyWith(isLikedByMe: optimisticLiked, likesCount: optimisticCount),
     );
     notifyListeners();
 
     try {
-      final server = await _service.toggleLike(post.id);
-      _replaceFeedPost(
+      final server = await _service.toggleLike(
+        post.id,
+        expectedCurrentLiked: oldLiked,
+      );
+      final resolvedCount =
+          server.likesCount >= 0 ? server.likesCount : oldCount;
+      _replacePostEverywhere(
         post.copyWith(
           isLikedByMe: server.liked,
-          likesCount: server.likesCount,
+          likesCount: resolvedCount,
         ),
       );
-      if (server.liked) {
+      if (!server.wasAlreadySynced && server.liked) {
         unawaited(
           ReferralVerificationService.instance.fetchMyProfile().then((_) {
             if (server.challengeJustGranted && !_isDisposed) {
-              unawaited(loadFeed());
+              unawaited(refreshAll());
             }
           }),
         );
       }
-      return server.challengeJustGranted;
+      return !server.wasAlreadySynced && server.challengeJustGranted;
     } catch (e) {
-      _replaceFeedPost(
+      _replacePostEverywhere(
         post.copyWith(isLikedByMe: oldLiked, likesCount: oldCount),
       );
       rethrow;
@@ -602,10 +607,14 @@ class CommunityViewModel extends ChangeNotifier {
     return _service.reportPost(postId, reason);
   }
 
-  void _replaceFeedPost(CommunityPost updated) {
-    final idx = _feedPosts.indexWhere((p) => p.id == updated.id);
-    if (idx != -1) {
-      _feedPosts[idx] = updated;
+  void _replacePostEverywhere(CommunityPost updated) {
+    final feedIdx = _feedPosts.indexWhere((p) => p.id == updated.id);
+    if (feedIdx != -1) {
+      _feedPosts[feedIdx] = updated;
+    }
+    final myIdx = _myPosts.indexWhere((p) => p.id == updated.id);
+    if (myIdx != -1) {
+      _myPosts[myIdx] = updated;
     }
   }
 

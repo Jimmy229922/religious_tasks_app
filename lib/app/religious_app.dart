@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -5,6 +7,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../core/constants/app_constants.dart';
+import '../core/navigation/app_route_tracker.dart';
+import '../core/services/backup_service.dart';
 import '../features/splash/screens/splash_screen.dart';
 import '../core/theme/theme_provider.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
@@ -23,6 +27,7 @@ class ReligiousApp extends StatefulWidget {
 class _ReligiousAppState extends State<ReligiousApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  bool _isShowingRemoteKickDialog = false;
   late final TextTheme _lightTextTheme =
       GoogleFonts.cairoTextTheme(ThemeData.light().textTheme);
   late final TextTheme _darkTextTheme =
@@ -44,9 +49,71 @@ class _ReligiousAppState extends State<ReligiousApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    BackupService.remoteSessionKickedNotifier
+        .addListener(_onRemoteSessionKicked);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _enableHighRefreshRate();
+      _showRemoteKickDialogIfNeeded();
     });
+  }
+
+  void _onRemoteSessionKicked() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _showRemoteKickDialogIfNeeded();
+      }
+    });
+  }
+
+  Future<void> _showRemoteKickDialogIfNeeded() async {
+    final msg = BackupService.remoteSessionKickedNotifier.value;
+    if (msg == null || msg.isEmpty || _isShowingRemoteKickDialog) return;
+    final dialogCtx = _navigatorKey.currentContext;
+    if (dialogCtx == null || !dialogCtx.mounted) return;
+
+    _isShowingRemoteKickDialog = true;
+    BackupService.clearRemoteSessionKickedNotice();
+    try {
+      await showDialog<void>(
+        context: dialogCtx,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: Row(
+            children: [
+              Icon(
+                Icons.devices_rounded,
+                color: Colors.amber.shade700,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'تم فتح الحساب على جهاز آخر',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            msg,
+            style: const TextStyle(height: 1.55, fontSize: 14),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('حسناً'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _isShowingRemoteKickDialog = false;
+      if (BackupService.remoteSessionKickedNotifier.value != null && mounted) {
+        _showRemoteKickDialogIfNeeded();
+      }
+    }
   }
 
   Future<void> _enableHighRefreshRate() async {
@@ -60,11 +127,14 @@ class _ReligiousAppState extends State<ReligiousApp>
     if (state == AppLifecycleState.resumed) {
       Provider.of<ThemeProvider>(context, listen: false).refreshPrayerPhase();
       _enableHighRefreshRate();
+      unawaited(BackupService.verifyActiveSession(force: true));
     }
   }
 
   @override
   void dispose() {
+    BackupService.remoteSessionKickedNotifier
+        .removeListener(_onRemoteSessionKicked);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -79,6 +149,7 @@ class _ReligiousAppState extends State<ReligiousApp>
 
     return MaterialApp(
       navigatorKey: _navigatorKey,
+      navigatorObservers: [AppRouteTracker.instance],
       debugShowCheckedModeBanner: false,
       title: kAppName,
       locale: const Locale('ar'),

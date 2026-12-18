@@ -40,6 +40,14 @@ class ReferralVerificationService {
     profileNotifier.value = null;
   }
 
+  Future<void> handleAuthChanged(String? uid) async {
+    if (uid == null || uid.isEmpty) {
+      clearCachedProfile();
+      return;
+    }
+    await fetchMyProfile();
+  }
+
   Future<String?> _getDeviceId() async {
     if (_cachedDeviceId != null) return _cachedDeviceId;
     try {

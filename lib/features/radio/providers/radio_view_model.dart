@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:religious_tasks_app/shared/services/audio/radio_service.dart';
+import 'package:religious_tasks_app/shared/services/telemetry/app_error_reporter.dart';
 
 class RadioViewModel extends ChangeNotifier {
   static const String _favoritesKey = 'favorite_radio_stations';
@@ -236,33 +237,34 @@ class RadioViewModel extends ChangeNotifier {
     return '$minutes:$seconds';
   }
 
+  static const MethodChannel _nativeOverlayChannel =
+      MethodChannel('religious_tasks_app/native_adhan');
+
   Future<void> _handleOverlay(int generation) async {
     bool isStale() => _isDisposed || generation != _overlayGeneration;
 
     if (isStale()) return;
     if (isPlaying) {
-      if (!await FlutterOverlayWindow.isPermissionGranted()) {
-        return;
-      }
-      if (isStale() || !isPlaying) return;
+      final hasPermission = await _nativeOverlayChannel
+              .invokeMethod<bool>('hasOverlayPermission') ??
+          false;
+      if (!hasPermission || isStale() || !isPlaying) return;
 
-      final bool isRunning = await FlutterOverlayWindow.isActive();
+      final isRunning = await _nativeOverlayChannel
+              .invokeMethod<bool>('isNativeOverlayActive', {
+            'mode': 'RADIO_MODE',
+          }) ??
+          false;
       if (isStale() || !isPlaying) return;
       if (!isRunning) {
-        await FlutterOverlayWindow.showOverlay(
-          enableDrag: true,
-          flag: OverlayFlag.defaultFlag,
-          width: 120,
-          height: 120,
-          alignment: OverlayAlignment.centerRight,
-        );
+        await _nativeOverlayChannel.invokeMethod<bool>('showNativeOverlay', {
+          'mode': 'RADIO_MODE',
+        });
       }
-      if (isStale() || !isPlaying) return;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      if (isStale() || !isPlaying) return;
-      await FlutterOverlayWindow.shareData("RADIO_MODE");
     } else {
-      await FlutterOverlayWindow.closeOverlay();
+      await _nativeOverlayChannel.invokeMethod<void>('closeNativeOverlay', {
+        'mode': 'RADIO_MODE',
+      });
     }
   }
 
@@ -291,9 +293,15 @@ class RadioViewModel extends ChangeNotifier {
         await _radioService.playStation(station);
         if (requestToken != _stationRequestToken) return;
         await _recordRecent(station.id);
-      } catch (e) {
+      } catch (e, stack) {
         if (requestToken != _stationRequestToken) return;
         debugPrint("Error in toggleStation: $e");
+        AppErrorReporter.instance.reportSilent(
+          e,
+          stack,
+          source: 'RadioViewModel.toggleStation',
+          context: <String, Object?>{'station_id': station.id},
+        );
         _isLoading = false;
         _currentStation = null;
         _errorMessage = 'تعذر الاتصال بالبث المباشر للمحطة، حاول مرة أخرى';

@@ -6,7 +6,6 @@ import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_overlay_window/flutter_overlay_window.dart' as overlay;
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
@@ -21,6 +20,7 @@ import 'notification_preferences.dart';
 import 'notification_preferences_service.dart';
 import 'dhikr_background_refresher.dart';
 import 'fcm_push_service.dart';
+import '../telemetry/app_error_reporter.dart';
 
 class AppNotificationService {
   static final AppNotificationService _instance =
@@ -88,7 +88,9 @@ class AppNotificationService {
   static const String athkarWakeChannelId = 'athkar_wake_v1';
   static const String communitySound = 'community_approved';
   static const String notificationChannelVersionKey =
-      'notification_channels_v19';
+      'notification_channels_v21';
+  static const String _legacyAthkarCleanupKey =
+      'athkar_floating_system_bar_cleanup_v2';
   static const String _lastRecurringSyncMsKey =
       'last_recurring_schedule_sync_ms_v1';
   static const Duration _recurringSyncCooldown = Duration(hours: 6);
@@ -102,7 +104,6 @@ class AppNotificationService {
   static const int _happinessJarDaysAhead = 14;
   static const int _khatmahReminderStartId = 8000;
   static const int _khatmahDaysAhead = 14;
-  static const int _dhikrScheduleWindowMinutes = 48 * 60;
   static const int _morningAthkarNotificationId = 3001;
   static const int _eveningAthkarNotificationId = 3002;
   static const int _dhikrAlarmId = 5000;
@@ -176,19 +177,6 @@ class AppNotificationService {
     }
   }
 
-  static const List<String> _dhikrTitles = [
-    'رِسَالَةٌ لَكَ ✨',
-    'طَهِّرْ لِسَانَكَ 🤍',
-    'دَقَائِقُ مِنْ وَقْتِكَ 🌿',
-    'زَادُكَ لِلْآخِرَةِ 🕌',
-    'هَمْسَةٌ إِيمَانِيَّةٌ 🌙',
-    'ذِكْرٌ وَأَجْرٌ 📿',
-    'نَفَحَاتُ الذِّكْرِ 🕊️',
-    'تَذْكِرَةٌ لِلْقَلْبِ 💛',
-    'بَرَكَةُ يَوْمِكَ 🌸',
-    'غِرَاسُ الْجَنَّةِ 🌴',
-  ];
-
   static Random _createSecureRandom() {
     try {
       return Random.secure();
@@ -252,7 +240,16 @@ class AppNotificationService {
 
   Future<void> syncRecurringSchedules({bool forceReschedule = true}) async {
     await _ensureInitialized();
+    await _ensureBackgroundRefreshScheduled();
     final sharedPrefs = await SharedPreferences.getInstance();
+    final preferences = await _preferencesService.load();
+
+    await scheduleSalawatNotifications(
+      settings: preferences,
+      forceReschedule: forceReschedule,
+      resyncDhikr: false,
+    );
+
     if (!forceReschedule) {
       final lastSyncMs = sharedPrefs.getInt(_lastRecurringSyncMsKey) ?? 0;
       final elapsedMs = DateTime.now().millisecondsSinceEpoch - lastSyncMs;
@@ -260,28 +257,262 @@ class AppNotificationService {
         return;
       }
     }
-    final preferences = await _preferencesService.load();
-    await scheduleMorningEveningAthkar(settings: preferences);
-    await scheduleSalawatNotifications(
-        settings: preferences,
-        forceReschedule: forceReschedule,
-        resyncDhikr: false);
+    await scheduleMorningEveningAthkar(
+      settings: preferences,
+      syncToCloud: false,
+    );
     await scheduleDhikrNotifications(
-        settings: preferences, forceReschedule: forceReschedule);
-    await scheduleHappinessJarNotifications(settings: preferences);
+      settings: preferences,
+      forceReschedule: forceReschedule,
+      syncToCloud: false,
+    );
+    await scheduleHappinessJarNotifications(
+      settings: preferences,
+      syncToCloud: false,
+    );
     await scheduleKhatmahDailyReminder();
+    await _syncAllCloudPushSchedules(
+      preferences: preferences,
+      awaitCloudSync: false,
+    );
     await sharedPrefs.setInt(
       _lastRecurringSyncMsKey,
       DateTime.now().millisecondsSinceEpoch,
     );
   }
 
+  Future<(PrayerTimes? today, PrayerTimes? tomorrow)>
+      _resolvePrayerTimesForAthkar(PrayerTimes? givenToday) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final latStr = prefs.getString('last_latitude');
+      final lngStr = prefs.getString('last_longitude');
+      if (latStr == null || lngStr == null) return (givenToday, null);
+      final lat = double.tryParse(latStr);
+      final lng = double.tryParse(lngStr);
+      if (lat == null || lng == null) return (givenToday, null);
+
+      final coordinates = Coordinates(lat, lng);
+      final savedMethod = prefs.getString('calculation_method');
+      CalculationMethod method = CalculationMethod.egyptian;
+      if (savedMethod != null) {
+        try {
+          method =
+              CalculationMethod.values.firstWhere((e) => e.name == savedMethod);
+        } catch (_) {}
+      }
+      final params = method.getParameters();
+      params.madhab = Madhab.shafi;
+
+      final notificationPrefs = await _preferencesService.load();
+      params.adjustments.fajr = notificationPrefs.getPrayerOffset('fajr');
+      params.adjustments.sunrise = notificationPrefs.getPrayerOffset('sunrise');
+      params.adjustments.dhuhr = notificationPrefs.getPrayerOffset('dhuhr');
+      params.adjustments.asr = notificationPrefs.getPrayerOffset('asr');
+      params.adjustments.maghrib = notificationPrefs.getPrayerOffset('maghrib');
+      params.adjustments.isha = notificationPrefs.getPrayerOffset('isha');
+
+      final today = givenToday ?? PrayerTimes.today(coordinates, params);
+      final tomorrowDate = DateTime.now().add(const Duration(days: 1));
+      final tomorrow = PrayerTimes(
+        coordinates,
+        DateComponents(tomorrowDate.year, tomorrowDate.month, tomorrowDate.day),
+        params,
+      );
+      return (today, tomorrow);
+    } catch (_) {
+      return (givenToday, null);
+    }
+  }
+
+  DateTime _nextDailyLocalTime(int hour, int minute) {
+    final now = DateTime.now();
+    var target = DateTime(now.year, now.month, now.day, hour, minute);
+    if (!target.isAfter(now.add(const Duration(seconds: 10)))) {
+      target = target.add(const Duration(days: 1));
+    }
+    return target;
+  }
+
+  ({
+    DateTime? morningLocal,
+    DateTime? eveningLocal,
+    DateTime? surahMulkLocal,
+    DateTime? happinessJarLocal,
+  }) _computeDailyScheduleTargets({
+    required NotificationPreferences preferences,
+    PrayerTimes? todayTimes,
+    PrayerTimes? tomorrowTimes,
+  }) {
+    final now = DateTime.now();
+
+    DateTime? morningLocal;
+    if (preferences.morningAthkarReminderEnabled) {
+      if (preferences.morningAthkarHour != null &&
+          preferences.morningAthkarMinute != null) {
+        morningLocal = _nextDailyLocalTime(
+          preferences.morningAthkarHour!,
+          preferences.morningAthkarMinute!,
+        );
+      } else if (todayTimes?.fajr != null) {
+        final todayFajr = todayTimes!.fajr.toLocal();
+        morningLocal = todayFajr.isAfter(now.add(const Duration(seconds: 10)))
+            ? todayFajr
+            : (tomorrowTimes?.fajr.toLocal() ??
+                todayFajr.add(const Duration(days: 1)));
+      } else {
+        morningLocal = _nextDailyLocalTime(5, 30);
+      }
+    }
+
+    DateTime? eveningLocal;
+    if (preferences.eveningAthkarReminderEnabled) {
+      if (preferences.eveningAthkarHour != null &&
+          preferences.eveningAthkarMinute != null) {
+        eveningLocal = _nextDailyLocalTime(
+          preferences.eveningAthkarHour!,
+          preferences.eveningAthkarMinute!,
+        );
+      } else if (todayTimes?.asr != null) {
+        final todayAsr = todayTimes!.asr.toLocal();
+        eveningLocal = todayAsr.isAfter(now.add(const Duration(seconds: 10)))
+            ? todayAsr
+            : (tomorrowTimes?.asr.toLocal() ??
+                todayAsr.add(const Duration(days: 1)));
+      } else {
+        eveningLocal = _nextDailyLocalTime(16, 0);
+      }
+    }
+
+    final surahMulkLocal = preferences.surahMulkBubbleEnabled
+        ? _nextDailyLocalTime(
+            preferences.surahMulkHour,
+            preferences.surahMulkMinute,
+          )
+        : null;
+
+    final happinessJarLocal = preferences.happinessJarEnabled
+        ? _nextDailyLocalTime(
+            preferences.happinessJarHour,
+            preferences.happinessJarMinute,
+          )
+        : null;
+
+    return (
+      morningLocal: morningLocal,
+      eveningLocal: eveningLocal,
+      surahMulkLocal: surahMulkLocal,
+      happinessJarLocal: happinessJarLocal,
+    );
+  }
+
+  String _formatUtcHhmm(DateTime localTime) {
+    final utc = localTime.toUtc();
+    return '${utc.hour.toString().padLeft(2, '0')}:'
+        '${utc.minute.toString().padLeft(2, '0')}';
+  }
+
+  Future<bool> _syncAllCloudPushSchedules({
+    required NotificationPreferences preferences,
+    PrayerTimes? prayerTimes,
+    bool awaitCloudSync = false,
+    bool force = false,
+  }) async {
+    final sharedPrefs = await SharedPreferences.getInstance();
+    final savedAnchor = sharedPrefs.getInt(dhikrCycleStartTimeKey) ??
+        DateTime.now().millisecondsSinceEpoch;
+    final nextFloatingDueUtc = preferences.hourlyDhikrEnabled
+        ? _computeNextFloatingDhikrDue(preferences, savedAnchor)
+        : null;
+    final (todayTimes, tomorrowTimes) =
+        await _resolvePrayerTimesForAthkar(prayerTimes);
+    final targets = _computeDailyScheduleTargets(
+      preferences: preferences,
+      todayTimes: todayTimes,
+      tomorrowTimes: tomorrowTimes,
+    );
+
+    final quietStartMin =
+        preferences.quietHoursStartHour * 60 + preferences.quietHoursStartMinute;
+    final quietEndMin =
+        preferences.quietHoursEndHour * 60 + preferences.quietHoursEndMinute;
+    final tzOffsetMin = DateTime.now().timeZoneOffset.inMinutes;
+
+    final future = FcmPushService.instance.syncAllPushSchedules(
+      morningEnabled: preferences.morningAthkarReminderEnabled,
+      morningUtcHhmm: targets.morningLocal != null
+          ? _formatUtcHhmm(targets.morningLocal!)
+          : null,
+      eveningEnabled: preferences.eveningAthkarReminderEnabled,
+      eveningUtcHhmm: targets.eveningLocal != null
+          ? _formatUtcHhmm(targets.eveningLocal!)
+          : null,
+      surahMulkEnabled: preferences.surahMulkBubbleEnabled,
+      surahMulkUtcHhmm: targets.surahMulkLocal != null
+          ? _formatUtcHhmm(targets.surahMulkLocal!)
+          : null,
+      autoFullscreen: preferences.autoAthkarFullscreenEnabled,
+      floatingDhikrEnabled: preferences.hourlyDhikrEnabled,
+      floatingDhikrIntervalMinutes: preferences.hourlyDhikrIntervalMinutes,
+      floatingDhikrNextDueAtUtc: nextFloatingDueUtc,
+      quietEnabled: preferences.quietHoursEnabled,
+      quietStartMinutes: quietStartMin,
+      quietEndMinutes: quietEndMin,
+      happinessJarEnabled: preferences.happinessJarEnabled,
+      happinessJarUtcHhmm: targets.happinessJarLocal != null
+          ? _formatUtcHhmm(targets.happinessJarLocal!)
+          : null,
+      tzOffsetMinutes: tzOffsetMin,
+      force: force,
+    );
+
+    if (awaitCloudSync) {
+      return await future;
+    }
+    unawaited(future);
+    return false;
+  }
+
   Future<void> scheduleMorningEveningAthkar({
+    PrayerTimes? prayerTimes,
     NotificationPreferences? settings,
+    bool syncToCloud = true,
   }) async {
     await _ensureInitialized();
+    final preferences = settings ?? await _preferencesService.load();
     await _plugin.cancel(_morningAthkarNotificationId);
     await _plugin.cancel(_eveningAthkarNotificationId);
+    await AndroidAlarmManager.cancel(_morningBubbleAlarmId);
+    await AndroidAlarmManager.cancel(_eveningBubbleAlarmId);
+
+    final (todayTimes, tomorrowTimes) =
+        await _resolvePrayerTimesForAthkar(prayerTimes);
+    final targets = _computeDailyScheduleTargets(
+      preferences: preferences,
+      todayTimes: todayTimes,
+      tomorrowTimes: tomorrowTimes,
+    );
+
+    try {
+      await _nativeAdhanChannel.invokeMethod<void>('scheduleAthkarAutoAlarms', {
+        'morningAtMillis': targets.morningLocal?.millisecondsSinceEpoch ?? 0,
+        'eveningAtMillis': targets.eveningLocal?.millisecondsSinceEpoch ?? 0,
+        'surahMulkAtMillis':
+            targets.surahMulkLocal?.millisecondsSinceEpoch ?? 0,
+      });
+    } on MissingPluginException {
+      // Safe no-op in non-Android tests
+    } catch (e) {
+      debugPrint('Error scheduling athkar bubble alarms: $e');
+    }
+
+    if (syncToCloud) {
+      await _syncAllCloudPushSchedules(
+        preferences: preferences,
+        prayerTimes: todayTimes,
+        awaitCloudSync: false,
+      );
+    }
   }
 
   Future<void> reschedulePrayerNotificationsFromSavedLocation({
@@ -358,8 +589,13 @@ class AppNotificationService {
         afterTomorrow: afterTomorrowTimes,
       );
       debugPrint("✅ Background prayer reschedule completed");
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint("Failed to reschedule prayers in background: $e");
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'AppNotificationService.reschedulePrayers',
+      );
     }
   }
 
@@ -511,11 +747,7 @@ class AppNotificationService {
       }
     }
 
-    await _scheduleAthkarBubbleAlarms(
-      today: today,
-      tomorrow: tomorrow,
-      preferences: preferences,
-    );
+    await _cancelAllLegacyAthkarBubbles();
   }
 
   Future<bool> rescheduleAthkarAlarmsOnly({
@@ -525,63 +757,21 @@ class AppNotificationService {
     try {
       await _ensureInitialized();
       final preferences = await _preferencesService.load();
-      final hasCustomMorning = preferences.morningAthkarHour != null &&
-          preferences.morningAthkarMinute != null;
-      final hasCustomEvening = preferences.eveningAthkarHour != null &&
-          preferences.eveningAthkarMinute != null;
-
-      PrayerTimes? today = prayerTimes;
-      PrayerTimes? tomorrow;
-
-      if (hasCustomMorning && hasCustomEvening) {
-        return await _scheduleAthkarBubbleAlarms(
-          today: today,
-          tomorrow: tomorrow,
-          preferences: preferences,
-          awaitCloudSync: awaitCloudSync,
-        );
-      }
-
-      if (today != null) {
-        final nextDay = DateTime.now().add(const Duration(days: 1));
-        tomorrow = PrayerTimes(
-          today.coordinates,
-          DateComponents(nextDay.year, nextDay.month, nextDay.day),
-          today.calculationParameters,
-        );
-      } else {
-        final prefs = await SharedPreferences.getInstance();
-        final lat = double.tryParse(prefs.getString('last_latitude') ?? '');
-        final lng = double.tryParse(prefs.getString('last_longitude') ?? '');
-        if (lat != null && lng != null) {
-          final coordinates = Coordinates(lat, lng);
-          final savedMethod = prefs.getString('calculation_method');
-          CalculationMethod method = CalculationMethod.egyptian;
-          if (savedMethod != null) {
-            try {
-              method = CalculationMethod.values
-                  .firstWhere((e) => e.name == savedMethod);
-            } catch (_) {}
-          }
-          final params = method.getParameters();
-          params.madhab = Madhab.shafi;
-          params.adjustments.fajr = preferences.getPrayerOffset('fajr');
-          params.adjustments.asr = preferences.getPrayerOffset('asr');
-          today = PrayerTimes.today(coordinates, params);
-          final nextDay = DateTime.now().add(const Duration(days: 1));
-          tomorrow = PrayerTimes(
-            coordinates,
-            DateComponents(nextDay.year, nextDay.month, nextDay.day),
-            params,
-          );
-        }
-      }
-
-      return await _scheduleAthkarBubbleAlarms(
-        today: today,
-        tomorrow: tomorrow,
+      await scheduleMorningEveningAthkar(
+        prayerTimes: prayerTimes,
+        settings: preferences,
+        syncToCloud: false,
+      );
+      await scheduleDhikrNotifications(
+        settings: preferences,
+        forceReschedule: false,
+        syncToCloud: false,
+      );
+      return await _syncAllCloudPushSchedules(
         preferences: preferences,
+        prayerTimes: prayerTimes,
         awaitCloudSync: awaitCloudSync,
+        force: awaitCloudSync,
       );
     } catch (e) {
       debugPrint('Error rescheduling Athkar alarms only: $e');
@@ -589,135 +779,49 @@ class AppNotificationService {
     }
   }
 
-  Future<bool> _scheduleAthkarBubbleAlarms({
-    required PrayerTimes? today,
-    required PrayerTimes? tomorrow,
-    required NotificationPreferences preferences,
-    bool awaitCloudSync = false,
-  }) async {
+  Future<void> _cancelAllLegacyAthkarBubbles() async {
     try {
-      final now = DateTime.now();
       await AndroidAlarmManager.cancel(_morningBubbleAlarmId);
       await AndroidAlarmManager.cancel(_eveningBubbleAlarmId);
-
-      DateTime morningAt;
-      if (preferences.morningAthkarHour != null &&
-          preferences.morningAthkarMinute != null) {
-        morningAt = DateTime(
-          now.year,
-          now.month,
-          now.day,
-          preferences.morningAthkarHour!,
-          preferences.morningAthkarMinute!,
-        );
-        if (!morningAt.isAfter(now)) {
-          morningAt = morningAt.add(const Duration(days: 1));
-        }
-      } else if (today != null) {
-        morningAt = today.fajr.isAfter(now)
-            ? today.fajr
-            : (tomorrow?.fajr ?? today.fajr.add(const Duration(days: 1)));
-      } else {
-        morningAt = DateTime(now.year, now.month, now.day, 5, 0);
-        if (!morningAt.isAfter(now)) {
-          morningAt = morningAt.add(const Duration(days: 1));
-        }
+      for (final id in const [7110, 7111, 7112, 7113, 7114, 7115, 7120]) {
+        await _plugin.cancel(id);
       }
-      DateTime eveningAt;
-      if (preferences.eveningAthkarHour != null &&
-          preferences.eveningAthkarMinute != null) {
-        eveningAt = DateTime(
-          now.year,
-          now.month,
-          now.day,
-          preferences.eveningAthkarHour!,
-          preferences.eveningAthkarMinute!,
-        );
-        if (!eveningAt.isAfter(now)) {
-          eveningAt = eveningAt.add(const Duration(days: 1));
-        }
-      } else if (today != null) {
-        eveningAt = today.asr.isAfter(now)
-            ? today.asr
-            : (tomorrow?.asr ?? today.asr.add(const Duration(days: 1)));
-      } else {
-        eveningAt = DateTime(now.year, now.month, now.day, 15, 0);
-        if (!eveningAt.isAfter(now)) {
-          eveningAt = eveningAt.add(const Duration(days: 1));
-        }
-      }
-
-      DateTime? surahMulkAt;
-      int surahMulkAtMillis = 0;
-      if (preferences.surahMulkBubbleEnabled) {
-        var mulkCandidate = DateTime(
-          now.year,
-          now.month,
-          now.day,
-          preferences.surahMulkHour,
-          preferences.surahMulkMinute,
-        );
-        if (!mulkCandidate.isAfter(now)) {
-          mulkCandidate = mulkCandidate.add(const Duration(days: 1));
-        }
-        surahMulkAt = mulkCandidate;
-        surahMulkAtMillis = mulkCandidate
-            .add(const Duration(seconds: 12))
-            .millisecondsSinceEpoch;
-      }
-
-      String toUtcHhmm(DateTime dt) {
-        final utc = dt.toUtc();
-        return '${utc.hour.toString().padLeft(2, '0')}:${utc.minute.toString().padLeft(2, '0')}';
-      }
-
-      await _nativeAdhanChannel.invokeMethod<void>(
-        'scheduleAthkarAutoAlarms',
-        {
-          'morningAtMillis': morningAt
-              .add(const Duration(seconds: 12))
-              .millisecondsSinceEpoch,
-          'eveningAtMillis': eveningAt
-              .add(const Duration(seconds: 12))
-              .millisecondsSinceEpoch,
-          'surahMulkAtMillis': surahMulkAtMillis,
-        },
-      );
-
-      if (awaitCloudSync) {
-        return await FcmPushService.instance.syncAthkarSchedule(
-          morningEnabled: true,
-          morningUtcHhmm: toUtcHhmm(morningAt),
-          eveningEnabled: true,
-          eveningUtcHhmm: toUtcHhmm(eveningAt),
-          surahMulkEnabled: preferences.surahMulkBubbleEnabled,
-          surahMulkUtcHhmm: surahMulkAt != null ? toUtcHhmm(surahMulkAt) : null,
-          autoFullscreen: preferences.autoAthkarFullscreenEnabled,
-          force: true,
-        );
-      }
-
-      unawaited(
-        FcmPushService.instance.syncAthkarSchedule(
-          morningEnabled: true,
-          morningUtcHhmm: toUtcHhmm(morningAt),
-          eveningEnabled: true,
-          eveningUtcHhmm: toUtcHhmm(eveningAt),
-          surahMulkEnabled: preferences.surahMulkBubbleEnabled,
-          surahMulkUtcHhmm: surahMulkAt != null ? toUtcHhmm(surahMulkAt) : null,
-          autoFullscreen: preferences.autoAthkarFullscreenEnabled,
-        ),
-      );
-      return false;
-    } catch (e) {
-      debugPrint('Error scheduling Athkar alarms: $e');
-      return false;
-    }
+      await _nativeAdhanChannel.invokeMethod<void>('cancelAllAthkarAutoAlarms');
+    } catch (_) {}
   }
 
-  Future<void> scheduleDhikrNotifications({
+  DateTime _computeNextFloatingDhikrDue(
+    NotificationPreferences preferences,
+    int anchorMillis,
+  ) {
+    final now = DateTime.now();
+    final safeInterval = preferences.hourlyDhikrIntervalMinutes.clamp(1, 240);
+    final intervalMs = safeInterval * 60 * 1000;
+    final anchor = anchorMillis > 0 ? anchorMillis : now.millisecondsSinceEpoch;
+    final elapsedSteps = ((now.millisecondsSinceEpoch - anchor) / intervalMs)
+        .floor()
+        .clamp(0, 1000000);
+    var candidateMs = anchor + ((elapsedSteps + 1) * intervalMs);
+    if (candidateMs <= now.millisecondsSinceEpoch) {
+      candidateMs = now.millisecondsSinceEpoch + intervalMs;
+    }
+    var candidate = DateTime.fromMillisecondsSinceEpoch(candidateMs);
+    if (preferences.quietHoursEnabled) {
+      final maxSkips = ((48 * 60) ~/ safeInterval) + 5;
+      var skips = 0;
+      while (preferences.isInQuietHours(candidate) && skips < maxSkips) {
+        candidate = candidate.add(Duration(minutes: safeInterval));
+        skips++;
+      }
+    }
+    return candidate.toUtc();
+  }
+
+  Future<bool> scheduleDhikrNotifications({
     NotificationPreferences? settings,
     bool forceReschedule = false,
+    bool awaitCloudSync = false,
+    bool syncToCloud = true,
   }) async {
     await _ensureInitialized();
     final preferences = settings ?? await _preferencesService.load();
@@ -732,166 +836,43 @@ class AppNotificationService {
         savedStartTime == null || intervalChanged || forceReschedule;
 
     await AndroidAlarmManager.cancel(_dhikrAlarmId);
+    await _cancelAllDhikrNotifications();
+    await sharedPrefs.setBool('dhikr_alarms_active_v1', false);
+
     if (!preferences.hourlyDhikrEnabled) {
+      await _cancelFloatingDhikrNativeChain();
       await closeDhikrOverlay();
-      final wasActive = sharedPrefs.getBool('dhikr_alarms_active_v1') ?? true;
-      if (wasActive) {
-        await _cancelAllDhikrNotifications();
-        await sharedPrefs.setBool('dhikr_alarms_active_v1', false);
-      }
-      return;
-    }
-
-    if (preferences.dhikrDisplayMode == DhikrDisplayMode.floatingOverlay) {
-      final wasActive = sharedPrefs.getBool('dhikr_alarms_active_v1') ?? true;
-      if (wasActive) {
-        await _cancelAllDhikrNotifications();
-        await sharedPrefs.setBool('dhikr_alarms_active_v1', false);
-      }
-      final floatingInterval = preferences.hourlyDhikrIntervalMinutes < 5
-          ? 5
-          : preferences.hourlyDhikrIntervalMinutes;
-      await AndroidAlarmManager.periodic(
-        Duration(minutes: floatingInterval),
-        _dhikrAlarmId,
-        dhikrAlarmCallback,
-        exact: false,
-        wakeup: false,
-        rescheduleOnReboot: true,
+      if (!syncToCloud) return false;
+      return await _syncAllCloudPushSchedules(
+        preferences: preferences,
+        awaitCloudSync: awaitCloudSync,
+        force: awaitCloudSync,
       );
-      return;
     }
 
-    await closeDhikrOverlay();
-    await sharedPrefs.setBool('dhikr_alarms_active_v1', true);
-
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final int anchorMillis;
     if (shouldInitCycle) {
-      final now = tz.TZDateTime.now(tz.local);
-      await sharedPrefs.setInt(
-          dhikrCycleStartTimeKey, now.millisecondsSinceEpoch);
+      anchorMillis = nowMs;
+      await sharedPrefs.setInt(dhikrCycleStartTimeKey, anchorMillis);
       await sharedPrefs.setInt(
           'saved_dhikr_interval', preferences.hourlyDhikrIntervalMinutes);
-
-      await _cancelAllDhikrNotifications();
+    } else {
+      anchorMillis = savedStartTime;
     }
 
-    final now = tz.TZDateTime.now(tz.local);
-    final intervalMinutes = preferences.hourlyDhikrIntervalMinutes;
+    await _scheduleFloatingDhikrNativeChain(
+      preferences: preferences,
+      anchorMillis: anchorMillis,
+      forceResetCycle: shouldInitCycle,
+    );
 
-    final cycleStartMillis = sharedPrefs.getInt(dhikrCycleStartTimeKey) ??
-        now.millisecondsSinceEpoch;
-    final cycleStart =
-        tz.TZDateTime.fromMillisecondsSinceEpoch(tz.local, cycleStartMillis);
-    final intervalSeconds = intervalMinutes * 60;
-    final secondsSinceStart = now.difference(cycleStart).inSeconds;
-    final elapsedCycles =
-        secondsSinceStart < 0 ? 0 : (secondsSinceStart ~/ intervalSeconds);
-    final lastGridPoint =
-        cycleStart.add(Duration(seconds: elapsedCycles * intervalSeconds));
-
-    int reqCount = (_dhikrScheduleWindowMinutes / intervalMinutes).ceil();
-    final scheduleCount = reqCount > 64 ? 64 : reqCount;
-
-    final pendingSlots = <({int id, tz.TZDateTime time})>[];
-    for (var i = 1; i <= scheduleCount; i++) {
-      final scheduledTime =
-          lastGridPoint.add(Duration(minutes: intervalMinutes * i));
-      if (scheduledTime.isBefore(now.add(const Duration(seconds: 5)))) continue;
-
-      if (preferences.isInQuietHours(scheduledTime) ||
-          _collidesWithSalawat(scheduledTime, preferences, sharedPrefs) ||
-          _collidesWithDailyWindows(scheduledTime, preferences)) {
-        await _plugin.cancel(_dhikrNotificationStartId + i - 1);
-        continue;
-      }
-
-      pendingSlots.add((id: _dhikrNotificationStartId + i - 1, time: scheduledTime));
-    }
-
-    if (pendingSlots.isEmpty) return;
-
-    final randomPhrases = await _drawRandomDhikrs(sharedPrefs, pendingSlots.length);
-    final rng = _createSecureRandom();
-    int? lastTitleIdx;
-
-    for (var idx = 0; idx < pendingSlots.length; idx++) {
-      final slot = pendingSlots[idx];
-      final phrase = randomPhrases[idx];
-      int titleIdx = rng.nextInt(_dhikrTitles.length);
-      if (_dhikrTitles.length > 1 && titleIdx == lastTitleIdx) {
-        titleIdx = (titleIdx + 1 + rng.nextInt(_dhikrTitles.length - 1)) %
-            _dhikrTitles.length;
-      }
-      lastTitleIdx = titleIdx;
-
-      await _safeZonedSchedule(
-        slot.id,
-        _dhikrTitles[titleIdx],
-        phrase,
-        slot.time,
-        _buildDhikrNotificationDetails(phrase: phrase),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      );
-    }
-  }
-
-  bool _collidesWithDailyWindows(
-    tz.TZDateTime candidate,
-    NotificationPreferences preferences,
-  ) {
-    bool isCloseToTime(int hour, int minute) {
-      final target = DateTime(
-        candidate.year,
-        candidate.month,
-        candidate.day,
-        hour,
-        minute,
-      );
-      return candidate.difference(target).inSeconds.abs() <= 120;
-    }
-
-    if (preferences.happinessJarEnabled &&
-        isCloseToTime(
-            preferences.happinessJarHour, preferences.happinessJarMinute)) {
-      return true;
-    }
-    if (preferences.morningAthkarHour != null &&
-        preferences.morningAthkarMinute != null &&
-        isCloseToTime(
-            preferences.morningAthkarHour!, preferences.morningAthkarMinute!)) {
-      return true;
-    }
-    if (preferences.eveningAthkarHour != null &&
-        preferences.eveningAthkarMinute != null &&
-        isCloseToTime(
-            preferences.eveningAthkarHour!, preferences.eveningAthkarMinute!)) {
-      return true;
-    }
-    if (preferences.surahMulkBubbleEnabled &&
-        isCloseToTime(preferences.surahMulkHour, preferences.surahMulkMinute)) {
-      return true;
-    }
-    return false;
-  }
-
-  bool _collidesWithSalawat(
-    tz.TZDateTime candidate,
-    NotificationPreferences preferences,
-    SharedPreferences sharedPrefs,
-  ) {
-    if (!preferences.salawatReminderEnabled) return false;
-    final salawatIntervalMin = preferences.salawatIntervalMinutes;
-    if (salawatIntervalMin <= 0) return false;
-    final salawatStartMillis = sharedPrefs.getInt(salawatCycleStartTimeKey);
-    if (salawatStartMillis == null) return false;
-
-    final intervalSec = salawatIntervalMin * 60;
-    final diffSec =
-        ((candidate.millisecondsSinceEpoch - salawatStartMillis) / 1000)
-            .round();
-    final mod = ((diffSec % intervalSec) + intervalSec) % intervalSec;
-    final nearestDistSec = mod < (intervalSec - mod) ? mod : (intervalSec - mod);
-    return nearestDistSec <= 90;
+    if (!syncToCloud) return false;
+    return await _syncAllCloudPushSchedules(
+      preferences: preferences,
+      awaitCloudSync: awaitCloudSync,
+      force: awaitCloudSync,
+    );
   }
 
   Future<void> _cancelAllDhikrNotifications() async {
@@ -899,114 +880,206 @@ class AppNotificationService {
       for (int i = 0; i < 64; i++) {
         await _plugin.cancel(_dhikrNotificationStartId + i);
       }
+      await _plugin.cancel(889);
     } catch (e) {
       debugPrint('Error canceling dhikr notifications: $e');
     }
   }
 
+  static const String activeOverlayModeKey = 'active_overlay_mode_v1';
+  static const String activeOverlayDhikrTextKey = 'active_overlay_dhikr_text_v1';
+  static const String activeOverlaySeqKey = 'active_overlay_seq_v1';
+  static const String _lastFloatingDhikrShownMsKey =
+      'last_floating_dhikr_shown_ms_v1';
+
   @pragma('vm:entry-point')
   static Future<void> dhikrAlarmCallback() async {
+    await showFloatingDhikrFromBackground(fromScheduledTrigger: true);
+  }
+
+  static Future<bool> showFloatingDhikrFromFcm() async {
+    return showFloatingDhikrFromBackground(
+      fromFcm: true,
+      fromScheduledTrigger: true,
+    );
+  }
+
+  static Future<bool> showFloatingDhikrFromBackground({
+    bool fromFcm = false,
+    bool fromScheduledTrigger = false,
+  }) async {
     try {
       final sharedPrefs = await SharedPreferences.getInstance();
       try {
         await sharedPrefs.reload();
       } catch (_) {}
       final prefs = await NotificationPreferencesService().load();
-      if (!prefs.hourlyDhikrEnabled ||
-          prefs.dhikrDisplayMode != DhikrDisplayMode.floatingOverlay) {
-        return;
+      if (!prefs.hourlyDhikrEnabled) {
+        return false;
       }
       if (prefs.isInQuietHours(DateTime.now())) {
-        return;
+        return false;
+      }
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (fromScheduledTrigger) {
+        final activeMode = sharedPrefs.getString(activeOverlayModeKey) ?? '';
+        final isAthkarBubbleMode = activeMode == 'ATHKAR_MORNING' ||
+            activeMode == 'ATHKAR_EVENING' ||
+            activeMode == 'SURAH_MULK';
+        final isAthkarBubbleActive = isAthkarBubbleMode &&
+            (await _nativeAdhanChannel.invokeMethod<bool>(
+                  'isNativeOverlayActive',
+                  {'mode': activeMode},
+                ) ??
+                false);
+        if (isAthkarBubbleActive) {
+          return false;
+        }
+        final lastShownMs =
+            sharedPrefs.getInt(_lastFloatingDhikrShownMsKey) ?? 0;
+        final minGapMs = (prefs.hourlyDhikrIntervalMinutes * 60000 * 0.55)
+            .round()
+            .clamp(45000, 1800000);
+        if (lastShownMs > 0 && nowMs - lastShownMs < minGapMs) {
+          return false;
+        }
       }
       final drawn = await _drawRandomDhikrs(sharedPrefs, 1);
-      final phrase = drawn.isNotEmpty ? drawn.first : 'سُبْحَانَ اللَّهِ';
-      await _showFloatingDhikrText(phrase);
+      final phrase = drawn.isNotEmpty ? drawn.first : _dhikrPhrases.first;
+      final shown = await _showFloatingDhikrText(phrase);
+      if (shown) {
+        await sharedPrefs.setInt(_lastFloatingDhikrShownMsKey, nowMs);
+        await sharedPrefs.setInt(dhikrCycleStartTimeKey, nowMs);
+        if (fromFcm) {
+          unawaited(
+            AppNotificationService().scheduleDhikrNotifications(
+              settings: prefs,
+              forceReschedule: false,
+            ),
+          );
+        }
+      }
+      return shown;
     } catch (e) {
-      debugPrint("Dhikr alarm callback failed: $e");
+      debugPrint('Dhikr background trigger failed: $e');
+      return false;
     }
   }
 
   Future<bool> ensureFloatingDhikrPermission() async {
     try {
-      if (await overlay.FlutterOverlayWindow.isPermissionGranted()) return true;
-      await overlay.FlutterOverlayWindow.requestPermission();
-      return await overlay.FlutterOverlayWindow.isPermissionGranted();
+      final granted = await _nativeAdhanChannel
+              .invokeMethod<bool>('hasOverlayPermission') ??
+          false;
+      if (granted) return true;
+      await _nativeAdhanChannel.invokeMethod<void>('requestOverlayPermission');
+      return await _nativeAdhanChannel
+              .invokeMethod<bool>('hasOverlayPermission') ??
+          false;
     } catch (e) {
       return false;
     }
   }
 
   Future<void> closeDhikrOverlay() async {
-    if (await overlay.FlutterOverlayWindow.isActive()) {
-      await overlay.FlutterOverlayWindow.closeOverlay();
-    }
-  }
-
-  static Future<void> _showFloatingDhikrText(String text) async {
-    if (!(await overlay.FlutterOverlayWindow.isPermissionGranted())) return;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('active_overlay_mode_v1', 'DHIKR');
-
-    if (await overlay.FlutterOverlayWindow.isActive()) {
-      await overlay.FlutterOverlayWindow.shareData(text);
-      return;
-    }
-
-    await overlay.FlutterOverlayWindow.showOverlay(
-      enableDrag: true,
-      overlayTitle: "الذكر اليومي",
-      overlayContent: text,
-      flag: overlay.OverlayFlag.defaultFlag,
-      alignment: overlay.OverlayAlignment.topRight,
-      visibility: overlay.NotificationVisibility.visibilityPublic,
-      positionGravity: overlay.PositionGravity.right,
-      height: 200,
-      width: 800,
-    );
-
-    // Give some time for overlay to initialize before sharing data
-    await Future.delayed(const Duration(milliseconds: 600));
-    await overlay.FlutterOverlayWindow.shareData(text);
-  }
-
-  static Future<bool> showAthkarBubbleOverlay(String mode) async {
     try {
-      if (!(await overlay.FlutterOverlayWindow.isPermissionGranted())) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(activeOverlayDhikrTextKey);
+      if (prefs.getString(activeOverlayModeKey) == 'DHIKR') {
+        await prefs.remove(activeOverlayModeKey);
+      }
+    } catch (_) {}
+    try {
+      await _nativeAdhanChannel.invokeMethod<void>('closeNativeOverlay', {
+        'mode': 'DHIKR',
+      });
+    } catch (_) {}
+  }
+
+  static Future<bool> _showFloatingDhikrText(String text) async {
+    try {
+      final granted = await _nativeAdhanChannel
+              .invokeMethod<bool>('hasOverlayPermission') ??
+          false;
+      if (!granted) {
         return false;
       }
 
+      final seq = DateTime.now().microsecondsSinceEpoch;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('active_overlay_mode_v1', mode);
+      await prefs.setString(activeOverlayModeKey, 'DHIKR');
+      await prefs.setString(activeOverlayDhikrTextKey, text);
+      await prefs.setInt(activeOverlaySeqKey, seq);
 
-      if (await overlay.FlutterOverlayWindow.isActive()) {
-        await overlay.FlutterOverlayWindow.closeOverlay();
-        await Future.delayed(const Duration(milliseconds: 250));
+      return await _nativeAdhanChannel.invokeMethod<bool>('showNativeOverlay', {
+            'mode': 'DHIKR',
+            'text': text,
+          }) ??
+          false;
+    } catch (e, stack) {
+      debugPrint('Error showing floating dhikr text: $e');
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'AppNotificationService.showFloatingDhikr',
+      );
+      return false;
+    }
+  }
+
+  static Future<bool> showAthkarBubbleFromBackground(String mode) async {
+    try {
+      final sharedPrefs = await SharedPreferences.getInstance();
+      try {
+        await sharedPrefs.reload();
+      } catch (_) {}
+      final prefs = await NotificationPreferencesService().load();
+      final enabled = switch (mode) {
+        'ATHKAR_MORNING' => prefs.morningAthkarReminderEnabled,
+        'ATHKAR_EVENING' => prefs.eveningAthkarReminderEnabled,
+        'SURAH_MULK' => prefs.surahMulkBubbleEnabled,
+        _ => false,
+      };
+      if (!enabled) return false;
+      final shown = await _showAthkarBubbleOverlay(mode);
+      if (shown) {
+        await sharedPrefs.setInt(
+          'last_bubble_trigger_${mode}_ms',
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      }
+      return shown;
+    } catch (e) {
+      debugPrint('Athkar bubble trigger failed: $e');
+      return false;
+    }
+  }
+
+  static Future<bool> _showAthkarBubbleOverlay(String mode) async {
+    try {
+      final granted = await _nativeAdhanChannel
+              .invokeMethod<bool>('hasOverlayPermission') ??
+          false;
+      if (!granted) {
+        return false;
       }
 
-      await overlay.FlutterOverlayWindow.showOverlay(
-        enableDrag: true,
-        overlayTitle: switch (mode) {
-          'ATHKAR_MORNING' => 'أذكار الصباح',
-          'SURAH_MULK' => 'سورة الملك',
-          _ => 'أذكار المساء',
-        },
-        overlayContent: mode,
-        flag: overlay.OverlayFlag.defaultFlag,
-        alignment: overlay.OverlayAlignment.topRight,
-        visibility: overlay.NotificationVisibility.visibilityPublic,
-        positionGravity: overlay.PositionGravity.none,
-        startPosition: const overlay.OverlayPosition(2, 90),
-        height: 320,
-        width: 220,
-      );
+      final seq = DateTime.now().microsecondsSinceEpoch;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(activeOverlayModeKey, mode);
+      await prefs.setInt(activeOverlaySeqKey, seq);
 
-      await Future.delayed(const Duration(milliseconds: 400));
-      await overlay.FlutterOverlayWindow.shareData(mode);
-      return true;
-    } catch (e) {
-      debugPrint('Error showing Athkar bubble overlay: $e');
+      return await _nativeAdhanChannel.invokeMethod<bool>('showNativeOverlay', {
+            'mode': mode,
+          }) ??
+          false;
+    } catch (e, stack) {
+      debugPrint('Error showing athkar bubble overlay: $e');
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'AppNotificationService.showAthkarBubble',
+      );
       return false;
     }
   }
@@ -1015,17 +1088,25 @@ class AppNotificationService {
     await _ensureInitialized();
     final granted = await ensureFloatingDhikrPermission();
     if (!granted) return false;
-    return showAthkarBubbleOverlay(mode);
+    return _showAthkarBubbleOverlay(mode);
+  }
+
+  Future<bool> canScheduleExactAlarms() async {
+    try {
+      return await _nativeAdhanChannel
+              .invokeMethod<bool>('canScheduleExactAlarms') ??
+          true;
+    } catch (_) {
+      return true;
+    }
   }
 
   Future<bool> ensureExactAlarmPermission() async {
     try {
-      final allowed = await _nativeAdhanChannel
-              .invokeMethod<bool>('canScheduleExactAlarms') ??
-          true;
+      final allowed = await canScheduleExactAlarms();
       if (allowed) return true;
       await _nativeAdhanChannel.invokeMethod<void>('requestExactAlarmPermission');
-      return false;
+      return await canScheduleExactAlarms();
     } catch (_) {
       return true;
     }
@@ -1050,47 +1131,17 @@ class AppNotificationService {
     );
   }
 
-  Future<void> testDhikrNotification({
+  Future<bool> testDhikrNotification({
     bool respectSelectedMode = true,
   }) async {
     try {
       await _ensureInitialized();
       final sharedPrefs = await SharedPreferences.getInstance();
-      final preferences = await _preferencesService.load();
       final drawn = await _drawRandomDhikrs(sharedPrefs, 1);
       final phrase = drawn.isNotEmpty ? drawn.first : _dhikrPhrases.first;
-      final title =
-          _dhikrTitles[_createSecureRandom().nextInt(_dhikrTitles.length)];
-
-      if (respectSelectedMode &&
-          preferences.dhikrDisplayMode == DhikrDisplayMode.floatingOverlay) {
-        await _showFloatingDhikrText(phrase);
-        return;
-      }
-
-      try {
-        await _plugin.show(
-          889,
-          title,
-          phrase,
-          _buildDhikrNotificationDetails(
-            phrase: phrase,
-            fullScreenIntent: false,
-          ),
-        );
-      } catch (e) {
-        if (!_isInvalidSoundError(e)) rethrow;
-        await _plugin.show(
-          889,
-          title,
-          phrase,
-          _buildDhikrNotificationDetails(
-            phrase: phrase,
-            useCustomSound: false,
-            fullScreenIntent: false,
-          ),
-        );
-      }
+      final granted = await ensureFloatingDhikrPermission();
+      if (!granted) return false;
+      return _showFloatingDhikrText(phrase);
     } catch (e, stack) {
       debugPrint('Error in testDhikrNotification: $e\n$stack');
       rethrow;
@@ -1108,88 +1159,47 @@ class AppNotificationService {
 
     final savedInterval = sharedPrefs.getInt('saved_salawat_interval');
     final savedStartTime = sharedPrefs.getInt(salawatCycleStartTimeKey);
-
-    bool intervalChanged = savedInterval != preferences.salawatIntervalMinutes;
-    bool shouldInitCycle =
+    final intervalChanged =
+        savedInterval != preferences.salawatIntervalMinutes;
+    final shouldInitCycle =
         savedStartTime == null || intervalChanged || forceReschedule;
 
+    for (int i = 0; i < 64; i++) {
+      await _plugin.cancel(_salawatNotificationStartId + i);
+    }
+
     if (!preferences.salawatReminderEnabled) {
-      final wasActive = sharedPrefs.getBool('salawat_alarms_active_v1') ?? true;
-      if (wasActive) {
-        await _cancelAllSalawatNotifications();
-        await sharedPrefs.setBool('salawat_alarms_active_v1', false);
-      }
-      if (resyncDhikr && preferences.hourlyDhikrEnabled) {
-        await scheduleDhikrNotifications(
-            settings: preferences, forceReschedule: false);
-      }
+      await _cancelAllSalawatNotifications();
+      await sharedPrefs.setBool('salawat_alarms_active_v1', false);
       return;
     }
-    await sharedPrefs.setBool('salawat_alarms_active_v1', true);
 
-    final dhikrStartMillis = sharedPrefs.getInt(dhikrCycleStartTimeKey);
-    final halfOffsetMs =
-        ((preferences.salawatIntervalMinutes * 60 * 1000) ~/ 2)
-            .clamp(120000, 900000);
-    final syncedWithDhikrOrigin = savedStartTime != null &&
-        dhikrStartMillis != null &&
-        (savedStartTime - dhikrStartMillis).abs() < 60000;
-
-    if (shouldInitCycle || syncedWithDhikrOrigin) {
-      final now = tz.TZDateTime.now(tz.local);
-      final baseMillis = dhikrStartMillis != null &&
-              (now.millisecondsSinceEpoch - dhikrStartMillis).abs() < 60000
-          ? dhikrStartMillis + halfOffsetMs
-          : (syncedWithDhikrOrigin
-              ? savedStartTime + halfOffsetMs
-              : now.millisecondsSinceEpoch + halfOffsetMs);
-      await sharedPrefs.setInt(salawatCycleStartTimeKey, baseMillis);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final int anchorMillis;
+    if (shouldInitCycle) {
+      anchorMillis = nowMs;
+      await sharedPrefs.setInt(salawatCycleStartTimeKey, anchorMillis);
       await sharedPrefs.setInt(
           'saved_salawat_interval', preferences.salawatIntervalMinutes);
-      await _cancelAllSalawatNotifications();
+    } else {
+      anchorMillis = savedStartTime;
     }
 
-    final now = tz.TZDateTime.now(tz.local);
-    final intervalMinutes = preferences.salawatIntervalMinutes;
+    await _scheduleRepeatingNativeChain(
+      methodName: 'scheduleSalawatChain',
+      enabled: true,
+      intervalMinutes: preferences.salawatIntervalMinutes,
+      anchorMillis: anchorMillis,
+      preferences: preferences,
+      forceResetCycle: shouldInitCycle,
+    );
+    await sharedPrefs.setBool('salawat_alarms_active_v1', true);
 
-    final cycleStartMillis = sharedPrefs.getInt(salawatCycleStartTimeKey) ??
-        now.millisecondsSinceEpoch;
-    final cycleStart =
-        tz.TZDateTime.fromMillisecondsSinceEpoch(tz.local, cycleStartMillis);
-    final intervalSeconds = intervalMinutes * 60;
-    final secondsSinceStart = now.difference(cycleStart).inSeconds;
-    final elapsedCycles =
-        secondsSinceStart < 0 ? 0 : (secondsSinceStart ~/ intervalSeconds);
-    final lastGridPoint =
-        cycleStart.add(Duration(seconds: elapsedCycles * intervalSeconds));
-
-    int reqCount = (_dhikrScheduleWindowMinutes / intervalMinutes).ceil();
-    final scheduleCount = reqCount > 64 ? 64 : reqCount;
-
-    for (var i = 1; i <= scheduleCount; i++) {
-      final scheduledTime =
-          lastGridPoint.add(Duration(minutes: intervalMinutes * i));
-      if (scheduledTime.isBefore(now.add(const Duration(seconds: 5)))) continue;
-
-      if (preferences.isInQuietHours(scheduledTime)) {
-        await _plugin.cancel(_salawatNotificationStartId + i - 1);
-        await _cancelNativeAdhan(_salawatNotificationStartId + i - 1);
-        continue;
-      }
-
-      await _scheduleNativeAdhan(
-        _salawatNotificationStartId + i - 1,
-        'salawat',
-        'الصلاة على النبي',
-        scheduledTime.millisecondsSinceEpoch,
-        99,
-        'default',
-      );
-    }
-
-    if (resyncDhikr && preferences.hourlyDhikrEnabled) {
+    if (resyncDhikr) {
       await scheduleDhikrNotifications(
-          settings: preferences, forceReschedule: false);
+        settings: preferences,
+        forceReschedule: false,
+      );
     }
   }
 
@@ -1197,21 +1207,23 @@ class AppNotificationService {
     try {
       for (int i = 0; i < 64; i++) {
         await _plugin.cancel(_salawatNotificationStartId + i);
-        await _cancelNativeAdhan(_salawatNotificationStartId + i);
       }
+      final sharedPrefs = await SharedPreferences.getInstance();
+      await sharedPrefs.setBool('salawat_legacy_flutter_cleaned_v2', true);
+      await _cancelSalawatNativeChain();
     } catch (e) {
       debugPrint('Error canceling salawat notifications: $e');
     }
   }
 
   Future<void> testSalawatNotification() async {
-    try {
-      await _ensureInitialized();
-      await _nativeAdhanChannel.invokeMethod<void>('playSalawatNow');
-    } catch (e, stack) {
-      debugPrint('Error in testSalawatNotification: $e\n$stack');
-      rethrow;
-    }
+    await _ensureInitialized();
+    await _playNativeAdhanNow(
+      'salawat',
+      'الصلاة على النبي',
+      99,
+      'default',
+    );
   }
 
   Future<void> _ensureInitialized() async {
@@ -1228,14 +1240,16 @@ class AppNotificationService {
   }
 
   Future<void> _ensureBackgroundRefreshScheduled() async {
-    await AndroidAlarmManager.periodic(
-      const Duration(hours: 4),
-      DhikrBackgroundRefresher.refreshAlarmId,
-      DhikrBackgroundRefresher.refreshCallback,
-      exact: false,
-      wakeup: false,
-      rescheduleOnReboot: true,
-    );
+    try {
+      await AndroidAlarmManager.periodic(
+        const Duration(hours: 4),
+        DhikrBackgroundRefresher.refreshAlarmId,
+        DhikrBackgroundRefresher.refreshCallback,
+        exact: false,
+        wakeup: false,
+        rescheduleOnReboot: true,
+      );
+    } catch (_) {}
   }
 
   Future<void> _doInitialize() async {
@@ -1253,6 +1267,14 @@ class AppNotificationService {
   Future<void> _resetChannelsIfNeeded(
       AndroidFlutterLocalNotificationsPlugin? androidPlugin) async {
     final sharedPrefs = await SharedPreferences.getInstance();
+    if (!(sharedPrefs.getBool(_legacyAthkarCleanupKey) ?? false)) {
+      await androidPlugin?.deleteNotificationChannel(dhikrChannelId);
+      await androidPlugin?.deleteNotificationChannel('dhikr_reminders_v4');
+      await _cancelAllDhikrNotifications();
+      await _plugin.cancel(_morningAthkarNotificationId);
+      await _plugin.cancel(_eveningAthkarNotificationId);
+      await sharedPrefs.setBool(_legacyAthkarCleanupKey, true);
+    }
     if (sharedPrefs.getBool(notificationChannelVersionKey) ?? false) return;
 
     await androidPlugin?.deleteNotificationChannel(prayerChannelId);
@@ -1265,6 +1287,17 @@ class AppNotificationService {
 
   Future<void> _createChannels(
       AndroidFlutterLocalNotificationsPlugin? androidPlugin) async {
+    try {
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          athkarWakeChannelId,
+          'أيقونات الأذكار وسورة الملك العائمة',
+          description: 'تنبيهات تشغيل أيقونات أذكار الصباح والمساء وسورة الملك',
+          importance: Importance.high,
+          playSound: false,
+        ),
+      );
+    } catch (_) {}
     try {
       await androidPlugin?.createNotificationChannel(
         const AndroidNotificationChannel(
@@ -1281,52 +1314,6 @@ class AppNotificationService {
         const AndroidNotificationChannel(
           prayerChannelId,
           AppStrings.notificationPrayerChannelName,
-          importance: Importance.max,
-          playSound: true,
-        ),
-      );
-    }
-
-    try {
-      await androidPlugin?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          dhikrChannelId,
-          AppStrings.notificationDhikrChannelName,
-          importance: Importance.max,
-          sound: RawResourceAndroidNotificationSound(dhikrSound),
-          playSound: true,
-        ),
-      );
-    } catch (e) {
-      if (!_isInvalidSoundError(e)) rethrow;
-      await androidPlugin?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          dhikrChannelId,
-          AppStrings.notificationDhikrChannelName,
-          importance: Importance.max,
-          playSound: true,
-        ),
-      );
-    }
-
-    try {
-      await androidPlugin?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          salawatChannelId,
-          'تنبيهات الصلاة على النبي',
-          description: 'تنبيهات وصوت الصلاة على النبي ﷺ',
-          importance: Importance.max,
-          sound: RawResourceAndroidNotificationSound(salawatSound),
-          playSound: true,
-        ),
-      );
-    } catch (e) {
-      if (!_isInvalidSoundError(e)) rethrow;
-      await androidPlugin?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          salawatChannelId,
-          'تنبيهات الصلاة على النبي',
-          description: 'تنبيهات وصوت الصلاة على النبي ﷺ',
           importance: Importance.max,
           playSound: true,
         ),
@@ -1408,18 +1395,6 @@ class AppNotificationService {
         ),
       );
     }
-
-    try {
-      await androidPlugin?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          athkarWakeChannelId,
-          'تذكير الأذكار وسورة الملك',
-          description: 'إشعارات مواعيد أذكار الصباح والمساء وسورة الملك',
-          importance: Importance.max,
-          playSound: true,
-        ),
-      );
-    } catch (_) {}
 
     try {
       await androidPlugin?.createNotificationChannel(
@@ -1537,6 +1512,72 @@ class AppNotificationService {
     return error is PlatformException && error.code == 'invalid_sound';
   }
 
+  Future<void> _scheduleRepeatingNativeChain({
+    required String methodName,
+    required bool enabled,
+    required int intervalMinutes,
+    required int anchorMillis,
+    required NotificationPreferences preferences,
+    required bool forceResetCycle,
+  }) async {
+    try {
+      await _nativeAdhanChannel.invokeMethod<void>(methodName, {
+        'enabled': enabled,
+        'intervalMinutes': intervalMinutes,
+        'anchorMillis': anchorMillis,
+        'quietEnabled': preferences.quietHoursEnabled,
+        'quietStartHour': preferences.quietHoursStartHour,
+        'quietStartMinute': preferences.quietHoursStartMinute,
+        'quietEndHour': preferences.quietHoursEndHour,
+        'quietEndMinute': preferences.quietHoursEndMinute,
+        'forceResetCycle': forceResetCycle,
+      });
+    } on MissingPluginException {
+      return;
+    } catch (e, stack) {
+      debugPrint('Error invoking $methodName: $e');
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'AppNotificationService.$methodName',
+      );
+    }
+  }
+
+  Future<void> _scheduleFloatingDhikrNativeChain({
+    required NotificationPreferences preferences,
+    required int anchorMillis,
+    required bool forceResetCycle,
+  }) =>
+      _scheduleRepeatingNativeChain(
+        methodName: 'scheduleFloatingDhikrChain',
+        enabled: preferences.hourlyDhikrEnabled,
+        intervalMinutes: preferences.hourlyDhikrIntervalMinutes,
+        anchorMillis: anchorMillis,
+        preferences: preferences,
+        forceResetCycle: forceResetCycle,
+      );
+
+  Future<void> _cancelSalawatNativeChain() async {
+    try {
+      await _nativeAdhanChannel.invokeMethod<void>('cancelSalawatChain');
+    } on MissingPluginException {
+      return;
+    } catch (e) {
+      debugPrint('Error invoking cancelSalawatChain: $e');
+    }
+  }
+
+  Future<void> _cancelFloatingDhikrNativeChain() async {
+    try {
+      await _nativeAdhanChannel.invokeMethod<void>('cancelFloatingDhikrChain');
+    } on MissingPluginException {
+      return;
+    } catch (e) {
+      debugPrint('Error invoking cancelFloatingDhikrChain: $e');
+    }
+  }
+
   Future<void> _scheduleNativeAdhan(
       int requestCode,
       String prayerKey,
@@ -1544,23 +1585,32 @@ class AppNotificationService {
       int timeMillis,
       int soundType,
       String moazzenId) async {
-    await _nativeAdhanChannel.invokeMethod<void>('schedule', {
-      'requestCode': requestCode,
-      'prayerKey': prayerKey,
-      'prayerName': prayerName,
-      'timeMillis': timeMillis,
-      'soundType': soundType,
-      'moazzenId': moazzenId,
-    });
+    try {
+      await _nativeAdhanChannel.invokeMethod<void>('schedule', {
+        'requestCode': requestCode,
+        'prayerKey': prayerKey,
+        'prayerName': prayerName,
+        'timeMillis': timeMillis,
+        'soundType': soundType,
+        'moazzenId': moazzenId,
+      });
+    } on MissingPluginException {
+      return;
+    }
   }
 
   Future<void> _cancelNativeAdhan(int requestCode) async {
-    await _nativeAdhanChannel
-        .invokeMethod<void>('cancel', {'requestCode': requestCode});
+    try {
+      await _nativeAdhanChannel
+          .invokeMethod<void>('cancel', {'requestCode': requestCode});
+    } on MissingPluginException {
+      return;
+    }
   }
 
   Future<void> scheduleHappinessJarNotifications({
     NotificationPreferences? settings,
+    bool syncToCloud = true,
   }) async {
     await _ensureInitialized();
     final preferences = settings ?? await _preferencesService.load();
@@ -1569,7 +1619,34 @@ class AppNotificationService {
       await _plugin.cancel(_happinessJarNotificationStartId + i);
     }
 
-    if (!preferences.happinessJarEnabled) return;
+    if (!preferences.happinessJarEnabled) {
+      if (syncToCloud) {
+        await _syncAllCloudPushSchedules(
+          preferences: preferences,
+          awaitCloudSync: false,
+        );
+      }
+      return;
+    }
+
+    bool cloudSynced = false;
+    if (syncToCloud) {
+      cloudSynced = await _syncAllCloudPushSchedules(
+        preferences: preferences,
+        awaitCloudSync: true,
+        force: true,
+      );
+    } else {
+      final prefs = await SharedPreferences.getInstance();
+      final lastToken = prefs.getString('fcm_last_synced_token_v1') ?? '';
+      final lastSched = prefs.getString('fcm_last_synced_schedule_json_v1') ?? '';
+      cloudSynced = lastToken.isNotEmpty &&
+          lastSched.contains('"p_happiness_jar_enabled":true');
+    }
+
+    if (cloudSynced) {
+      return;
+    }
 
     final now = tz.TZDateTime.now(tz.local);
     int scheduledCount = 0;
@@ -1617,6 +1694,44 @@ class AppNotificationService {
         ),
       );
       scheduledCount++;
+    }
+  }
+
+  Future<void> showHappinessJarFromFcm({
+    required String title,
+    required String body,
+  }) async {
+    await _ensureInitialized();
+    final msg = HappinessJarData.getMessageForDate(DateTime.now());
+    final resolvedTitle =
+        title.trim().isNotEmpty ? title.trim() : '💛 برطمان السعادة • ${msg.title}';
+    final resolvedBody = body.trim().isNotEmpty ? body.trim() : msg.body;
+    final expandedBody = msg.reflection != null && body.trim().isEmpty
+        ? '${msg.body}\n\n✨ ${msg.reflection}'
+        : resolvedBody;
+
+    try {
+      await _plugin.show(
+        891,
+        resolvedTitle,
+        resolvedBody,
+        _buildHappinessJarNotificationDetails(
+          title: resolvedTitle,
+          expandedBody: expandedBody,
+        ),
+      );
+    } catch (e) {
+      if (!_isInvalidSoundError(e)) return;
+      await _plugin.show(
+        891,
+        resolvedTitle,
+        resolvedBody,
+        _buildHappinessJarNotificationDetails(
+          title: resolvedTitle,
+          expandedBody: expandedBody,
+          useCustomSound: false,
+        ),
+      );
     }
   }
 

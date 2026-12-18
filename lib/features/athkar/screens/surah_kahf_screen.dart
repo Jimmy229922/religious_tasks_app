@@ -153,8 +153,11 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     } catch (_) {}
     InAppReviewService.instance.recordPositiveMoment();
     DhikrGardenService.instance.recordSurahKahfCompleted();
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    final primaryColor = context.primaryColor;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
       SnackBar(
         content: Text(
           "تقبل الله منك! تم تسجيل إتمام قراءة سورة الكهف اليوم 🌿",
@@ -163,14 +166,9 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
             fontWeight: FontWeight.bold,
           ),
         ),
-        action: SnackBarAction(
-          label: 'بطاقة إنجاز 🎨',
-          textColor: const Color(0xFFFDE68A),
-          onPressed: _openKahfAchievementCard,
-        ),
-        backgroundColor: context.primaryColor,
+        backgroundColor: primaryColor,
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 5),
+        duration: const Duration(seconds: 4),
       ),
     );
   }

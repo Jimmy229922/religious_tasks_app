@@ -1,19 +1,105 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import 'package:religious_tasks_app/core/navigation/app_route_tracker.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
+import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
 import 'package:religious_tasks_app/features/garden/screens/dhikr_garden_screen.dart';
+import 'package:religious_tasks_app/shared/widgets/spam_ban_widgets.dart';
 import '../providers/tasbeeh_view_model.dart';
 import '../widgets/custom/tasbeeh_counter.dart';
 
-class CustomTasbeehScreen extends StatelessWidget {
+class CustomTasbeehScreen extends StatefulWidget {
   const CustomTasbeehScreen({super.key});
 
+  @override
+  State<CustomTasbeehScreen> createState() => _CustomTasbeehScreenState();
+}
+
+class _CustomTasbeehScreenState extends State<CustomTasbeehScreen> {
   static const Color _gold = Color(0xFFD4AF37);
   static const Color _goldLight = Color(0xFFFDE68A);
+
+  Future<void> _promptGoogleLink(TasbeehViewModel vm) async {
+    if (vm.isLinkingAccount) return;
+    final email = await vm.linkGoogleAccount();
+    if (email != null && mounted) {
+      await ensureCommunityDisplayNameIfMissing(
+        context,
+        forceRefresh: true,
+      );
+    }
+  }
+
+  bool _handleTasbeehTap(TasbeehViewModel vm) {
+    final wasBannedBefore = vm.isChallengeBanned;
+    final outcome = vm.increment();
+    if (outcome.requiresGoogleLink) {
+      unawaited(
+        showRequireGoogleAccountDialog(
+          context,
+          description:
+              'يلزم ربط حساب Google (Gmail) أولاً لتتمكن من التسبيح والمشاركة في تحدي المليون وحفظ تقدمك 🤍',
+          onLinkNow: () => unawaited(_promptGoogleLink(vm)),
+        ),
+      );
+      return false;
+    }
+    if (outcome.isBanned) {
+      HapticFeedback.heavyImpact();
+      if (!wasBannedBefore) {
+        final ban = vm.challengeBan;
+        unawaited(
+          showSpamBanDialog(
+            context,
+            scopeName: 'تحدي المليون بالسبحة',
+            buttonLabel: 'التسبيح',
+            banStage: ban.spamBanStage,
+            isPermanentlyBanned: ban.isPermanentlyBanned,
+            banDurationMinutes: ban.effectiveBanDurationMinutes,
+          ),
+        );
+      }
+      return false;
+    }
+    if (outcome.requiresHumanCheck) {
+      unawaited(
+        showHumanVerificationDialog(
+          context,
+          scopeLabel: 'السبحة وتحدي المليون',
+          onVerified: vm.completeHumanCheck,
+        ),
+      );
+      return false;
+    }
+    if (!outcome.accepted &&
+        outcome.feedbackMessage != null &&
+        outcome.feedbackMessage!.contains('تنبيه:')) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: const Color(0xFFB45309),
+            duration: const Duration(seconds: 3),
+            content: Text(
+              outcome.feedbackMessage!,
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        );
+    }
+    return outcome.accepted;
+  }
 
   String _formatArabicCount(int value) {
     final s = value.toString();
@@ -40,7 +126,35 @@ class CustomTasbeehScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    AppRouteTracker.instance.tagRoute(
+      ModalRoute.of(context),
+      AppRouteTracker.customTasbeehRoute,
+    );
     final vm = Provider.of<TasbeehViewModel>(context);
+    if (vm.recentlyUnlockedRivers > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        final count = vm.consumeRecentlyUnlockedRivers();
+        if (count > 0) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: const Color(0xFF0E7490),
+              content: Text(
+                count == 1
+                    ? 'ما شاء الله! أتممت ١٠٠ تسبيحة في تحدي المليون وفُتح لك نهر جديد في بستانك 💧✨'
+                    : 'ما شاء الله! فُتح لك ${QuranTextFormatter.toArabicDigits(count.toString())} أنهار جديدة في بستانك 💧✨',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          );
+        }
+      });
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final emerald = context.primaryColor;
     final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
@@ -121,22 +235,44 @@ class CustomTasbeehScreen extends StatelessWidget {
                             child: _buildSalawatPlaque(isDark, emerald),
                           ),
                           Center(
-                            child: TasbeehCounter(
-                              count: vm.counter,
-                              onIncrement: vm.increment,
-                              isCompleted: vm.isChallengeCompleted,
-                              cycleSize: 33,
-                              cooldownDuration: vm.currentCooldown,
-                            ),
+                            child: vm.isChallengeBanned &&
+                                    (vm.challengeBan.isPermanentlyBanned ||
+                                        vm.challengeBan.spamBanUntil != null)
+                                ? RepaintBoundary(
+                                    child: SpamBanNoticeCard(
+                                      scopeName: 'تحدي المليون بالسبحة',
+                                      banUntil: vm.challengeBan.spamBanUntil,
+                                      clockOffset: vm.serverClockOffset,
+                                      banMinutes: vm.challengeBan
+                                          .effectiveBanDurationMinutes,
+                                      banStage: vm.challengeBan.spamBanStage,
+                                      isPermanentlyBanned:
+                                          vm.challengeBan.isPermanentlyBanned,
+                                      banReason: vm.challengeBan.lastBanReason,
+                                      isRefreshing: vm.isRefreshingBan,
+                                      onRefreshStatus: vm.refreshBanStatus,
+                                      onExpired: vm.clearExpiredBan,
+                                    ),
+                                  )
+                                : TasbeehCounter(
+                                    count: vm.counter,
+                                    onIncrement: () => _handleTasbeehTap(vm),
+                                    isCompleted: vm.isChallengeCompleted,
+                                    requiresAuth:
+                                        vm.globalContributionRequiresAccount,
+                                    cycleSize: 33,
+                                    cooldownDuration: vm.currentCooldown,
+                                  ),
                           ),
                           const SizedBox(height: 8),
                           Center(
                             child: OutlinedButton.icon(
-                              onPressed: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const DhikrGardenScreen(),
-                                ),
+                              onPressed: () =>
+                                  AppRouteTracker.instance.openNamedOrPopBack(
+                                context: context,
+                                tag: AppRouteTracker.dhikrGardenRoute,
+                                builder: (_) => const DhikrGardenScreen(),
+                                checkEmbeddedGardenRoot: true,
                               ),
                               icon: const Icon(
                                 Icons.park_rounded,
@@ -144,7 +280,7 @@ class CustomTasbeehScreen extends StatelessWidget {
                                 color: _gold,
                               ),
                               label: Text(
-                                'شاهد غرسك في بستان الذكر 🌴',
+                                'شاهد أنهارك في بستان الذكر 💧',
                                 style: TextStyle(
                                   fontFamily: 'Cairo',
                                   fontSize: 12,
@@ -337,6 +473,8 @@ class CustomTasbeehScreen extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          _buildGardenRiverProgressBanner(vm, isDark),
           if (vm.globalContributionRequiresAccount || vm.globalSyncFailed) ...[
             const SizedBox(height: 9),
             Container(
@@ -345,18 +483,49 @@ class CustomTasbeehScreen extends StatelessWidget {
                 color: Colors.orange.withValues(alpha: isDark ? 0.15 : 0.1),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text(
-                vm.globalContributionRequiresAccount
-                    ? 'اربط حساب Google من الإعدادات للمشاركة في العداد العام — عدّك محفوظ محلياً.'
-                    : 'تعذر الإرسال الآن — عدّك محفوظ محلياً وستُعاد المزامنة.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: 'Cairo',
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.orange.shade200 : Colors.orange.shade800,
-                ),
-              ),
+              child: vm.globalContributionRequiresAccount
+                  ? Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'يلزم ربط حساب Google (Gmail) أولاً للبدء في التسبيح والمشاركة في تحدي المليون.',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: isDark
+                                  ? Colors.orange.shade200
+                                  : Colors.orange.shade800,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: vm.isLinkingAccount
+                              ? null
+                              : () => unawaited(_promptGoogleLink(vm)),
+                          child: const Text(
+                            'ربط الآن',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      'تعذر الإرسال الآن — ستُعاد المزامنة تلقائياً.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? Colors.orange.shade200
+                            : Colors.orange.shade800,
+                      ),
+                    ),
             ),
           ],
           if (vm.achievedMilestones.isNotEmpty) ...[
@@ -415,6 +584,63 @@ class CustomTasbeehScreen extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                   fontSize: 12.5,
                 ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGardenRiverProgressBanner(
+    TasbeehViewModel vm,
+    bool isDark,
+  ) {
+    final unlocked = vm.canEarnGardenRiver;
+    final banned = vm.isGardenBanned;
+    final progress = vm.challengeRiverProgress;
+    final remaining = vm.challengeRiverRemaining;
+    final accentWater = isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+      decoration: BoxDecoration(
+        color: accentWater.withValues(alpha: isDark ? 0.12 : 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: accentWater.withValues(alpha: isDark ? 0.35 : 0.28),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            banned
+                ? '⛔ عداد أنهار البستان متوقف مؤقتاً أثناء فترة الحظر.'
+                : !unlocked
+                    ? '💧 لفتح أول نهر ببستانك: أتمم أذكار الصباح أو المساء، وبعدها كل ١٠٠ تسبيحة هنا تفتح نهراً جديداً للروضات التالية'
+                    : progress >= 100
+                        ? '💧 ما شاء الله! اكتملت ١٠٠ تسبيحة — جاري فتح نهر جديد في بستانك...'
+                        : '💧 نهر الروضات (${QuranTextFormatter.toArabicDigits(progress.toString())} / ١٠٠ تسبيحة • متبقي ${QuranTextFormatter.toArabicDigits(remaining.toString())})',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: isDark ? Colors.lightBlue.shade100 : const Color(0xFF0369A1),
+            ),
+          ),
+          if (unlocked && !banned) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: (progress / 100).clamp(0.0, 1.0),
+                minHeight: 5,
+                backgroundColor: isDark
+                    ? Colors.white10
+                    : accentWater.withValues(alpha: 0.14),
+                valueColor: AlwaysStoppedAnimation<Color>(accentWater),
               ),
             ),
           ],

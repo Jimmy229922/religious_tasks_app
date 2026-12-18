@@ -75,6 +75,12 @@ class _AthkarBubbleOverlayState extends State<AthkarBubbleOverlay> {
     try {
       await FlutterOverlayWindow.closeOverlay();
     } catch (_) {}
+    try {
+      await HomeWidget.updateWidget(
+        qualifiedAndroidName:
+            'com.jimmy.religiousapp.FloatingDhikrDismissReceiver',
+      );
+    } catch (_) {}
   }
 
   @override

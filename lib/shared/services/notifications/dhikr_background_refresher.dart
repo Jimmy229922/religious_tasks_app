@@ -18,11 +18,10 @@ class DhikrBackgroundRefresher {
       // We don't need to call init() here because scheduleDhikrNotifications
       // calls _ensureInitialized which handles it.
 
+      await notificationService.scheduleSalawatNotifications(
+          forceReschedule: false, resyncDhikr: false);
       await notificationService.scheduleDhikrNotifications(
           forceReschedule: false);
-      await notificationService.scheduleSalawatNotifications(
-        forceReschedule: false,
-      );
       await notificationService.scheduleHappinessJarNotifications();
       await notificationService
           .reschedulePrayerNotificationsFromSavedLocation();

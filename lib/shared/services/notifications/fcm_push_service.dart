@@ -8,28 +8,39 @@ import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-Future<void> _dispatchBubbleWakeFromRemoteMessage(RemoteMessage message) async {
-  final mode = message.data['wake_bubble_mode']?.toString().trim() ?? '';
-  if (mode != 'ATHKAR_MORNING' &&
-      mode != 'ATHKAR_EVENING' &&
-      mode != 'SURAH_MULK') {
+import 'app_notification_service.dart';
+import '../telemetry/app_error_reporter.dart';
+
+Future<void> _dispatchWakeFromRemoteMessage(
+  RemoteMessage message,
+) async {
+  final eventType = message.data['event_type']?.toString().trim() ?? '';
+  String? wakeMode;
+  if (eventType == 'floating_dhikr_wake') {
+    wakeMode = 'DHIKR';
+  } else if (eventType == 'athkar_wake') {
+    final rawMode = message.data['wake_bubble_mode']?.toString().trim() ?? '';
+    if (rawMode == 'ATHKAR_MORNING' ||
+        rawMode == 'ATHKAR_EVENING' ||
+        rawMode == 'SURAH_MULK') {
+      wakeMode = rawMode;
+    }
+  }
+  if (wakeMode == null) {
     return;
   }
 
-  final delaySeconds =
-      (int.tryParse(message.data['delay_seconds']?.toString() ?? '5') ?? 5)
-          .clamp(0, 20);
+  final seq = message.data['wake_seq']?.toString().trim() ??
+      DateTime.now().millisecondsSinceEpoch.toString();
   try {
-    await HomeWidget.saveWidgetData<String>('pending_fcm_wake_mode', mode);
-    await HomeWidget.saveWidgetData<String>(
-      'pending_fcm_wake_delay_ms',
-      (delaySeconds * 1000).toString(),
-    );
+    await HomeWidget.saveWidgetData<String>('pending_fcm_wake_mode', wakeMode);
+    await HomeWidget.saveWidgetData<String>('pending_fcm_wake_delay_ms', '0');
+    await HomeWidget.saveWidgetData<String>('pending_fcm_wake_seq', seq);
     await HomeWidget.updateWidget(
       qualifiedAndroidName: 'com.jimmy.religiousapp.AthkarBubbleWakeReceiver',
     );
   } catch (e) {
-    debugPrint('Failed triggering FCM bubble wake receiver: $e');
+    debugPrint('Failed triggering FCM wake receiver: $e');
   }
 }
 
@@ -38,7 +49,7 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
     await Firebase.initializeApp();
   } catch (_) {}
-  await _dispatchBubbleWakeFromRemoteMessage(message);
+  await _dispatchWakeFromRemoteMessage(message);
 }
 
 class FcmPushService {
@@ -81,9 +92,30 @@ class FcmPushService {
       _onMessageSub ??= FirebaseMessaging.onMessage.listen((message) {
         final data = _normalizeMessageData(message);
         final eventType = data['event_type']?.toString() ?? '';
+        if (eventType == 'floating_dhikr_wake') {
+          unawaited(AppNotificationService.showFloatingDhikrFromFcm());
+          return;
+        }
         if (eventType == 'athkar_wake') {
-          unawaited(_dispatchBubbleWakeFromRemoteMessage(message));
-          incomingPushDataNotifier.value = data;
+          final mode = data['wake_bubble_mode']?.toString().trim() ?? '';
+          if (mode == 'ATHKAR_MORNING' ||
+              mode == 'ATHKAR_EVENING' ||
+              mode == 'SURAH_MULK') {
+            unawaited(
+              AppNotificationService.showAthkarBubbleFromBackground(mode),
+            );
+          }
+          return;
+        }
+        if (eventType == 'happiness_jar_wake') {
+          final title = data['title']?.toString().trim() ?? '';
+          final body = data['body']?.toString().trim() ?? '';
+          unawaited(
+            AppNotificationService().showHappinessJarFromFcm(
+              title: title,
+              body: body,
+            ),
+          );
           return;
         }
         if (eventType == 'community_approved' ||
@@ -117,8 +149,13 @@ class FcmPushService {
       await _ensureTopicSubscribed(messaging);
       _initialized = true;
       unawaited(_flushPendingSchedule(force: false));
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint('FCM init failed: $e');
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'FcmPushService.initialize',
+      );
     } finally {
       _initializing = false;
     }
@@ -217,19 +254,33 @@ class FcmPushService {
         DateTime.now().millisecondsSinceEpoch,
       );
       unawaited(_flushPendingSchedule(force: true));
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint('Failed syncing FCM token: $e');
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'FcmPushService.syncToken',
+      );
     }
   }
 
-  Future<bool> syncAthkarSchedule({
+  Future<bool> syncAllPushSchedules({
     required bool morningEnabled,
-    required String morningUtcHhmm,
+    required String? morningUtcHhmm,
     required bool eveningEnabled,
-    required String eveningUtcHhmm,
+    required String? eveningUtcHhmm,
     required bool surahMulkEnabled,
     required String? surahMulkUtcHhmm,
     required bool autoFullscreen,
+    required bool floatingDhikrEnabled,
+    required int floatingDhikrIntervalMinutes,
+    required DateTime? floatingDhikrNextDueAtUtc,
+    required bool quietEnabled,
+    required int quietStartMinutes,
+    required int quietEndMinutes,
+    required bool happinessJarEnabled,
+    required String? happinessJarUtcHhmm,
+    required int tzOffsetMinutes,
     bool force = false,
   }) async {
     final payload = <String, dynamic>{
@@ -240,6 +291,16 @@ class FcmPushService {
       'p_surah_mulk_enabled': surahMulkEnabled,
       'p_surah_mulk_utc_hhmm': surahMulkUtcHhmm,
       'p_auto_fullscreen': autoFullscreen,
+      'p_floating_dhikr_enabled': floatingDhikrEnabled,
+      'p_floating_dhikr_interval_minutes': floatingDhikrIntervalMinutes,
+      'p_floating_dhikr_next_due_at':
+          floatingDhikrNextDueAtUtc?.toUtc().toIso8601String(),
+      'p_floating_dhikr_quiet_enabled': quietEnabled,
+      'p_floating_dhikr_quiet_start_min': quietStartMinutes.clamp(0, 1439),
+      'p_floating_dhikr_quiet_end_min': quietEndMinutes.clamp(0, 1439),
+      'p_floating_dhikr_tz_offset_minutes': tzOffsetMinutes.clamp(-720, 840),
+      'p_happiness_jar_enabled': happinessJarEnabled,
+      'p_happiness_jar_utc_hhmm': happinessJarUtcHhmm,
     };
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -290,8 +351,13 @@ class FcmPushService {
       _lastSyncedToken = cleanToken;
       await prefs.setString(_lastSyncedScheduleKey, combinedSignature);
       return true;
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint('Failed flushing FCM schedule to Supabase: $e');
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'FcmPushService.flushSchedule',
+      );
       return false;
     }
   }

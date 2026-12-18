@@ -15,7 +15,7 @@ class NotificationPreferencesService {
     'maghrib',
     'isha',
   ];
-  static const List<int> dhikrIntervalOptions = [5, 10, 15, 60, 90, 120];
+  static const List<int> dhikrIntervalOptions = [5, 10, 15, 30, 60, 90, 120];
   static const List<int> salawatIntervalOptions = [5, 10, 15, 30, 45, 60, 90, 120];
   static const List<int> preAdhanReminderOptions = [5, 10, 15];
   static const List<int> postAdhanReminderOptions = [5, 10, 15];
@@ -94,23 +94,14 @@ class NotificationPreferencesService {
       stopSalawat: stopSalawatOnVolume,
     );
 
-    final bool legacyFloating = prefs.getBool(floatingDhikrEnabledKey) ?? false;
-    bool hourlyEnabled =
+    final bool hourlyEnabled =
         prefs.getBool(hourlyDhikrEnabledKey) ?? defaults.hourlyDhikrEnabled;
-    final int? storedModeIndex = prefs.getInt(dhikrDisplayModeKey);
-    final DhikrDisplayMode displayMode;
-    if (storedModeIndex == null) {
-      displayMode = legacyFloating
-          ? DhikrDisplayMode.floatingOverlay
-          : DhikrDisplayMode.systemNotification;
-      if (legacyFloating && !hourlyEnabled) {
-        hourlyEnabled = true;
-        await prefs.setBool(hourlyDhikrEnabledKey, true);
-      }
+    const DhikrDisplayMode displayMode = DhikrDisplayMode.floatingOverlay;
+    if (prefs.getInt(dhikrDisplayModeKey) != displayMode.index) {
       await prefs.setInt(dhikrDisplayModeKey, displayMode.index);
-    } else {
-      displayMode = DhikrDisplayMode.values[
-          storedModeIndex.clamp(0, DhikrDisplayMode.values.length - 1)];
+    }
+    if (prefs.getBool(floatingDhikrEnabledKey) != hourlyEnabled) {
+      await prefs.setBool(floatingDhikrEnabledKey, hourlyEnabled);
     }
 
     return defaults.copyWith(
@@ -130,8 +121,9 @@ class NotificationPreferencesService {
       autoAthkarFullscreenEnabled:
           prefs.getBool(autoAthkarFullscreenEnabledKey) ??
               defaults.autoAthkarFullscreenEnabled,
-      surahMulkBubbleEnabled: prefs.getBool(surahMulkBubbleEnabledKey) ??
-          defaults.surahMulkBubbleEnabled,
+      surahMulkBubbleEnabled:
+          prefs.getBool(surahMulkBubbleEnabledKey) ??
+              defaults.surahMulkBubbleEnabled,
       surahMulkHour:
           (prefs.getInt(surahMulkHourKey) ?? defaults.surahMulkHour)
               .clamp(0, 23),
@@ -159,8 +151,9 @@ class NotificationPreferencesService {
           .clamp(0, 59),
       selectedMoazzenId:
           prefs.getString(selectedMoazzenIdKey) ?? defaults.selectedMoazzenId,
-      salawatReminderEnabled: prefs.getBool(salawatReminderEnabledKey) ??
-          defaults.salawatReminderEnabled,
+      salawatReminderEnabled:
+          prefs.getBool(salawatReminderEnabledKey) ??
+              defaults.salawatReminderEnabled,
       salawatIntervalMinutes:
           salawatIntervalOptions.contains(storedSalawatInterval)
               ? storedSalawatInterval!
@@ -274,11 +267,11 @@ class NotificationPreferencesService {
   Future<void> setHourlyDhikrEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(hourlyDhikrEnabledKey, value);
-    final modeIdx = prefs.getInt(dhikrDisplayModeKey) ?? 0;
-    await prefs.setBool(
-      floatingDhikrEnabledKey,
-      value && modeIdx == DhikrDisplayMode.floatingOverlay.index,
+    await prefs.setInt(
+      dhikrDisplayModeKey,
+      DhikrDisplayMode.floatingOverlay.index,
     );
+    await prefs.setBool(floatingDhikrEnabledKey, value);
   }
 
   Future<void> setHourlyDhikrIntervalMinutes(int minutes) async {
@@ -288,23 +281,21 @@ class NotificationPreferencesService {
 
   Future<void> setDhikrDisplayMode(DhikrDisplayMode mode) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(dhikrDisplayModeKey, mode.index);
-    final enabled = prefs.getBool(hourlyDhikrEnabledKey) ?? true;
-    await prefs.setBool(
-      floatingDhikrEnabledKey,
-      enabled && mode == DhikrDisplayMode.floatingOverlay,
+    await prefs.setInt(
+      dhikrDisplayModeKey,
+      DhikrDisplayMode.floatingOverlay.index,
     );
+    final enabled = prefs.getBool(hourlyDhikrEnabledKey) ?? true;
+    await prefs.setBool(floatingDhikrEnabledKey, enabled);
   }
 
   Future<void> setFloatingDhikrEnabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
-    final nextMode = value
-        ? DhikrDisplayMode.floatingOverlay
-        : DhikrDisplayMode.systemNotification;
-    await prefs.setInt(dhikrDisplayModeKey, nextMode.index);
-    if (value) {
-      await prefs.setBool(hourlyDhikrEnabledKey, true);
-    }
+    await prefs.setInt(
+      dhikrDisplayModeKey,
+      DhikrDisplayMode.floatingOverlay.index,
+    );
+    await prefs.setBool(hourlyDhikrEnabledKey, value);
     await prefs.setBool(floatingDhikrEnabledKey, value);
   }
 

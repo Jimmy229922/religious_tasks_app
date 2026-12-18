@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -32,11 +34,37 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
   bool _isSendingBlessing = false;
   String? _error;
   int _selectedRealm = 1;
+  late final PageController _realmPageController = PageController(initialPage: 0);
 
   @override
   void initState() {
     super.initState();
     _loadGarden();
+  }
+
+  @override
+  void dispose() {
+    _realmPageController.dispose();
+    super.dispose();
+  }
+
+  void _selectRealm(int realmNumber, int totalRealms) {
+    final target = realmNumber.clamp(1, totalRealms);
+    if (_selectedRealm != target) {
+      HapticFeedback.selectionClick();
+      setState(() => _selectedRealm = target);
+    }
+    final targetPage = target - 1;
+    if (_realmPageController.hasClients &&
+        _realmPageController.page?.round() != targetPage) {
+      unawaited(
+        _realmPageController.animateToPage(
+          targetPage,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
   }
 
   Future<void> _loadGarden() async {
@@ -50,7 +78,15 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
       if (!mounted) return;
       setState(() {
         _garden = loaded;
+        _selectedRealm = _selectedRealm.clamp(1, loaded.unlockedRealmsCount);
         _isLoading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_realmPageController.hasClients) return;
+        final targetPage = (_selectedRealm - 1).clamp(0, 999);
+        if (_realmPageController.page?.round() != targetPage) {
+          _realmPageController.jumpToPage(targetPage);
+        }
       });
     } on GardenException catch (e) {
       if (!mounted) return;
@@ -317,10 +353,29 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      GardenSceneCanvas(
-                        profile: garden,
+                      SizedBox(
                         height: 260,
-                        realmNumber: _selectedRealm.clamp(1, garden.unlockedRealmsCount),
+                        child: PageView.builder(
+                          controller: _realmPageController,
+                          itemCount: garden.unlockedRealmsCount,
+                          physics: garden.unlockedRealmsCount > 1
+                              ? const BouncingScrollPhysics()
+                              : const NeverScrollableScrollPhysics(),
+                          onPageChanged: (pageIndex) {
+                            final nextRealm = pageIndex + 1;
+                            if (_selectedRealm != nextRealm) {
+                              HapticFeedback.selectionClick();
+                              setState(() => _selectedRealm = nextRealm);
+                            }
+                          },
+                          itemBuilder: (context, index) {
+                            return GardenSceneCanvas(
+                              profile: garden,
+                              height: 260,
+                              realmNumber: index + 1,
+                            );
+                          },
+                        ),
                       ),
                       if (garden.unlockedRealmsCount > 1) ...[
                         const SizedBox(height: 8),
@@ -346,7 +401,10 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                                 ),
                                 padding: EdgeInsets.zero,
                                 onPressed: _selectedRealm > 1
-                                    ? () => setState(() => _selectedRealm--)
+                                    ? () => _selectRealm(
+                                          _selectedRealm - 1,
+                                          garden.unlockedRealmsCount,
+                                        )
                                     : null,
                                 icon: const Icon(Icons.chevron_right_rounded),
                               ),
@@ -369,7 +427,10 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                                 padding: EdgeInsets.zero,
                                 onPressed:
                                     _selectedRealm < garden.unlockedRealmsCount
-                                        ? () => setState(() => _selectedRealm++)
+                                        ? () => _selectRealm(
+                                              _selectedRealm + 1,
+                                              garden.unlockedRealmsCount,
+                                            )
                                         : null,
                                 icon: const Icon(Icons.chevron_left_rounded),
                               ),

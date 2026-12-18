@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:religious_tasks_app/features/community/models/verification_badge.dart';
 
 enum GardenDhikrType {
@@ -211,14 +213,25 @@ class GardenBadgeInfo {
   final String title;
   final String iconEmoji;
   final String description;
+  final String unlockRequirement;
+  final int currentProgress;
+  final int targetProgress;
   final bool unlocked;
 
   const GardenBadgeInfo({
     required this.title,
     required this.iconEmoji,
     required this.description,
+    required this.unlockRequirement,
+    required this.currentProgress,
+    required this.targetProgress,
     required this.unlocked,
   });
+
+  double get progressRatio {
+    if (targetProgress <= 0) return unlocked ? 1.0 : 0.0;
+    return (currentProgress / targetProgress).clamp(0.0, 1.0);
+  }
 }
 
 class DhikrGardenProfile {
@@ -235,8 +248,11 @@ class DhikrGardenProfile {
   final int ikhlasRemainder;
   final int rawatibPalacesCount;
   final int morningEveningCompletions;
+  final int challengeTasbeehProgress;
+  final int challengeRiversCount;
   final DateTime? kahfLightExpiresAt;
   final int nightLanternsCount;
+  final int kahfCompletionsCount;
   final int totalScore;
   final int weeklyPoints;
   final int blessingsCount;
@@ -251,9 +267,18 @@ class DhikrGardenProfile {
   final int spamBanMinutes;
   final DateTime? spamBanUntil;
   final int spamBanCount;
+  final int spamBanStage;
+  final bool isPermanentlyBanned;
+  final int lastBanDurationMinutes;
   final String lastBanReason;
   final DateTime? unbannedAt;
   final DateTime? serverNow;
+  final String? serverToday;
+  final String? lastRawatibDate;
+  final String? lastMorningDate;
+  final String? lastEveningDate;
+  final String? lastNightDate;
+  final String? lastKahfDate;
 
   const DhikrGardenProfile({
     this.userId = '',
@@ -269,8 +294,11 @@ class DhikrGardenProfile {
     this.ikhlasRemainder = 0,
     this.rawatibPalacesCount = 0,
     this.morningEveningCompletions = 0,
+    this.challengeTasbeehProgress = 0,
+    this.challengeRiversCount = 0,
     this.kahfLightExpiresAt,
     this.nightLanternsCount = 0,
+    this.kahfCompletionsCount = 0,
     this.totalScore = 0,
     this.weeklyPoints = 0,
     this.blessingsCount = 0,
@@ -285,20 +313,77 @@ class DhikrGardenProfile {
     this.spamBanMinutes = 5,
     this.spamBanUntil,
     this.spamBanCount = 0,
+    this.spamBanStage = 0,
+    this.isPermanentlyBanned = false,
+    this.lastBanDurationMinutes = 0,
     this.lastBanReason = '',
     this.unbannedAt,
     this.serverNow,
+    this.serverToday,
+    this.lastRawatibDate,
+    this.lastMorningDate,
+    this.lastEveningDate,
+    this.lastNightDate,
+    this.lastKahfDate,
   });
 
   int get totalPlantings =>
       palmsCount + treesCount + salawatRosesCount + treasuresCount + palacesCount;
 
+  bool get hasBaseRiver => morningEveningCompletions >= 1;
+
+  int get challengeTasbeehRemaining => 100 - challengeTasbeehProgress.clamp(0, 99);
+
+  int get athkarRiverCompletions =>
+      (morningEveningCompletions - challengeRiversCount).clamp(0, 1 << 30);
+
+  static String formatYmd(DateTime dt) {
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '${dt.year}-$m-$d';
+  }
+
+  static String? _parseDateKey(dynamic raw) {
+    if (raw == null) return null;
+    final s = raw.toString().trim();
+    if (s.length >= 10) {
+      return s.substring(0, 10);
+    }
+    return null;
+  }
+
+  String effectiveTodayKey([Duration clockOffset = Duration.zero]) {
+    final effectiveNow = DateTime.now().add(clockOffset);
+    final srvToday = serverToday;
+    final srvNow = serverNow;
+    if (srvToday != null && srvToday.isNotEmpty) {
+      if (srvNow == null) return srvToday;
+      final sameLocalDay = effectiveNow.year == srvNow.year &&
+          effectiveNow.month == srvNow.month &&
+          effectiveNow.day == srvNow.day;
+      if (sameLocalDay) return srvToday;
+    }
+    return formatYmd(effectiveNow);
+  }
+
+  bool isRawatibDoneToday([Duration clockOffset = Duration.zero]) =>
+      lastRawatibDate == effectiveTodayKey(clockOffset);
+
+  bool isMorningDoneToday([Duration clockOffset = Duration.zero]) =>
+      lastMorningDate == effectiveTodayKey(clockOffset);
+
+  bool isEveningDoneToday([Duration clockOffset = Duration.zero]) =>
+      lastEveningDate == effectiveTodayKey(clockOffset);
+
+  bool isNightDoneToday([Duration clockOffset = Duration.zero]) =>
+      lastNightDate == effectiveTodayKey(clockOffset);
+
+  bool isKahfDoneToday([Duration clockOffset = Duration.zero]) =>
+      lastKahfDate == effectiveTodayKey(clockOffset);
+
   bool get isWateredToday {
     if (lastWateredDate == null) return false;
-    final now = DateTime.now();
-    return lastWateredDate!.year == now.year &&
-        lastWateredDate!.month == now.month &&
-        lastWateredDate!.day == now.day;
+    return formatYmd(lastWateredDate!) == effectiveTodayKey();
   }
 
   bool get hasActiveKahfLight =>
@@ -312,7 +397,15 @@ class DhikrGardenProfile {
   }
 
   bool hasActiveSpamBan([Duration clockOffset = Duration.zero]) =>
-      remainingSpamBan(clockOffset) > Duration.zero;
+      isPermanentlyBanned || remainingSpamBan(clockOffset) > Duration.zero;
+
+  int get effectiveBanDurationMinutes {
+    if (isPermanentlyBanned) return 0;
+    if (lastBanDurationMinutes > 0) return lastBanDurationMinutes;
+    if (spamBanStage == 3) return 1440;
+    if (spamBanStage == 2) return 60;
+    return spamBanMinutes;
+  }
 
   int get palaceTier {
     if (palacesCount >= 250) return 7;
@@ -406,7 +499,8 @@ class DhikrGardenProfile {
         3 => 'نهر الكوثر التخيلي بضفاف اللؤلؤ',
         2 => 'نهر متدفق صافٍ',
         1 => 'جدول رقراق',
-        _ => 'أتمم أذكار الصباح أو المساء ليجري النهر',
+        _ =>
+          'أتمم أذكار الصباح أو المساء (ثم كل ١٠٠ تسبيحة في تحدي المليون لنهر جديد)',
       };
 
   int get realmRank {
@@ -548,51 +642,61 @@ class DhikrGardenProfile {
         'treasures': treasuresCount,
         'palaces': palacesCount,
         'rawatib': rawatibPalacesCount,
-        'morning_evening': morningEveningCompletions,
+        'morning_evening': athkarRiverCompletions,
         'night': nightLanternsCount,
         'score': totalScore,
       };
 
-  DhikrGardenProfile forRealm(int realmNumber) {
-    if (realmNumber <= 1) return this;
-    final baseline = realmBaselines[realmNumber];
-    if (baseline != null && baseline.isNotEmpty) {
-      return copyWith(
-        palmsCount: (palmsCount - (baseline['palms'] ?? 0)).clamp(0, 1 << 30),
-        treesCount: (treesCount - (baseline['trees'] ?? 0)).clamp(0, 1 << 30),
-        salawatRosesCount:
-            (salawatRosesCount - (baseline['roses'] ?? 0)).clamp(0, 1 << 30),
-        treasuresCount:
-            (treasuresCount - (baseline['treasures'] ?? 0)).clamp(0, 1 << 30),
-        palacesCount:
-            (palacesCount - (baseline['palaces'] ?? 0)).clamp(0, 1 << 30),
-        rawatibPalacesCount:
-            (rawatibPalacesCount - (baseline['rawatib'] ?? 0)).clamp(0, 1 << 30),
-        morningEveningCompletions:
-            (morningEveningCompletions - (baseline['morning_evening'] ?? 0))
-                .clamp(0, 1 << 30),
-        nightLanternsCount:
-            (nightLanternsCount - (baseline['night'] ?? 0)).clamp(0, 1 << 30),
-        totalScore: (totalScore - (baseline['score'] ?? 0)).clamp(0, 1 << 30),
-      );
+  int _effectiveRiversForRealm(int realmNumber) {
+    if (realmNumber <= 1) return morningEveningCompletions;
+    return (morningEveningCompletions - (realmNumber - 1)).clamp(0, 1 << 30);
+  }
+
+  int _effectiveNightLanternsForRealm(int realmNumber) {
+    if (realmNumber <= 1) return nightLanternsCount;
+    return (nightLanternsCount - (realmNumber - 1)).clamp(0, 1 << 30);
+  }
+
+  int _effectiveBaselineValue(int realmNumber, String key, int span) {
+    if (realmNumber <= 1) return 0;
+    final b = realmBaselines[realmNumber];
+    if (b != null && b.containsKey(key)) {
+      return b[key] ?? 0;
     }
-    final offset = realmNumber - 1;
+    return _effectiveBaselineValue(realmNumber - 1, key, span) + span;
+  }
+
+  DhikrGardenProfile forRealm(int realmNumber) {
+    final int bPalms = _effectiveBaselineValue(realmNumber, 'palms', realmPalmSpan);
+    final int bTrees = _effectiveBaselineValue(realmNumber, 'trees', realmTreeSpan);
+    final int bRoses = _effectiveBaselineValue(realmNumber, 'roses', realmRoseSpan);
+    final int bTreasures =
+        _effectiveBaselineValue(realmNumber, 'treasures', realmTreasureSpan);
+    final int bPalaces =
+        _effectiveBaselineValue(realmNumber, 'palaces', realmPalaceSpan);
+    final int bRawatib =
+        _effectiveBaselineValue(realmNumber, 'rawatib', realmPalaceSpan);
+    final int bScore = _effectiveBaselineValue(realmNumber, 'score', 1000);
+
+    final nextBaseline = realmBaselines[realmNumber + 1];
+    int sliceCount(int total, int low, String key) {
+      final cappedTotal = (nextBaseline != null && nextBaseline.containsKey(key))
+          ? math.min(total, nextBaseline[key]!)
+          : total;
+      return (cappedTotal - low).clamp(0, 1 << 30);
+    }
+
     return copyWith(
-      palmsCount: (palmsCount - offset * realmPalmSpan).clamp(0, 1 << 30),
-      treesCount: (treesCount - offset * realmTreeSpan).clamp(0, 1 << 30),
-      salawatRosesCount:
-          (salawatRosesCount - offset * realmRoseSpan).clamp(0, 1 << 30),
-      treasuresCount:
-          (treasuresCount - offset * realmTreasureSpan).clamp(0, 1 << 30),
-      palacesCount:
-          (palacesCount - offset * realmPalaceSpan).clamp(0, 1 << 30),
+      palmsCount: sliceCount(palmsCount, bPalms, 'palms'),
+      treesCount: sliceCount(treesCount, bTrees, 'trees'),
+      salawatRosesCount: sliceCount(salawatRosesCount, bRoses, 'roses'),
+      treasuresCount: sliceCount(treasuresCount, bTreasures, 'treasures'),
+      palacesCount: sliceCount(palacesCount, bPalaces, 'palaces'),
       rawatibPalacesCount:
-          (rawatibPalacesCount - offset * realmPalaceSpan).clamp(0, 1 << 30),
-      morningEveningCompletions:
-          (morningEveningCompletions - offset * realmRiverSpan).clamp(0, 1 << 30),
-      nightLanternsCount:
-          (nightLanternsCount - offset * realmNightSpan).clamp(0, 1 << 30),
-      totalScore: (totalScore - offset * 1000).clamp(0, 1 << 30),
+          sliceCount(rawatibPalacesCount, bRawatib, 'rawatib'),
+      morningEveningCompletions: _effectiveRiversForRealm(realmNumber),
+      nightLanternsCount: _effectiveNightLanternsForRealm(realmNumber),
+      totalScore: sliceCount(totalScore, bScore, 'score'),
     );
   }
 
@@ -662,48 +766,81 @@ class DhikrGardenProfile {
           title: 'غارس المائة نخلة',
           iconEmoji: '🌴',
           description: 'غرس ١٠٠ نخلة بـ «سبحان الله العظيم وبحمده»',
+          unlockRequirement:
+              'سبّح بـ «سبحان الله العظيم وبحمده» في بستان الذكر حتى تصل إلى ١٠٠ نخلة.',
+          currentProgress: palmsCount.clamp(0, 100),
+          targetProgress: 100,
           unlocked: palmsCount >= 100,
         ),
         GardenBadgeInfo(
           title: 'عمير القصور',
           iconEmoji: '🏰',
           description: 'بناء ١٠ قصور بسورة الإخلاص والسنن الرواتب',
+          unlockRequirement:
+              'اقرأ سورة الإخلاص ١٠ مرات لكل قصر أو أتمم ١٢ ركعة سنن رواتب يومياً حتى تبني ١٠ قصور.',
+          currentProgress: palacesCount.clamp(0, 10),
+          targetProgress: 10,
           unlocked: palacesCount >= 10,
         ),
         GardenBadgeInfo(
           title: 'ناشر العطر المحمدي',
           iconEmoji: '🌸',
           description: '١٠٠ صلاة على النبي ﷺ تملأ الروض وروداً',
+          unlockRequirement:
+              'صلِّ على النبي ﷺ ١٠٠ مرة بالضغط على زر «اغرس» في بستان الذكر.',
+          currentProgress: salawatRosesCount.clamp(0, 100),
+          targetProgress: 100,
           unlocked: salawatRosesCount >= 100,
         ),
         GardenBadgeInfo(
           title: 'حافظ الحصن اليومي',
           iconEmoji: '💧',
           description: 'إتمام أذكار الصباح والمساء ٧ مرات',
+          unlockRequirement:
+              'أتمم أذكار الصباح والمساء أو افتح أنهار الروضات من تحدي المليون بإجمالي ٧ مرات.',
+          currentProgress: morningEveningCompletions.clamp(0, 7),
+          targetProgress: 7,
           unlocked: morningEveningCompletions >= 7,
         ),
         GardenBadgeInfo(
           title: 'معمّر الجسر والنوافير',
           iconEmoji: '⛲',
           description: 'فتح الجسر المذهّب ونوافير الكوثر في البستان',
+          unlockRequirement:
+              'يتطلب فتح الجسر (١٠ أنهار أذكار أو ٢٠ قصراً) مع فتح النافورة الأولى (١٢ كنزاً أو ١٨ شجرة أو ٦ قصور).',
+          currentProgress: (hasGoldenBridge ? 1 : 0) + (fountainsCount >= 1 ? 1 : 0),
+          targetProgress: 2,
           unlocked: hasGoldenBridge && fountainsCount >= 1,
         ),
         GardenBadgeInfo(
           title: 'صاحب النورين',
           iconEmoji: '✨',
           description: 'إحياء الجمعة بنور سورة الكهف',
+          unlockRequirement:
+              'اقرأ سورة الكهف كاملة من صفحة السورة لتُضيء بستانك بنور ما بين الجمعتين ٧ أيام.',
+          currentProgress: hasActiveKahfLight ? 1 : 0,
+          targetProgress: 1,
           unlocked: hasActiveKahfLight,
         ),
         GardenBadgeInfo(
           title: 'ذاكر السَّحَر',
           iconEmoji: '🌌',
           description: 'إحياء قيام الليل أو ورد النوم ٣ ليالٍ',
+          unlockRequirement:
+              'أتمم أذكار النوم أو وِرد قيام الليل ٣ مرات ليتلألأ قنديل السَّحَر في بستانك.',
+          currentProgress: nightLanternsCount.clamp(0, 3),
+          targetProgress: 3,
           unlocked: nightLanternsCount >= 3,
         ),
         GardenBadgeInfo(
           title: 'فاتح الروضات',
           iconEmoji: '🏞️',
           description: 'فتح أكثر من روضة في بستان الذكر',
+          unlockRequirement:
+              'أكمل متطلبات الروضة الأولى كاملة (٦٠ نخلة، ٥٠ شجرة، ٨٠ وردة، ٤٠ كنزاً، ٢٥ قصراً) لفتح الروضة ٢.',
+          currentProgress:
+              unlockedRealmsCount >= 2 ? 100 : realmCompletionPercent(1),
+          targetProgress: 100,
           unlocked: unlockedRealmsCount >= 2,
         ),
       ];
@@ -731,8 +868,11 @@ class DhikrGardenProfile {
     int? ikhlasRemainder,
     int? rawatibPalacesCount,
     int? morningEveningCompletions,
+    int? challengeTasbeehProgress,
+    int? challengeRiversCount,
     DateTime? kahfLightExpiresAt,
     int? nightLanternsCount,
+    int? kahfCompletionsCount,
     int? totalScore,
     int? weeklyPoints,
     int? blessingsCount,
@@ -748,9 +888,18 @@ class DhikrGardenProfile {
     DateTime? spamBanUntil,
     bool clearSpamBanUntil = false,
     int? spamBanCount,
+    int? spamBanStage,
+    bool? isPermanentlyBanned,
+    int? lastBanDurationMinutes,
     String? lastBanReason,
     DateTime? unbannedAt,
     DateTime? serverNow,
+    String? serverToday,
+    String? lastRawatibDate,
+    String? lastMorningDate,
+    String? lastEveningDate,
+    String? lastNightDate,
+    String? lastKahfDate,
   }) {
     return DhikrGardenProfile(
       userId: userId ?? this.userId,
@@ -767,8 +916,12 @@ class DhikrGardenProfile {
       rawatibPalacesCount: rawatibPalacesCount ?? this.rawatibPalacesCount,
       morningEveningCompletions:
           morningEveningCompletions ?? this.morningEveningCompletions,
+      challengeTasbeehProgress:
+          challengeTasbeehProgress ?? this.challengeTasbeehProgress,
+      challengeRiversCount: challengeRiversCount ?? this.challengeRiversCount,
       kahfLightExpiresAt: kahfLightExpiresAt ?? this.kahfLightExpiresAt,
       nightLanternsCount: nightLanternsCount ?? this.nightLanternsCount,
+      kahfCompletionsCount: kahfCompletionsCount ?? this.kahfCompletionsCount,
       totalScore: totalScore ?? this.totalScore,
       weeklyPoints: weeklyPoints ?? this.weeklyPoints,
       blessingsCount: blessingsCount ?? this.blessingsCount,
@@ -784,9 +937,19 @@ class DhikrGardenProfile {
       spamBanUntil:
           clearSpamBanUntil ? null : (spamBanUntil ?? this.spamBanUntil),
       spamBanCount: spamBanCount ?? this.spamBanCount,
+      spamBanStage: spamBanStage ?? this.spamBanStage,
+      isPermanentlyBanned: isPermanentlyBanned ?? this.isPermanentlyBanned,
+      lastBanDurationMinutes:
+          lastBanDurationMinutes ?? this.lastBanDurationMinutes,
       lastBanReason: lastBanReason ?? this.lastBanReason,
       unbannedAt: unbannedAt ?? this.unbannedAt,
       serverNow: serverNow ?? this.serverNow,
+      serverToday: serverToday ?? this.serverToday,
+      lastRawatibDate: lastRawatibDate ?? this.lastRawatibDate,
+      lastMorningDate: lastMorningDate ?? this.lastMorningDate,
+      lastEveningDate: lastEveningDate ?? this.lastEveningDate,
+      lastNightDate: lastNightDate ?? this.lastNightDate,
+      lastKahfDate: lastKahfDate ?? this.lastKahfDate,
     );
   }
 
@@ -847,11 +1010,20 @@ class DhikrGardenProfile {
       morningEveningCompletions:
           ((map['morning_evening_completions'] as num?)?.toInt() ?? 0)
               .clamp(0, 1 << 30),
+      challengeTasbeehProgress:
+          ((map['challenge_tasbeeh_progress'] as num?)?.toInt() ?? 0)
+              .clamp(0, 99),
+      challengeRiversCount:
+          ((map['challenge_rivers_count'] as num?)?.toInt() ?? 0)
+              .clamp(0, 1 << 30),
       kahfLightExpiresAt: map['kahf_light_expires_at'] != null
           ? DateTime.tryParse(map['kahf_light_expires_at'].toString())?.toLocal()
           : null,
       nightLanternsCount:
           ((map['night_lanterns_count'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
+      kahfCompletionsCount:
+          ((map['kahf_completions_count'] as num?)?.toInt() ?? 0)
+              .clamp(0, 1 << 30),
       totalScore: ((map['total_score'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
       weeklyPoints:
           ((map['weekly_points'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
@@ -877,6 +1049,12 @@ class DhikrGardenProfile {
           : null,
       spamBanCount:
           ((map['spam_ban_count'] as num?)?.toInt() ?? 0).clamp(0, 1 << 30),
+      spamBanStage:
+          ((map['spam_ban_stage'] as num?)?.toInt() ?? 0).clamp(0, 4),
+      isPermanentlyBanned: map['is_permanently_banned'] == true,
+      lastBanDurationMinutes:
+          ((map['last_ban_duration_minutes'] as num?)?.toInt() ?? 0)
+              .clamp(0, 100000),
       lastBanReason: map['last_ban_reason']?.toString() ?? '',
       unbannedAt: map['unbanned_at'] != null
           ? DateTime.tryParse(map['unbanned_at'].toString())?.toLocal()
@@ -884,6 +1062,12 @@ class DhikrGardenProfile {
       serverNow: map['server_now'] != null
           ? DateTime.tryParse(map['server_now'].toString())?.toLocal()
           : null,
+      serverToday: _parseDateKey(map['server_today']),
+      lastRawatibDate: _parseDateKey(map['last_rawatib_date']),
+      lastMorningDate: _parseDateKey(map['last_morning_date']),
+      lastEveningDate: _parseDateKey(map['last_evening_date']),
+      lastNightDate: _parseDateKey(map['last_night_date']),
+      lastKahfDate: _parseDateKey(map['last_kahf_date']),
     );
   }
 
@@ -901,9 +1085,12 @@ class DhikrGardenProfile {
         'ikhlas_remainder': ikhlasRemainder,
         'rawatib_palaces_count': rawatibPalacesCount,
         'morning_evening_completions': morningEveningCompletions,
+        'challenge_tasbeeh_progress': challengeTasbeehProgress,
+        'challenge_rivers_count': challengeRiversCount,
         if (kahfLightExpiresAt != null)
           'kahf_light_expires_at': kahfLightExpiresAt!.toIso8601String(),
         'night_lanterns_count': nightLanternsCount,
+        'kahf_completions_count': kahfCompletionsCount,
         'total_score': totalScore,
         'weekly_points': weeklyPoints,
         'blessings_count': blessingsCount,
@@ -923,7 +1110,16 @@ class DhikrGardenProfile {
         if (spamBanUntil != null)
           'spam_ban_until': spamBanUntil!.toIso8601String(),
         'spam_ban_count': spamBanCount,
+        'spam_ban_stage': spamBanStage,
+        'is_permanently_banned': isPermanentlyBanned,
+        'last_ban_duration_minutes': lastBanDurationMinutes,
         if (lastBanReason.isNotEmpty) 'last_ban_reason': lastBanReason,
         if (unbannedAt != null) 'unbanned_at': unbannedAt!.toIso8601String(),
+        if (serverToday != null) 'server_today': serverToday,
+        if (lastRawatibDate != null) 'last_rawatib_date': lastRawatibDate,
+        if (lastMorningDate != null) 'last_morning_date': lastMorningDate,
+        if (lastEveningDate != null) 'last_evening_date': lastEveningDate,
+        if (lastNightDate != null) 'last_night_date': lastNightDate,
+        if (lastKahfDate != null) 'last_kahf_date': lastKahfDate,
       };
 }

@@ -6,12 +6,15 @@ const ScrollPhysics kAppPullToRefreshPhysics = ClampingScrollPhysics(
 );
 
 class GradualHeaderController extends ChangeNotifier {
+  final bool revealOnlyAtTop;
   double _visibility = 1.0;
   double measuredHeight = 100.0;
   int _lastDirection = 1;
   DateTime? _lastDraggedHiddenAt;
   void Function(double target)? _animateHook;
   VoidCallback? _stopHook;
+
+  GradualHeaderController({this.revealOnlyAtTop = false});
 
   double get visibility => _visibility;
 
@@ -57,19 +60,27 @@ class GradualHeaderController extends ChangeNotifier {
 
     final pixels = notification.metrics.pixels;
     final maxExtent = notification.metrics.maxScrollExtent;
+    final remainingHidden = (1.0 - _visibility) * headerHeight;
+    final effectiveScrollable = maxExtent + remainingHidden;
     final recentlyHidden = _lastDraggedHiddenAt != null &&
         DateTime.now().difference(_lastDraggedHiddenAt!).inMilliseconds < 320;
 
     if (notification is ScrollUpdateNotification &&
         notification.dragDetails != null) {
       final delta = notification.scrollDelta ?? 0;
-      if (delta > 0 && pixels > 0 && maxExtent > headerHeight + 24) {
+      if (delta > 0 && pixels > 0 && effectiveScrollable > 16) {
         _lastDirection = -1;
         _lastDraggedHiddenAt = DateTime.now();
         _setImmediate(_visibility - (delta / headerHeight));
       } else if (delta < 0) {
+        if (revealOnlyAtTop && pixels > 2.0) {
+          return;
+        }
         _lastDirection = 1;
         _setImmediate(_visibility - (delta / headerHeight));
+        if (revealOnlyAtTop && pixels <= 2.0 && !recentlyHidden) {
+          show();
+        }
       }
       return;
     }
@@ -79,7 +90,9 @@ class GradualHeaderController extends ChangeNotifier {
         notification.overscroll < -4 &&
         _visibility < 1.0 &&
         !recentlyHidden) {
-      show();
+      if (!revealOnlyAtTop || pixels <= 2.0) {
+        show();
+      }
       return;
     }
 
@@ -92,7 +105,9 @@ class GradualHeaderController extends ChangeNotifier {
         (notification is UserScrollNotification &&
             notification.direction == ScrollDirection.idle)) {
       if (_visibility > 0.0 && _visibility < 1.0) {
-        final target = _lastDirection < 0 ? 0.0 : 1.0;
+        final target = (revealOnlyAtTop && pixels > 2.0)
+            ? 0.0
+            : (_lastDirection < 0 ? 0.0 : 1.0);
         if (_animateHook != null) {
           _animateHook!(target);
         } else {

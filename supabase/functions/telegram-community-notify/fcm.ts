@@ -343,7 +343,212 @@ export async function dispatchAppNotificationPush(
   return { ok: topicRes.ok, mode: 'topic_all_users', status: topicRes.status };
 }
 
+function isLocalMinuteInQuiet(
+  utcMs: number,
+  quietEnabled: boolean,
+  quietStartMin: number,
+  quietEndMin: number,
+  tzOffsetMinutes: number,
+): boolean {
+  if (!quietEnabled || quietStartMin === quietEndMin) return false;
+  const local = new Date(utcMs + tzOffsetMinutes * 60_000);
+  const currentMin = local.getUTCHours() * 60 + local.getUTCMinutes();
+  return quietStartMin < quietEndMin
+    ? currentMin >= quietStartMin && currentMin < quietEndMin
+    : currentMin >= quietStartMin || currentMin < quietEndMin;
+}
+
+function computeNextFloatingDhikrDueIso(opts: {
+  prevDueIso: string;
+  nowMs: number;
+  intervalMinutes: number;
+  quietEnabled: boolean;
+  quietStartMin: number;
+  quietEndMin: number;
+  tzOffsetMinutes: number;
+}): string {
+  const safeInterval = Math.max(1, opts.intervalMinutes);
+  const intervalMs = safeInterval * 60_000;
+  const parsedDueMs = Date.parse(opts.prevDueIso);
+  const baseMs = Number.isFinite(parsedDueMs) ? parsedDueMs : opts.nowMs;
+
+  let candidateMs = baseMs + intervalMs;
+  if (candidateMs <= opts.nowMs) {
+    const behindSteps = Math.floor((opts.nowMs - baseMs) / intervalMs) + 1;
+    candidateMs = baseMs + behindSteps * intervalMs;
+  }
+
+  const maxSkips = Math.ceil((48 * 60) / safeInterval) + 5;
+  let skips = 0;
+  while (
+    isLocalMinuteInQuiet(
+      candidateMs,
+      opts.quietEnabled,
+      opts.quietStartMin,
+      opts.quietEndMin,
+      opts.tzOffsetMinutes,
+    ) &&
+    skips < maxSkips
+  ) {
+    candidateMs += intervalMs;
+    skips++;
+  }
+
+  return new Date(candidateMs).toISOString();
+}
+
+async function dispatchFloatingDhikrSlot(
+  auth: { token: string; projectId: string },
+): Promise<{ matched: number; sent: number; skippedQuiet: number }> {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const query =
+    `app_push_schedules?floating_dhikr_enabled=eq.true` +
+    `&floating_dhikr_next_due_at=not.is.null` +
+    `&floating_dhikr_next_due_at=lte.${encodeURIComponent(nowIso)}` +
+    `&order=floating_dhikr_next_due_at.asc&limit=200` +
+    `&select=token,floating_dhikr_interval_minutes,floating_dhikr_next_due_at,floating_dhikr_quiet_enabled,floating_dhikr_quiet_start_min,floating_dhikr_quiet_end_min,floating_dhikr_tz_offset_minutes`;
+
+  const res = await supabaseRest(query);
+  if (!res.ok) return { matched: 0, sent: 0, skippedQuiet: 0 };
+
+  const rows = (await res.json()) as Array<{
+    token?: string;
+    floating_dhikr_interval_minutes?: number;
+    floating_dhikr_next_due_at?: string;
+    floating_dhikr_quiet_enabled?: boolean;
+    floating_dhikr_quiet_start_min?: number;
+    floating_dhikr_quiet_end_min?: number;
+    floating_dhikr_tz_offset_minutes?: number;
+  }>;
+
+  let sent = 0;
+  let skippedQuiet = 0;
+
+  for (const row of rows) {
+    const fcmToken = String(row.token ?? '').trim();
+    const prevDue = String(row.floating_dhikr_next_due_at ?? '').trim();
+    if (!fcmToken || !prevDue) continue;
+
+    const intervalMinutes = Number(row.floating_dhikr_interval_minutes ?? 15) || 15;
+    const quietEnabled = row.floating_dhikr_quiet_enabled === true;
+    const quietStartMin = Number(row.floating_dhikr_quiet_start_min ?? 1380);
+    const quietEndMin = Number(row.floating_dhikr_quiet_end_min ?? 300);
+    const tzOffsetMinutes = Number(row.floating_dhikr_tz_offset_minutes ?? 120);
+
+    const nextDueIso = computeNextFloatingDhikrDueIso({
+      prevDueIso: prevDue,
+      nowMs,
+      intervalMinutes,
+      quietEnabled,
+      quietStartMin,
+      quietEndMin,
+      tzOffsetMinutes,
+    });
+
+    const claimQuery =
+      `app_push_schedules?token=eq.${encodeURIComponent(fcmToken)}` +
+      `&floating_dhikr_next_due_at=eq.${encodeURIComponent(prevDue)}`;
+    const claimRes = await supabaseRest(claimQuery, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        floating_dhikr_next_due_at: nextDueIso,
+        updated_at: nowIso,
+      }),
+    });
+    const claimed = claimRes.ok
+      ? ((await claimRes.json()) as Array<Record<string, unknown>>)
+      : [];
+    if (claimed.length === 0) continue;
+
+    if (
+      isLocalMinuteInQuiet(
+        nowMs,
+        quietEnabled,
+        quietStartMin,
+        quietEndMin,
+        tzOffsetMinutes,
+      )
+    ) {
+      skippedQuiet++;
+      continue;
+    }
+
+    const sendRes = await sendFcmV1Message(auth.token, auth.projectId, {
+      data: {
+        event_type: 'floating_dhikr_wake',
+        wake_bubble_mode: 'DHIKR',
+        delay_seconds: '0',
+      },
+      android: {
+        collapse_key: 'floating_dhikr',
+        priority: 'HIGH',
+        ttl: '120s',
+      },
+      token: fcmToken,
+    });
+
+    if (sendRes.ok) {
+      sent++;
+    } else if (sendRes.unregistered) {
+      await supabaseRest(
+        `app_push_tokens?token=eq.${encodeURIComponent(fcmToken)}`,
+        { method: 'DELETE' },
+      );
+    }
+  }
+
+  return { matched: rows.length, sent, skippedQuiet };
+}
+
 type AthkarWakeKind = 'morning' | 'evening' | 'surah_mulk';
+
+const HAPPINESS_JAR_MESSAGES: Array<{ title: string; body: string }> = [
+  {
+    title: 'تفاؤل ويقين بالله',
+    body: 'ربُّك أرحمُ بك من نفسك، وما من ضيقٍ إلا وبعده سَعة وفرجٌ قريب بإذن الله 🤍',
+  },
+  {
+    title: 'رسالة جَبْر لقلبك',
+    body: 'لا تحزن على ما فات؛ فإنّ الله يدبّر لك في الغيب أقداراً أجمل مما تتمنى ✨',
+  },
+  {
+    title: 'اطمئن يا عبد الله',
+    body: 'من لزم الاستغفار وذكر الله جعل الله له من كل همٍّ فرجاً ومن كل ضيقٍ مخرجاً 🌿',
+  },
+  {
+    title: 'بُشرى وسكينة',
+    body: 'ثق أن دعواتك الصادقة مرفوعةٌ في السماء ولن يردّها الكريم خائبة أبداً 🤲',
+  },
+  {
+    title: 'نورٌ لروحك',
+    body: 'ابتسم وامضِ متوكلاً على الله؛ فمن كان الله معه فما فقد شيئاً 🌸',
+  },
+  {
+    title: 'فضل الشكر والحمد',
+    body: 'الحمد لله في السرّاء والضرّاء، وبها تزيد النعم ويبارك الله لك في يومك كله 💛',
+  },
+  {
+    title: 'قُربٌ ورضا',
+    body: 'سجدةٌ هادئة وصلاةٌ على الحبيب ﷺ كفيلةٌ أن تبدّل وحشة قلبك أُنساً وسعادة 🕌',
+  },
+];
+
+function getDailyHappinessJarMessage(utcDate: string): {
+  title: string;
+  body: string;
+} {
+  const parsed = Date.parse(`${utcDate}T00:00:00Z`);
+  const dayIndex = Number.isFinite(parsed)
+    ? Math.floor(parsed / 86_400_000)
+    : Math.floor(Date.now() / 86_400_000);
+  const msg = HAPPINESS_JAR_MESSAGES[Math.abs(dayIndex) % HAPPINESS_JAR_MESSAGES.length];
+  return {
+    title: `💛 برطمان السعادة • ${msg.title}`,
+    body: msg.body,
+  };
+}
 
 async function dispatchAthkarSlot(
   kind: AthkarWakeKind,
@@ -358,10 +563,6 @@ async function dispatchAthkarSlot(
       hhmmCol: string;
       sentDateCol: string;
       wakeMode: string;
-      title: string;
-      body: string;
-      defaultRoute: string;
-      fullscreenRoute?: string;
     }
   > = {
     morning: {
@@ -369,29 +570,18 @@ async function dispatchAthkarSlot(
       hhmmCol: 'morning_utc_hhmm',
       sentDateCol: 'last_morning_sent_date',
       wakeMode: 'ATHKAR_MORNING',
-      title: 'حان الآن وقت قراءة أذكار الصباح ☀️',
-      body: 'أصبحنا وأصبح الملك لله؛ افتح أذكار الصباح الآن وستظهر الأيقونة العائمة خلال ثوانٍ 🤍',
-      defaultRoute: 'adhkar_morning',
-      fullscreenRoute: 'athkar_auto_morning',
     },
     evening: {
       enabledCol: 'evening_enabled',
       hhmmCol: 'evening_utc_hhmm',
       sentDateCol: 'last_evening_sent_date',
       wakeMode: 'ATHKAR_EVENING',
-      title: 'حان الآن وقت قراءة أذكار المساء 🌆',
-      body: 'أمسينا وأمسى الملك لله؛ افتح أذكار المساء الآن وستظهر الأيقونة العائمة خلال ثوانٍ 🤍',
-      defaultRoute: 'adhkar_evening',
-      fullscreenRoute: 'athkar_auto_evening',
     },
     surah_mulk: {
       enabledCol: 'surah_mulk_enabled',
       hhmmCol: 'surah_mulk_utc_hhmm',
       sentDateCol: 'last_surah_mulk_sent_date',
       wakeMode: 'SURAH_MULK',
-      title: 'حان الآن وقت قراءة سورة الملك 🌙',
-      body: 'أضِئ ليلتك وتحصّن بسورة الملك قبل النوم؛ ستظهر الأيقونة العائمة خلال ثوانٍ 📖',
-      defaultRoute: 'surah_mulk',
     },
   };
 
@@ -400,15 +590,12 @@ async function dispatchAthkarSlot(
     `app_push_schedules?${cfg.enabledCol}=eq.true` +
     `&${cfg.hhmmCol}=eq.${encodeURIComponent(utcHhmm)}` +
     `&or=(${cfg.sentDateCol}.is.null,${cfg.sentDateCol}.lt.${encodeURIComponent(utcDate)})` +
-    `&select=token,auto_fullscreen`;
+    `&limit=200&select=token`;
 
   const res = await supabaseRest(query);
   if (!res.ok) return { matched: 0, sent: 0 };
 
-  const rows = (await res.json()) as Array<{
-    token?: string;
-    auto_fullscreen?: boolean;
-  }>;
+  const rows = (await res.json()) as Array<{ token?: string }>;
   let sent = 0;
 
   for (const row of rows) {
@@ -428,29 +615,85 @@ async function dispatchAthkarSlot(
       : [];
     if (claimed.length === 0) continue;
 
-    const useFullscreen =
-      row.auto_fullscreen === true && cfg.fullscreenRoute != null;
-    const actionTarget = useFullscreen ? cfg.fullscreenRoute! : cfg.defaultRoute;
-
     const sendRes = await sendFcmV1Message(auth.token, auth.projectId, {
-      notification: {
-        title: cfg.title,
-        body: cfg.body,
-      },
       data: {
         event_type: 'athkar_wake',
         wake_bubble_mode: cfg.wakeMode,
-        delay_seconds: '5',
+        delay_seconds: '0',
+      },
+      android: {
+        collapse_key: `athkar_${kind}`,
+        priority: 'HIGH',
+        ttl: '180s',
+      },
+      token: fcmToken,
+    });
+
+    if (sendRes.ok) {
+      sent++;
+    } else if (sendRes.unregistered) {
+      await supabaseRest(
+        `app_push_tokens?token=eq.${encodeURIComponent(fcmToken)}`,
+        { method: 'DELETE' },
+      );
+    }
+  }
+
+  return { matched: rows.length, sent };
+}
+
+async function dispatchHappinessJarSlot(
+  utcHhmm: string,
+  utcDate: string,
+  auth: { token: string; projectId: string },
+): Promise<{ matched: number; sent: number }> {
+  const query =
+    `app_push_schedules?happiness_jar_enabled=eq.true` +
+    `&happiness_jar_utc_hhmm=eq.${encodeURIComponent(utcHhmm)}` +
+    `&or=(last_happiness_jar_sent_date.is.null,last_happiness_jar_sent_date.lt.${encodeURIComponent(utcDate)})` +
+    `&limit=200&select=token`;
+
+  const res = await supabaseRest(query);
+  if (!res.ok) return { matched: 0, sent: 0 };
+
+  const rows = (await res.json()) as Array<{ token?: string }>;
+  const msg = getDailyHappinessJarMessage(utcDate);
+  let sent = 0;
+
+  for (const row of rows) {
+    const fcmToken = String(row.token ?? '').trim();
+    if (!fcmToken) continue;
+
+    const claimQuery =
+      `app_push_schedules?token=eq.${encodeURIComponent(fcmToken)}` +
+      `&or=(last_happiness_jar_sent_date.is.null,last_happiness_jar_sent_date.lt.${encodeURIComponent(utcDate)})`;
+    const claimRes = await supabaseRest(claimQuery, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ last_happiness_jar_sent_date: utcDate }),
+    });
+    const claimed = claimRes.ok
+      ? ((await claimRes.json()) as Array<Record<string, unknown>>)
+      : [];
+    if (claimed.length === 0) continue;
+
+    const sendRes = await sendFcmV1Message(auth.token, auth.projectId, {
+      notification: {
+        title: msg.title,
+        body: msg.body,
+      },
+      data: {
+        event_type: 'happiness_jar_wake',
         action_type: 'open_route',
-        action_target: actionTarget,
-        title: cfg.title,
-        body: cfg.body,
+        action_target: 'happiness_jar',
+        title: msg.title,
+        body: msg.body,
         click_action: 'FLUTTER_NOTIFICATION_CLICK',
       },
       android: {
         priority: 'HIGH',
         notification: {
-          channel_id: 'athkar_wake_v1',
+          channel_id: 'happiness_jar_daily_v1',
           click_action: 'FLUTTER_NOTIFICATION_CLICK',
         },
       },
@@ -485,20 +728,26 @@ export async function handleAthkarDueCronDispatch(
   const utcDate = String(body.utc_date ?? nowIso.slice(0, 10)).trim();
   const utcHhmm = String(body.utc_hhmm ?? nowIso.slice(11, 16)).trim();
 
-  const [morning, evening, surahMulk] = await Promise.all([
-    dispatchAthkarSlot('morning', utcHhmm, utcDate, auth),
-    dispatchAthkarSlot('evening', utcHhmm, utcDate, auth),
-    dispatchAthkarSlot('surah_mulk', utcHhmm, utcDate, auth),
-  ]);
+  const [floatingDhikr, morning, evening, surahMulk, happinessJar] =
+    await Promise.all([
+      dispatchFloatingDhikrSlot(auth),
+      dispatchAthkarSlot('morning', utcHhmm, utcDate, auth),
+      dispatchAthkarSlot('evening', utcHhmm, utcDate, auth),
+      dispatchAthkarSlot('surah_mulk', utcHhmm, utcDate, auth),
+      dispatchHappinessJarSlot(utcHhmm, utcDate, auth),
+    ]);
 
   return new Response(
     JSON.stringify({
       ok: true,
+      dispatchedAt: nowIso,
       utcDate,
       utcHhmm,
+      floatingDhikr,
       morning,
       evening,
       surahMulk,
+      happinessJar,
     }),
     { headers: { 'Content-Type': 'application/json' } },
   );

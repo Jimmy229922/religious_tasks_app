@@ -14,7 +14,7 @@ class DhikrGardenViewModel extends ChangeNotifier {
 
   GardenDhikrType _selectedDhikr = GardenDhikrType.palm;
   List<DhikrGardenProfile> _publicGardens = const [];
-  String _activeBoard = 'weekly';
+  String _activeBoard = 'all_time';
   String _searchQuery = '';
   bool _isLoadingMyGarden = false;
   bool _isLoadingPublic = false;
@@ -143,7 +143,7 @@ class DhikrGardenViewModel extends ChangeNotifier {
     } on GardenException catch (e) {
       _publicError = e.message;
     } catch (_) {
-      _publicError = 'تعذر تحميل بساتين الإخوة الآن.';
+      _publicError = 'تعذر تحميل بساتين الذاكرين الآن.';
     } finally {
       _isLoadingPublic = false;
       notifyListeners();
@@ -160,13 +160,6 @@ class DhikrGardenViewModel extends ChangeNotifier {
       intentionBanner: intentionBanner,
       displayName: displayName,
     );
-    notifyListeners();
-  }
-
-  Future<void> markRawatibCompleted() async {
-    await _service.recordSunanRawatibCompleted();
-    _burstNonce++;
-    _lastPlantedType = GardenDhikrType.ikhlas;
     notifyListeners();
   }
 

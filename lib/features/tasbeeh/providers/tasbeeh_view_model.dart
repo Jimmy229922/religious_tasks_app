@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/services/global_challenge_service.dart';
 import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
+import 'package:religious_tasks_app/shared/services/anti_spam_guard.dart';
 
 class TasbeehViewModel extends ChangeNotifier {
   static const String _prefsKey = 'custom_tasbeeh_athkar';
   static const String _totalCountKey = 'total_tasbeeh_count_v1';
   static const String _pendingGlobalCountKey =
       'pending_global_tasbeeh_count_v1';
+  static const String _pendingRiverCountKey = 'pending_river_tasbeeh_count_v1';
   static const String customOption = '__custom__';
 
   final GlobalChallengeService _globalService = GlobalChallengeService();
@@ -17,16 +21,21 @@ class TasbeehViewModel extends ChangeNotifier {
   int _participantsCount = 0;
   final int _maxTarget = 1000000;
   int _localSessionCount = 0;
+  int _pendingRiverTaps = 0;
+  int _inFlightSyncedRiverTaps = 0;
+  int _recentlyUnlockedRivers = 0;
   bool _globalSyncFailed = false;
   bool _isSyncing = false;
+  bool _isRefreshingBan = false;
+  bool _isLinkingAccount = false;
   Timer? _syncTimer;
   StreamSubscription<Map<String, dynamic>>? _challengeSubscription;
   StreamSubscription<dynamic>? _authSubscription;
-  DateTime? _lastIncrementAt;
   bool _isDisposed = false;
 
-  Duration get currentCooldown =>
-      DhikrGardenService.cooldownForText(_selectedDhikr);
+  Duration get currentCooldown => Duration(
+        milliseconds: _globalService.cooldownMsForDhikr(_selectedDhikr),
+      );
 
   final List<int> _milestones = [
     1000,
@@ -45,6 +54,33 @@ class TasbeehViewModel extends ChangeNotifier {
   bool get hasPendingGlobalSync => _localSessionCount > 0;
   bool get globalContributionRequiresAccount =>
       !_globalService.hasAuthenticatedSession;
+  bool get isLinkingAccount => _isLinkingAccount;
+  bool get isRefreshingBan => _isRefreshingBan;
+  SpamBanState get challengeBan => _globalService.challengeBanNotifier.value;
+  bool get isChallengeBanned => _globalService.isCurrentlyBanned;
+  Duration get serverClockOffset => _globalService.serverClockOffset;
+  bool get canEarnGardenRiver =>
+      DhikrGardenService.instance.myGardenNotifier.value.hasBaseRiver;
+  bool get isGardenBanned => DhikrGardenService.instance.isCurrentlyBanned;
+  int get gardenRiversCount =>
+      DhikrGardenService.instance.myGardenNotifier.value.morningEveningCompletions;
+  int get _rawCombinedRiverProgress =>
+      DhikrGardenService.instance.myGardenNotifier.value.challengeTasbeehProgress +
+      _pendingRiverTaps +
+      _inFlightSyncedRiverTaps;
+  int get challengeRiverProgress =>
+      _rawCombinedRiverProgress >= 100 && _globalService.hasAuthenticatedSession
+          ? 100
+          : _rawCombinedRiverProgress.clamp(0, 99);
+  int get challengeRiverRemaining =>
+      (100 - challengeRiverProgress).clamp(0, 100);
+  int get recentlyUnlockedRivers => _recentlyUnlockedRivers;
+
+  int consumeRecentlyUnlockedRivers() {
+    final unlocked = _recentlyUnlockedRivers;
+    _recentlyUnlockedRivers = 0;
+    return unlocked;
+  }
 
   int get currentMilestone {
     for (int milestone in _milestones) {
@@ -94,9 +130,27 @@ class TasbeehViewModel extends ChangeNotifier {
   List<String> get allAthkar => [..._defaultAthkar, ..._customAthkar];
 
   TasbeehViewModel() {
+    DhikrGardenService.instance.initLocal();
+    _globalService.initLocal();
+    DhikrGardenService.instance.myGardenNotifier.addListener(_onGardenUpdated);
+    _globalService.challengeBanNotifier.addListener(_onChallengeBanUpdated);
+    BackupService.backupRestoredTickNotifier.addListener(_onBackupRestored);
     _loadCustomAthkar();
     _loadTotalCount();
     unawaited(_initGlobalSync());
+  }
+
+  void _onGardenUpdated() {
+    notifyListeners();
+  }
+
+  void _onChallengeBanUpdated() {
+    notifyListeners();
+  }
+
+  void _onBackupRestored() {
+    unawaited(_loadCustomAthkar());
+    unawaited(_loadTotalCount());
   }
 
   Future<void> _initGlobalSync() async {
@@ -129,13 +183,24 @@ class TasbeehViewModel extends ChangeNotifier {
     if (_isDisposed) return;
 
     _authSubscription = _globalService.authStateChanges.listen((_) {
-      if (_localSessionCount > 0 && _globalService.hasAuthenticatedSession) {
-        _startSyncTimer(const Duration(seconds: 5));
+      notifyListeners();
+      if (_globalService.hasAuthenticatedSession) {
+        unawaited(_globalService.refreshBanStatus());
+        unawaited(DhikrGardenService.instance.fetchOrSyncMyGarden());
+        if (_localSessionCount > 0 && !isChallengeBanned) {
+          _startSyncTimer(const Duration(seconds: 5));
+        }
       }
     });
 
-    if (_localSessionCount > 0 && _globalService.hasAuthenticatedSession) {
+    if (_localSessionCount > 0 &&
+        _globalService.hasAuthenticatedSession &&
+        !isChallengeBanned) {
       _startSyncTimer(const Duration(seconds: 5));
+    }
+    if (_globalService.hasAuthenticatedSession) {
+      unawaited(DhikrGardenService.instance.fetchOrSyncMyGarden());
+      unawaited(_globalService.refreshBanStatus());
     }
   }
 
@@ -143,6 +208,8 @@ class TasbeehViewModel extends ChangeNotifier {
     final prefs = StorageService.instance.prefs;
     _totalCounter = prefs.getInt(_totalCountKey) ?? 0;
     _localSessionCount = prefs.getInt(_pendingGlobalCountKey) ?? 0;
+    _pendingRiverTaps =
+        (prefs.getInt(_pendingRiverCountKey) ?? 0).clamp(0, _localSessionCount);
     if (_localSessionCount > 0) {
       _startSyncTimer();
     }
@@ -151,6 +218,10 @@ class TasbeehViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    DhikrGardenService.instance.myGardenNotifier
+        .removeListener(_onGardenUpdated);
+    _globalService.challengeBanNotifier.removeListener(_onChallengeBanUpdated);
+    BackupService.backupRestoredTickNotifier.removeListener(_onBackupRestored);
     _syncTimer?.cancel();
     _challengeSubscription?.cancel();
     _authSubscription?.cancel();
@@ -170,29 +241,96 @@ class TasbeehViewModel extends ChangeNotifier {
     await prefs.setStringList(_prefsKey, _customAthkar);
   }
 
-  void increment() {
-    if (isChallengeCompleted) return;
-    final now = DateTime.now();
-    if (_lastIncrementAt != null &&
-        now.difference(_lastIncrementAt!) < currentCooldown) {
-      return;
+  Future<String?> linkGoogleAccount() async {
+    if (_isLinkingAccount) return null;
+    _isLinkingAccount = true;
+    notifyListeners();
+    try {
+      final email = await BackupService.selectGoogleAccount();
+      if (email != null) {
+        await refreshBanStatus();
+        if (_localSessionCount > 0 && !isChallengeBanned) {
+          _startSyncTimer(const Duration(milliseconds: 450));
+        }
+      }
+      return email;
+    } finally {
+      _isLinkingAccount = false;
+      notifyListeners();
     }
-    _lastIncrementAt = now;
+  }
+
+  Future<void> refreshBanStatus() async {
+    if (_isRefreshingBan) return;
+    _isRefreshingBan = true;
+    notifyListeners();
+    try {
+      await _globalService.refreshBanStatus();
+      if (_localSessionCount > 0 &&
+          _globalService.hasAuthenticatedSession &&
+          !isChallengeBanned) {
+        _startSyncTimer(const Duration(milliseconds: 450));
+      }
+    } finally {
+      _isRefreshingBan = false;
+      notifyListeners();
+    }
+  }
+
+  void clearExpiredBan() {
+    _globalService.clearExpiredBanIfNeeded();
+    if (_localSessionCount > 0 &&
+        _globalService.hasAuthenticatedSession &&
+        !isChallengeBanned) {
+      _startSyncTimer(const Duration(milliseconds: 450));
+    }
+    notifyListeners();
+  }
+
+  void completeHumanCheck() {
+    _globalService.completeHumanVerification();
+    notifyListeners();
+  }
+
+  AntiSpamTapOutcome increment() {
+    if (isChallengeCompleted) {
+      return const AntiSpamTapOutcome(accepted: false);
+    }
+    final outcome = _globalService.recordChallengeTap(_selectedDhikr);
+    if (!outcome.accepted) {
+      if (outcome.isBanned) {
+        _syncTimer?.cancel();
+        notifyListeners();
+      }
+      return outcome;
+    }
 
     _counter++;
     _totalCounter++;
     _localSessionCount++;
+    final garden = DhikrGardenService.instance.myGardenNotifier.value;
+    final eligibleForRiver =
+        garden.hasBaseRiver && !DhikrGardenService.instance.isCurrentlyBanned;
+    if (eligibleForRiver) {
+      _pendingRiverTaps++;
+    }
     HapticFeedback.lightImpact();
-    DhikrGardenService.instance.recordFromTasbeeh(_selectedDhikr);
     unawaited(
       StorageService.instance.prefs.setInt(_totalCountKey, _totalCounter),
     );
     unawaited(_persistPendingGlobalCount());
 
-    // Batch sync to avoid hitting Supabase on EVERY click (throttling)
-    _startSyncTimer();
+    final hitRiverMilestone = eligibleForRiver &&
+        _globalService.hasAuthenticatedSession &&
+        (garden.challengeTasbeehProgress + _pendingRiverTaps) >= 100;
+    _startSyncTimer(
+      hitRiverMilestone
+          ? const Duration(milliseconds: 450)
+          : const Duration(seconds: 5),
+    );
 
     notifyListeners();
+    return outcome;
   }
 
   void _startSyncTimer([
@@ -205,7 +343,7 @@ class TasbeehViewModel extends ChangeNotifier {
   }
 
   Future<void> _syncToSupabase() async {
-    if (_isSyncing || _localSessionCount <= 0) return;
+    if (_isSyncing || _localSessionCount <= 0 || isChallengeBanned) return;
     if (!_globalService.hasAuthenticatedSession) {
       _globalSyncFailed = false;
       notifyListeners();
@@ -214,21 +352,55 @@ class TasbeehViewModel extends ChangeNotifier {
 
     _isSyncing = true;
     var successfulBatches = 0;
+    final riversBefore = DhikrGardenService
+        .instance.myGardenNotifier.value.challengeRiversCount;
     try {
+      if (DhikrGardenService.instance.hasPendingMorningOrEvening) {
+        await DhikrGardenService.instance.syncWithCloud();
+      }
       while (_localSessionCount > 0 && successfulBatches < 3) {
+        if (isChallengeBanned) {
+          _globalSyncFailed = false;
+          _syncTimer?.cancel();
+          break;
+        }
         final amountToSync = _localSessionCount.clamp(1, 100);
-        final success =
+        final syncRes =
             await _globalService.incrementGlobalCounter(amountToSync);
-        if (!success) {
+        if (syncRes.isBanned) {
+          _globalSyncFailed = false;
+          _syncTimer?.cancel();
+          break;
+        }
+        if (!syncRes.ok) {
           _globalSyncFailed = true;
           _startSyncTimer(const Duration(minutes: 1));
           break;
         }
 
+        final riverConsumed =
+            canEarnGardenRiver ? math.min(_pendingRiverTaps, amountToSync) : 0;
         _localSessionCount -= amountToSync;
+        _pendingRiverTaps =
+            (_pendingRiverTaps - amountToSync).clamp(0, _localSessionCount);
+        _inFlightSyncedRiverTaps += riverConsumed;
         successfulBatches++;
         _globalSyncFailed = false;
         await _persistPendingGlobalCount();
+      }
+
+      if (successfulBatches > 0) {
+        final refreshed =
+            await DhikrGardenService.instance.refreshAfterChallengeSync();
+        _inFlightSyncedRiverTaps = 0;
+        if (!refreshed.hasBaseRiver) {
+          _pendingRiverTaps = 0;
+          await _persistPendingGlobalCount();
+        }
+        final unlockedDelta = refreshed.challengeRiversCount - riversBefore;
+        if (unlockedDelta > 0) {
+          _recentlyUnlockedRivers += unlockedDelta;
+        }
       }
 
       if (_localSessionCount > 0 && !_globalSyncFailed) {
@@ -238,6 +410,7 @@ class TasbeehViewModel extends ChangeNotifier {
         _startSyncTimer(nextDelay);
       }
     } finally {
+      _inFlightSyncedRiverTaps = 0;
       _isSyncing = false;
       notifyListeners();
     }
@@ -246,9 +419,12 @@ class TasbeehViewModel extends ChangeNotifier {
   Future<void> _persistPendingGlobalCount() async {
     final prefs = StorageService.instance.prefs;
     if (_localSessionCount <= 0) {
+      _pendingRiverTaps = 0;
       await prefs.remove(_pendingGlobalCountKey);
+      await prefs.remove(_pendingRiverCountKey);
     } else {
       await prefs.setInt(_pendingGlobalCountKey, _localSessionCount);
+      await prefs.setInt(_pendingRiverCountKey, _pendingRiverTaps);
     }
   }
 

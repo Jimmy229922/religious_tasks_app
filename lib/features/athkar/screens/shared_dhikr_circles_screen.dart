@@ -8,6 +8,7 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/islamic_card_generator_dialog.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/shared/services/growth/in_app_review_service.dart';
+import 'package:religious_tasks_app/shared/widgets/spam_ban_widgets.dart';
 import '../models/shared_dhikr_circle.dart';
 import '../services/shared_dhikr_circle_service.dart';
 import '../widgets/shared_circle_card_renderer.dart';
@@ -25,24 +26,38 @@ class SharedDhikrCirclesScreen extends StatefulWidget {
       _SharedDhikrCirclesScreenState();
 }
 
-class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen> {
+class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen>
+    with SingleTickerProviderStateMixin {
   static const Color _gold = Color(0xFFD4AF37);
   static const Color _goldLight = Color(0xFFFDE68A);
 
   final SharedDhikrCircleService _service = SharedDhikrCircleService.instance;
+  late final AnimationController _cooldownController;
 
   List<SharedDhikrCircle> _savedCircles = const [];
   SharedDhikrCircle? _activeCircle;
   bool _isLoading = false;
   int _pendingTaps = 0;
   Timer? _flushTimer;
+  Timer? _feedbackTimer;
+  String? _tapFeedback;
   bool _isFlushing = false;
+  bool _isRefreshingBan = false;
   bool _isSharing = false;
   bool _recordedCelebrationForActive = false;
 
   @override
   void initState() {
     super.initState();
+    _service.initBanGuard();
+    _cooldownController = AnimationController(
+      vsync: this,
+      duration: Duration(
+        milliseconds: _service.banNotifier.value.shortCooldownMs,
+      ),
+    );
+    _service.banNotifier.addListener(_onBanStateChanged);
+    unawaited(_service.refreshBanStatus());
     _savedCircles = _service.loadLocalCircles();
     final initial = widget.initialCircleCode?.trim();
     if (initial != null && initial.isNotEmpty) {
@@ -50,9 +65,46 @@ class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen> {
     }
   }
 
+  void _onBanStateChanged() {
+    if (!mounted) return;
+    final nextMs = _service.banNotifier.value.shortCooldownMs;
+    if (_cooldownController.duration?.inMilliseconds != nextMs) {
+      _cooldownController.duration = Duration(milliseconds: nextMs);
+    }
+    setState(() {});
+  }
+
+  Future<void> _refreshBanStatus() async {
+    if (_isRefreshingBan) return;
+    setState(() => _isRefreshingBan = true);
+    try {
+      await _service.refreshBanStatus();
+    } finally {
+      if (mounted) {
+        setState(() => _isRefreshingBan = false);
+      }
+    }
+  }
+
+  void _setTapFeedback(String? message) {
+    _feedbackTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _tapFeedback = message);
+    if (message != null && message.isNotEmpty) {
+      _feedbackTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted) {
+          setState(() => _tapFeedback = null);
+        }
+      });
+    }
+  }
+
   @override
   void dispose() {
     _flushTimer?.cancel();
+    _feedbackTimer?.cancel();
+    _cooldownController.dispose();
+    _service.banNotifier.removeListener(_onBanStateChanged);
     if (_activeCircle != null && _pendingTaps > 0) {
       unawaited(_flushPendingTapsSync(_activeCircle!.shareCode, _pendingTaps));
     }
@@ -103,7 +155,63 @@ class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen> {
   void _onTapDhikr() {
     final active = _activeCircle;
     if (active == null) return;
+
+    final wasBannedBefore = _service.isCurrentlyBanned;
+    final requiredMs = _service.banNotifier.value.shortCooldownMs;
+    final outcome = _service.registerTap();
+
+    if (outcome.isBanned) {
+      _cooldownController.stop();
+      _flushTimer?.cancel();
+      HapticFeedback.heavyImpact();
+      if (_pendingTaps > 0) {
+        setState(() => _pendingTaps = 0);
+      }
+      if (!wasBannedBefore) {
+        final ban = _service.banNotifier.value;
+        unawaited(
+          showSpamBanDialog(
+            context,
+            scopeName: 'حلقات الصدقة الجارية والذكر',
+            buttonLabel: 'التسبيح',
+            banStage: ban.spamBanStage,
+            isPermanentlyBanned: ban.isPermanentlyBanned,
+            banDurationMinutes: ban.effectiveBanDurationMinutes,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (outcome.requiresHumanCheck) {
+      unawaited(
+        showHumanVerificationDialog(
+          context,
+          scopeLabel: 'حلقات الصدقة الجارية والذكر',
+          onVerified: _service.completeHumanCheck,
+        ),
+      );
+      return;
+    }
+
+    if (!outcome.accepted) {
+      if (outcome.cooldownRemainingMs > 0 && !_cooldownController.isAnimating) {
+        _cooldownController.duration =
+            Duration(milliseconds: outcome.cooldownRemainingMs);
+        _cooldownController.forward(from: 0.0);
+      }
+      if (outcome.feedbackMessage != null) {
+        _setTapFeedback(outcome.feedbackMessage);
+      }
+      return;
+    }
+
+    if (_tapFeedback != null) {
+      _setTapFeedback(null);
+    }
     HapticFeedback.lightImpact();
+    _cooldownController.duration = Duration(milliseconds: requiredMs);
+    _cooldownController.forward(from: 0.0);
 
     setState(() {
       _pendingTaps++;
@@ -118,7 +226,7 @@ class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen> {
     }
 
     _flushTimer?.cancel();
-    if (_pendingTaps >= 33) {
+    if (_pendingTaps >= 12) {
       unawaited(_flushPendingTaps());
     } else {
       _flushTimer = Timer(const Duration(milliseconds: 900), () {
@@ -151,7 +259,14 @@ class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen> {
         await _flushPendingTaps();
         return;
       }
-    } catch (_) {
+    } catch (e) {
+      if (mounted &&
+          (_service.isCurrentlyBanned ||
+              e.toString().contains('المشاركة مؤقتاً'))) {
+        setState(() => _pendingTaps = 0);
+      } else {
+        debugPrint('circle flush failed: $e');
+      }
     } finally {
       _isFlushing = false;
     }
@@ -864,6 +979,9 @@ class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen> {
     final liveTotal = active.currentCount + _pendingTaps;
     final liveRatio =
         active.targetCount > 0 ? (liveTotal / active.targetCount).clamp(0.0, 1.0) : 0.0;
+    final banState = _service.banNotifier.value;
+    final isBanned = _service.isCurrentlyBanned &&
+        (banState.isPermanentlyBanned || banState.spamBanUntil != null);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
@@ -947,52 +1065,132 @@ class _SharedDhikrCirclesScreenState extends State<SharedDhikrCirclesScreen> {
           ),
           Expanded(
             child: Center(
-              child: GestureDetector(
-                onTap: _onTapDhikr,
-                child: Container(
-                  width: 196,
-                  height: 196,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: isDark
-                          ? const [Color(0xFF0F3D31), Color(0xFF08221B)]
-                          : [accent, context.primaryDarkColor],
-                      begin: Alignment.topRight,
-                      end: Alignment.bottomLeft,
-                    ),
-                    border: Border.all(color: _gold, width: 3),
-                    boxShadow: [
-                      BoxShadow(
-                        color: _gold.withValues(alpha: 0.25),
-                        blurRadius: 24,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        QuranTextFormatter.toArabicDigits(liveTotal.toString()),
-                        style: GoogleFonts.cairo(
-                          fontSize: 34,
-                          fontWeight: FontWeight.bold,
-                          color: _goldLight,
+              child: SingleChildScrollView(
+                child: isBanned
+                    ? RepaintBoundary(
+                        child: SpamBanNoticeCard(
+                          scopeName: 'حلقات الصدقة الجارية والذكر',
+                          banUntil: banState.spamBanUntil,
+                          clockOffset: _service.serverClockOffset,
+                          banMinutes: banState.effectiveBanDurationMinutes,
+                          banStage: banState.spamBanStage,
+                          isPermanentlyBanned: banState.isPermanentlyBanned,
+                          banReason: banState.lastBanReason,
+                          isRefreshing: _isRefreshingBan,
+                          onRefreshStatus: _refreshBanStatus,
+                          onExpired: _service.clearExpiredBan,
                         ),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GestureDetector(
+                            onTap: _onTapDhikr,
+                            child: AnimatedBuilder(
+                              animation: _cooldownController,
+                              builder: (context, _) {
+                                final waiting = _cooldownController.isAnimating;
+                                return Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    SizedBox(
+                                      width: 214,
+                                      height: 214,
+                                      child: CircularProgressIndicator(
+                                        value: waiting
+                                            ? _cooldownController.value
+                                            : liveRatio,
+                                        strokeWidth: 5,
+                                        backgroundColor:
+                                            _gold.withValues(alpha: 0.16),
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                          waiting ? accent : _gold,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      width: 196,
+                                      height: 196,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        gradient: LinearGradient(
+                                          colors: isDark
+                                              ? const [
+                                                  Color(0xFF0F3D31),
+                                                  Color(0xFF08221B),
+                                                ]
+                                              : [accent, context.primaryDarkColor],
+                                          begin: Alignment.topRight,
+                                          end: Alignment.bottomLeft,
+                                        ),
+                                        border: Border.all(
+                                          color: _gold,
+                                          width: 3,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: _gold.withValues(alpha: 0.25),
+                                            blurRadius: 24,
+                                            offset: const Offset(0, 8),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            QuranTextFormatter.toArabicDigits(
+                                              liveTotal.toString(),
+                                            ),
+                                            style: GoogleFonts.cairo(
+                                              fontSize: 34,
+                                              fontWeight: FontWeight.bold,
+                                              color: _goldLight,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            waiting
+                                                ? 'تمهّل واقرأ الذكر...'
+                                                : 'اضغط للتسبيح والمشاركة 📿',
+                                            textAlign: TextAlign.center,
+                                            style: GoogleFonts.cairo(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: waiting
+                                                  ? _goldLight
+                                                  : Colors.white.withValues(
+                                                      alpha: 0.92,
+                                                    ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                          if (_tapFeedback != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              _tapFeedback!,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.cairo(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: _tapFeedback!.contains('حظر') ||
+                                        _tapFeedback!.contains('تنبيه')
+                                    ? const Color(0xFFF59E0B)
+                                    : (isDark ? _goldLight : accent),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'اضغط للتسبيح والمشاركة 📿',
-                        style: GoogleFonts.cairo(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white.withValues(alpha: 0.92),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ),
           ),

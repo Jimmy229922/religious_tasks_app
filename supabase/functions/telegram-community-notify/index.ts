@@ -2,16 +2,25 @@ import { TELEGRAM_API, callTelegram, escapeHtml, supabaseRest, timingSafeEqual }
 import { NOTIFY_MENU_REPLY_MARKUP, QUICK_TEMPLATES, ROUTE_LABELS, TEMPLATE_CATEGORIES, buildCategoryTemplatesMarkup, buildTemplateCategoriesMarkup } from './templates.ts';
 import { dispatchAppNotificationPush, handleAthkarDueCronDispatch, sendCommunityApprovalPush, sendCommunityLikesMilestonePush } from './fcm.ts';
 import { buildUserVerifyCardPayload, buildVerifyOverviewPayload, handleVerifyCallback, handleVerifyReply } from './verify.ts';
-import { buildGardenOverviewPayload, handleGardenCallback, handleGardenReply } from './garden.ts';
+import { buildGardenOverviewPayload, handleGardenCallback, handleGardenReply, notifyGardenBanToTelegram } from './garden.ts';
+import { buildChallengeOverviewPayload, handleChallengeCallback, handleChallengeReply, notifyChallengeBanToTelegram } from './challenge.ts';
+import { buildCirclesOverviewPayload, handleCirclesCallback, handleCirclesReply, notifyCircleBanToTelegram } from './circles.ts';
 import { buildVideosOverviewPayload, handleVideosCallback, handleVideosReply } from './videos.ts';
+import { buildTabsOverviewPayload, handleTabsCallback } from './tabs.ts';
+import { notifyMultiDeviceLoginToTelegram } from './session_alerts.ts';
+import { buildErrorsOverviewPayload, handleErrorsCallback, handleErrorsReply, notifyErrorToTelegram } from './errors.ts';
 
 let commandsSynced = false;
 
 const BOT_COMMANDS = [
   { command: 'notify', description: '📢 إرسال إشعار عام أو تفاعلي للتطبيق' },
+  { command: 'errors', description: '🐞 لوحة متابعة أعطال وأخطاء التطبيق' },
   { command: 'videos', description: '🎬 إدارة الفيديوهات ومنشئ المحتوى' },
   { command: 'verify', description: '☑️ إدارة توثيق الحسابات والدعوات (ذهبي / أزرق / رصاصي)' },
   { command: 'garden', description: '🌴 إدارة وإحصائيات بستان الذكر والمواسم' },
+  { command: 'tasbeeh', description: '📿 إدارة وحظر تحدي المليون (السبحة الإلكترونية)' },
+  { command: 'circles', description: '🤲 إدارة وحظر حلقات الصدقة الجارية والذكر' },
+  { command: 'tabs', description: '📱 إظهار وإخفاء عناصر الشريط السفلي' },
   { command: 'manage', description: '🛠️ إدارة وإخفاء الإشعارات النشطة (عامة وخاصة)' },
   { command: 'stats', description: '📊 عرض إحصائيات التفاعل وسورة الكهف' },
   { command: 'help', description: '🤖 عرض تفاصيل وأوامر البوت' },
@@ -112,6 +121,14 @@ async function handleDatabaseWebhook(
 ): Promise<Response> {
   if (String(body.cron_type ?? '') === 'athkar_due_dispatch') {
     return handleAthkarDueCronDispatch(body);
+  }
+
+  if (String(body.cron_type ?? '') === 'app_error_alert') {
+    const alert = (body.alert ?? {}) as Record<string, unknown>;
+    await notifyErrorToTelegram({ alert, botToken, chatId });
+    return new Response(JSON.stringify({ ok: true, notified: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
   const eventType = String(body.type ?? '').toUpperCase();
@@ -287,6 +304,111 @@ async function handleDatabaseWebhook(
     });
   }
 
+  if (
+    table === 'user_dhikr_gardens' &&
+    (eventType === 'INSERT' || eventType === 'UPDATE')
+  ) {
+    const banSource = String(record.last_ban_source ?? '');
+    const prevCount = Number(oldRecord.spam_ban_count ?? 0);
+    const nextCount = Number(record.spam_ban_count ?? 0);
+    const becamePerm =
+      record.is_permanently_banned === true &&
+      oldRecord.is_permanently_banned !== true;
+    const isNewBan =
+      eventType === 'INSERT'
+        ? nextCount > 0 || record.is_permanently_banned === true
+        : nextCount > prevCount || becamePerm;
+
+    if (isNewBan && banSource === 'auto_spam') {
+      await notifyGardenBanToTelegram({
+        record,
+        botToken,
+        chatId,
+      });
+      return new Response(JSON.stringify({ ok: true, notified: true }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response(JSON.stringify({ ok: true, skipped: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (
+    table === 'global_challenge_rate_limits' &&
+    (eventType === 'INSERT' || eventType === 'UPDATE')
+  ) {
+    const banSource = String(record.last_ban_source ?? '');
+    const prevCount = Number(oldRecord.spam_ban_count ?? 0);
+    const nextCount = Number(record.spam_ban_count ?? 0);
+    const becamePerm =
+      record.is_permanently_banned === true &&
+      oldRecord.is_permanently_banned !== true;
+    const isNewBan =
+      eventType === 'INSERT'
+        ? nextCount > 0 || record.is_permanently_banned === true
+        : nextCount > prevCount || becamePerm;
+
+    if (isNewBan && banSource === 'auto_spam') {
+      await notifyChallengeBanToTelegram({
+        record,
+        botToken,
+        chatId,
+      });
+      return new Response(JSON.stringify({ ok: true, notified: true }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response(JSON.stringify({ ok: true, skipped: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (
+    (table === 'shared_dhikr_circle_ban_events' && eventType === 'INSERT') ||
+    (table === 'shared_dhikr_circle_bans' &&
+      (eventType === 'INSERT' || eventType === 'UPDATE'))
+  ) {
+    const banSource = String(record.last_ban_source ?? '');
+    const prevCount = Number(oldRecord.spam_ban_count ?? 0);
+    const nextCount = Number(record.spam_ban_count ?? 0);
+    const becamePerm =
+      record.is_permanently_banned === true &&
+      oldRecord.is_permanently_banned !== true;
+    const isNewBan =
+      eventType === 'INSERT'
+        ? nextCount > 0 || record.is_permanently_banned === true
+        : nextCount > prevCount || becamePerm;
+
+    if (isNewBan && banSource === 'auto_spam') {
+      await notifyCircleBanToTelegram({
+        record,
+        botToken,
+        chatId,
+      });
+      return new Response(JSON.stringify({ ok: true, notified: true }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response(JSON.stringify({ ok: true, skipped: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (table === 'multi_device_login_alerts' && eventType === 'INSERT') {
+    await notifyMultiDeviceLoginToTelegram({
+      record,
+      botToken,
+      chatId,
+    });
+    return new Response(JSON.stringify({ ok: true, notified: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   return new Response(JSON.stringify({ ok: true, ignored: true }), {
     headers: { 'Content-Type': 'application/json' },
   });
@@ -336,9 +458,13 @@ async function handleTelegramMessage(
         '🤖 <b>أوامر بوت رفيق المسلم</b>',
         '',
         '• /notify — إرسال إشعار عام أو تفاعلي لكل المستخدمين',
+        '• /errors — لوحة متابعة أعطال وأخطاء التطبيق وتصدير التقارير',
         '• /videos — إضافة وتعديل وحذف فيديوهات ومنشئي المحتوى',
         '• /verify — إدارة توثيق الحسابات والدعوات (تفعيل ذهبي / أزرق / رصاصي / إلغاء)',
         '• /garden — إدارة وإحصائيات بستان الذكر والمواسم',
+        '• /tasbeeh — إدارة وحظر تحدي المليون (السبحة الإلكترونية)',
+        '• /circles — إدارة وحظر حلقات الصدقة الجارية والذكر',
+        '• /tabs — إظهار وإخفاء عناصر الشريط السفلي لكل المستخدمين',
         '• /manage — إدارة وإخفاء الإشعارات العامة والخاصة',
         '• /stats — عرض تفاعل وعدد من فتحوا الإشعارات أو أتمّوا سورة الكهف',
         '• /help — عرض قائمة الأوامر والتفاصيل',
@@ -377,8 +503,60 @@ async function handleTelegramMessage(
     });
   }
 
+  if (cmd === '/tasbeeh' || cmd === '/سبحة' || cmd === '/التحدي') {
+    const panel = await buildChallengeOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/circles' || cmd === '/حلقات' || cmd === '/الحلقات') {
+    const panel = await buildCirclesOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/errors' || cmd === '/الأخطاء' || cmd === '/الاخطاء') {
+    const panel = await buildErrorsOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   if (cmd === '/videos' || cmd === '/فيديوهات') {
     const panel = await buildVideosOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/tabs' || cmd === '/التبويبات' || cmd === '/الشريط') {
+    const panel = await buildTabsOverviewPayload();
     await callTelegram(botToken, 'sendMessage', {
       chat_id: allowedChatId,
       text: panel.text,
@@ -465,6 +643,33 @@ async function handleTelegramMessage(
 
   if (replyText.includes('#grd_')) {
     return handleGardenReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#chg_')) {
+    return handleChallengeReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#crc_')) {
+    return handleCirclesReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#err_')) {
+    return handleErrorsReply({
       text,
       replyText,
       botToken,
@@ -1071,8 +1276,52 @@ async function handleTelegramCallback(
     });
   }
 
+  if (action.startsWith('chg_')) {
+    return handleChallengeCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('crc_')) {
+    return handleCirclesCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('err_')) {
+    return handleErrorsCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
   if (action.startsWith('vid_')) {
     return handleVideosCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('nav_')) {
+    return handleTabsCallback({
       action,
       targetId,
       callbackId,

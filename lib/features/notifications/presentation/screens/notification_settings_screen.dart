@@ -294,13 +294,7 @@ class _NotificationSettingsScreenState
   Widget _buildSystemSummaryCard(bool isDark) {
     final dhikrModeLabel = !_preferences.hourlyDhikrEnabled
         ? 'معطّل'
-        : (_preferences.dhikrDisplayMode == DhikrDisplayMode.floatingOverlay
-            ? 'نافذة عائمة • كل ${QuranTextFormatter.toArabicDigits(_preferences.hourlyDhikrIntervalMinutes.toString())} د'
-            : 'شريط الإشعارات • كل ${QuranTextFormatter.toArabicDigits(_preferences.hourlyDhikrIntervalMinutes.toString())} د');
-
-    final salawatLabel = _preferences.salawatReminderEnabled
-        ? 'مُفعّل • كل ${QuranTextFormatter.toArabicDigits(_preferences.salawatIntervalMinutes.toString())} د'
-        : 'معطّل';
+        : 'نافذة عائمة + FCM • كل ${QuranTextFormatter.toArabicDigits(_preferences.hourlyDhikrIntervalMinutes.toString())} د';
 
     final quietLabel = _preferences.quietHoursEnabled
         ? 'من ${_formatHourMinute(_preferences.quietHoursStartHour, _preferences.quietHoursStartMinute)} إلى ${_formatHourMinute(_preferences.quietHoursEndHour, _preferences.quietHoursEndMinute)}'
@@ -308,16 +302,10 @@ class _NotificationSettingsScreenState
 
     final rows = <(IconData, String, String, bool)>[
       (
-        Icons.auto_awesome_rounded,
-        'الذكر الدوري العشوائي',
+        Icons.layers_rounded,
+        'النافذة العائمة للأذكار (الموحّدة)',
         dhikrModeLabel,
         _preferences.hourlyDhikrEnabled,
-      ),
-      (
-        Icons.favorite_rounded,
-        'الصلاة على النبي ﷺ',
-        salawatLabel,
-        _preferences.salawatReminderEnabled,
       ),
       (
         Icons.bedtime_rounded,
@@ -332,14 +320,6 @@ class _NotificationSettingsScreenState
             ? 'الساعة ${_formatHourMinute(_preferences.happinessJarHour, _preferences.happinessJarMinute)}'
             : 'معطّل',
         _preferences.happinessJarEnabled,
-      ),
-      (
-        Icons.menu_book_rounded,
-        'سورة الملك (وقت النوم)',
-        _preferences.surahMulkBubbleEnabled
-            ? 'الساعة ${_formatHourMinute(_preferences.surahMulkHour, _preferences.surahMulkMinute)}'
-            : 'معطّل',
-        _preferences.surahMulkBubbleEnabled,
       ),
     ];
 
@@ -499,29 +479,18 @@ class _NotificationSettingsScreenState
             onPressed: _isApplying
                 ? null
                 : () => _runApplyingTask(() async {
-                      await _notificationService.testDhikrNotification();
-                      _showMessage('تم إرسال تجربة ذكر عشوائي فوري');
+                      final shown =
+                          await _notificationService.testDhikrNotification();
+                      _showMessage(
+                        shown
+                            ? 'تم إظهار النافذة العائمة للأذكار الآن'
+                            : 'يرجى تفعيل إذن الظهور فوق التطبيقات لعرض النافذة العائمة',
+                      );
                     }),
-            icon: Icon(Icons.notifications_active_rounded,
+            icon: Icon(Icons.layers_rounded,
                 color: isDark ? _goldLight : _emerald),
-            label: Text('تجربة الذكر العشوائي الفوري', style: GoogleFonts.cairo()),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 11),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _isApplying
-                ? null
-                : () => _runApplyingTask(() async {
-                      await _notificationService.testSalawatNotification();
-                      _showMessage('تم إرسال تجربة الصلاة على النبي ﷺ');
-                    }),
-            icon: Icon(Icons.favorite_rounded, color: isDark ? _goldLight : _emerald),
-            label: Text('تجربة إشعار الصلاة على النبي ﷺ', style: GoogleFonts.cairo()),
+            label:
+                Text('تجربة النافذة العائمة للأذكار الآن', style: GoogleFonts.cairo()),
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 11),
               shape: RoundedRectangleBorder(
@@ -546,94 +515,6 @@ class _NotificationSettingsScreenState
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _isApplying
-                      ? null
-                      : () => _runApplyingTask(() async {
-                            final ok = await _notificationService
-                                .testAthkarBubbleOverlay('ATHKAR_MORNING');
-                            _showMessage(
-                              ok
-                                  ? 'تم إظهار أيقونة أذكار الصباح العائمة'
-                                  : 'يرجى تفعيل إذن الظهور فوق التطبيقات أولاً',
-                            );
-                          }),
-                  icon: const Icon(Icons.wb_sunny_rounded,
-                      size: 16, color: _gold),
-                  label: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('أيقونة الصباح', style: GoogleFonts.cairo(fontSize: 12)),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _isApplying
-                      ? null
-                      : () => _runApplyingTask(() async {
-                            final ok = await _notificationService
-                                .testAthkarBubbleOverlay('ATHKAR_EVENING');
-                            _showMessage(
-                              ok
-                                  ? 'تم إظهار أيقونة أذكار المساء العائمة'
-                                  : 'يرجى تفعيل إذن الظهور فوق التطبيقات أولاً',
-                            );
-                          }),
-                  icon: Icon(Icons.nights_stay_rounded,
-                      size: 16, color: isDark ? _goldLight : _emerald),
-                  label: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('أيقونة المساء', style: GoogleFonts.cairo(fontSize: 12)),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _isApplying
-                      ? null
-                      : () => _runApplyingTask(() async {
-                            final ok = await _notificationService
-                                .testAthkarBubbleOverlay('SURAH_MULK');
-                            _showMessage(
-                              ok
-                                  ? 'تم إظهار أيقونة سورة الملك العائمة'
-                                  : 'يرجى تفعيل إذن الظهور فوق التطبيقات أولاً',
-                            );
-                          }),
-                  icon: Icon(Icons.menu_book_rounded,
-                      size: 16, color: isDark ? _goldLight : _emerald),
-                  label: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text('سورة الملك', style: GoogleFonts.cairo(fontSize: 12)),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ),
           const SizedBox(height: 10),
           ElevatedButton.icon(
@@ -719,11 +600,11 @@ class _NotificationSettingsScreenState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'لضمان ظهور الأيقونات العائمة حتى بعد مسح التطبيق من التطبيقات النشطة، يُنصح بتفعيل:\n'
+                      'لضمان ظهور النافذة العائمة حتى بعد مسح التطبيق من التطبيقات النشطة، يُنصح بتفعيل:\n'
                       '• التشغيل التلقائي (Autostart)\n'
                       '• عرض النوافذ المنبثقة أثناء العمل في الخلفية\n'
                       '• استثناء التطبيق من توفير البطارية (بلا قيود)\n'
-                      'وفي حال منع النظام ظهور الأيقونة، سيصلك إشعار احتياطي مباشر يفتح الصفحة فوراً.',
+                      '• إذن الظهور فوق التطبيقات لعرض الذكر وأيقونات الأذكار في أعلى يمين الشاشة',
                       style: GoogleFonts.cairo(
                         fontSize: 11,
                         height: 1.55,

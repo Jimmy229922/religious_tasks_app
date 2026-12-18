@@ -1,19 +1,48 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:intl/intl.dart' as intl;
+import 'package:religious_tasks_app/core/services/global_challenge_service.dart';
+import 'package:religious_tasks_app/features/community/services/referral_verification_service.dart';
 import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
+import 'package:religious_tasks_app/shared/services/telemetry/app_error_reporter.dart';
 
 class BackupService {
+  static final ValueNotifier<String?> linkedGoogleEmailNotifier =
+      ValueNotifier<String?>(null);
+  static final ValueNotifier<int> backupRestoredTickNotifier =
+      ValueNotifier<int>(0);
+  static final ValueNotifier<String?> remoteSessionKickedNotifier =
+      ValueNotifier<String?>(null);
+  static StreamSubscription<AuthState>? _authSub;
+  static RealtimeChannel? _activeSessionChannel;
+  static String? _subscribedSessionUid;
+  static String? _lastSyncedSessionUid;
+  static String? _cachedLocalSessionToken;
+  static String? _cachedDeviceId;
+  static String? _cachedDeviceLabel;
+  static bool _isInteractiveSignInInProgress = false;
+  static bool _isHandlingRemoteKick = false;
+  static Future<bool>? _inFlightVerifyFuture;
+  static DateTime? _lastSessionVerifiedAt;
+
   static const String _backupHeader = 'RELIGIOUS_APP_BACKUP_V1';
   static const String _googleAccountKey = 'saved_google_account_email';
   static const String _lastBackupTimeKey = 'last_cloud_backup_time';
   static const String _autoSyncEnabledKey = 'auto_cloud_sync_enabled';
+  static const String _sessionTokenKey = 'active_auth_session_token_v1';
+  static const String _fallbackDeviceIdKey = 'active_auth_fallback_device_id_v1';
+  static const Duration _verifyCooldown = Duration(seconds: 15);
+  static const MethodChannel _nativeChannel =
+      MethodChannel('religious_tasks_app/native_adhan');
   static const int _maxBackupBytes = 512 * 1024;
   static const String _googleWebClientId = String.fromEnvironment(
     'GOOGLE_WEB_CLIENT_ID',
@@ -142,19 +171,379 @@ class BackupService {
 
   static String _normalizedEmail(String email) => email.trim().toLowerCase();
 
+  static void clearRemoteSessionKickedNotice() {
+    remoteSessionKickedNotifier.value = null;
+  }
+
+  static bool isSessionReplacedError(Object error) {
+    return error.toString().contains('SESSION_REPLACED');
+  }
+
+  static Future<void> handleSessionReplacedIfError(Object error) async {
+    if (isSessionReplacedError(error)) {
+      await handleSessionReplacedOnAnotherDevice();
+    }
+  }
+
+  static String _generateSessionToken() {
+    final rng = Random.secure();
+    return List<String>.generate(
+      24,
+      (_) => rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  static Future<String> _getOrCreateLocalSessionToken({
+    bool rotate = false,
+  }) async {
+    if (!rotate &&
+        _cachedLocalSessionToken != null &&
+        _cachedLocalSessionToken!.length >= 8) {
+      return _cachedLocalSessionToken!;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (!rotate) {
+      final saved = prefs.getString(_sessionTokenKey)?.trim() ?? '';
+      if (saved.length >= 8) {
+        _cachedLocalSessionToken = saved;
+        return saved;
+      }
+    }
+    final nextToken = _generateSessionToken();
+    _cachedLocalSessionToken = nextToken;
+    await prefs.setString(_sessionTokenKey, nextToken);
+    return nextToken;
+  }
+
+  static Future<String> _getDeviceId() async {
+    if (_cachedDeviceId != null && _cachedDeviceId!.length >= 2) {
+      return _cachedDeviceId!;
+    }
+    try {
+      final raw = await _nativeChannel.invokeMethod<String>('getAndroidId');
+      final cleaned = raw?.trim() ?? '';
+      if (cleaned.length >= 2) {
+        _cachedDeviceId = cleaned;
+        return cleaned;
+      }
+    } catch (_) {}
+
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_fallbackDeviceIdKey)?.trim() ?? '';
+    if (saved.length >= 2) {
+      _cachedDeviceId = saved;
+      return saved;
+    }
+    final generated =
+        'dev_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(9999)}';
+    await prefs.setString(_fallbackDeviceIdKey, generated);
+    _cachedDeviceId = generated;
+    return generated;
+  }
+
+  static Future<String> _getDeviceLabel() async {
+    if (_cachedDeviceLabel != null && _cachedDeviceLabel!.isNotEmpty) {
+      return _cachedDeviceLabel!;
+    }
+    try {
+      final raw = await _nativeChannel.invokeMethod<String>('getDeviceLabel');
+      final cleaned = raw?.trim() ?? '';
+      if (cleaned.isNotEmpty) {
+        _cachedDeviceLabel = cleaned;
+        return cleaned;
+      }
+    } catch (_) {}
+    final fallback = Platform.isAndroid
+        ? 'Android'
+        : Platform.isIOS
+            ? 'iPhone'
+            : Platform.operatingSystem;
+    _cachedDeviceLabel = fallback;
+    return fallback;
+  }
+
+  static void _subscribeActiveSessionRealtime(String uid) {
+    if (uid.isEmpty) return;
+    if (_subscribedSessionUid == uid && _activeSessionChannel != null) return;
+    try {
+      final client = Supabase.instance.client;
+      unawaited(_unsubscribeActiveSessionRealtime());
+      _subscribedSessionUid = uid;
+      _activeSessionChannel = client
+          .channel('user_active_session:$uid')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'user_active_sessions',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: uid,
+            ),
+            callback: (payload) {
+              if (_isInteractiveSignInInProgress || _isHandlingRemoteKick) {
+                return;
+              }
+              if (payload.newRecord.isEmpty) return;
+              final nextToken =
+                  payload.newRecord['session_token']?.toString().trim() ?? '';
+              final status =
+                  payload.newRecord['status']?.toString().trim() ?? 'active';
+              final activeLabel =
+                  payload.newRecord['device_label']?.toString().trim() ?? '';
+              final localToken = _cachedLocalSessionToken;
+              if (localToken != null &&
+                  (status != 'active' ||
+                      (nextToken.isNotEmpty && nextToken != localToken))) {
+                unawaited(
+                  handleSessionReplacedOnAnotherDevice(
+                    activeDeviceLabel: activeLabel,
+                  ),
+                );
+              }
+            },
+          )
+          .subscribe((status, [error]) {
+        if (status == RealtimeSubscribeStatus.subscribed) {
+          unawaited(verifyActiveSession(force: true));
+        }
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> _unsubscribeActiveSessionRealtime() async {
+    final channel = _activeSessionChannel;
+    _activeSessionChannel = null;
+    _subscribedSessionUid = null;
+    if (channel != null) {
+      try {
+        await channel.unsubscribe();
+      } catch (_) {}
+    }
+  }
+
+  static Future<void> _claimActiveSessionOnServer() async {
+    final client = Supabase.instance.client;
+    final token = await _getOrCreateLocalSessionToken(rotate: true);
+    final deviceId = await _getDeviceId();
+    final deviceLabel = await _getDeviceLabel();
+    await client
+        .rpc(
+          'claim_active_user_session',
+          params: {
+            'p_session_token': token,
+            'p_device_id': deviceId,
+            'p_device_label': deviceLabel,
+          },
+        )
+        .timeout(const Duration(seconds: 12));
+    _lastSessionVerifiedAt = DateTime.now();
+  }
+
+  static Future<bool> verifyActiveSession({bool force = false}) async {
+    if (_isInteractiveSignInInProgress || _isHandlingRemoteKick) {
+      return true;
+    }
+    try {
+      final client = Supabase.instance.client;
+      if (client.auth.currentSession == null ||
+          client.auth.currentUser == null) {
+        return false;
+      }
+      if (!force &&
+          _lastSessionVerifiedAt != null &&
+          DateTime.now().difference(_lastSessionVerifiedAt!) <
+              _verifyCooldown) {
+        return true;
+      }
+      final inFlight = _inFlightVerifyFuture;
+      if (inFlight != null) {
+        return inFlight;
+      }
+      final future = _performVerifyActiveSession(client);
+      _inFlightVerifyFuture = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_inFlightVerifyFuture, future)) {
+          _inFlightVerifyFuture = null;
+        }
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> _performVerifyActiveSession(SupabaseClient client) async {
+    try {
+      final uid = client.auth.currentUser?.id;
+      if (uid == null || uid.isEmpty) return false;
+      final token = await _getOrCreateLocalSessionToken();
+      final deviceId = await _getDeviceId();
+      final deviceLabel = await _getDeviceLabel();
+      final res = await client
+          .rpc(
+            'verify_or_register_active_session',
+            params: {
+              'p_session_token': token,
+              'p_device_id': deviceId,
+              'p_device_label': deviceLabel,
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (_isInteractiveSignInInProgress || client.auth.currentUser?.id != uid) {
+        return true;
+      }
+      if (res is Map) {
+        final status = res['status']?.toString().trim() ?? 'active';
+        if (status == 'replaced' || status == 'signed_out') {
+          await handleSessionReplacedOnAnotherDevice(
+            activeDeviceLabel: res['active_device_label']?.toString() ?? '',
+          );
+          return false;
+        }
+        _lastSessionVerifiedAt = DateTime.now();
+        return true;
+      }
+      return true;
+    } catch (e) {
+      if (isSessionReplacedError(e)) {
+        await handleSessionReplacedOnAnotherDevice();
+        return false;
+      }
+      return true;
+    }
+  }
+
+  static Future<void> handleSessionReplacedOnAnotherDevice({
+    String activeDeviceLabel = '',
+  }) async {
+    if (_isHandlingRemoteKick) return;
+    SupabaseClient? client;
+    try {
+      client = Supabase.instance.client;
+    } catch (_) {}
+    if (client?.auth.currentSession == null &&
+        linkedGoogleEmailNotifier.value == null) {
+      return;
+    }
+
+    _isHandlingRemoteKick = true;
+    try {
+      _cachedLocalSessionToken = null;
+      _lastSessionVerifiedAt = null;
+      await _unsubscribeActiveSessionRealtime();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_sessionTokenKey);
+        await prefs.remove(_googleAccountKey);
+      } catch (_) {}
+      try {
+        if (await _googleSignIn.isSignedIn()) {
+          await _googleSignIn.signOut();
+        }
+      } catch (_) {}
+      try {
+        await client?.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {}
+      await _handleSignedOutState();
+      final cleanLabel = activeDeviceLabel.trim();
+      remoteSessionKickedNotifier.value = cleanLabel.isNotEmpty
+          ? 'تم تسجيل الدخول بنفس حساب Google من جهاز آخر ($cleanLabel)، ولا يُسمح بتشغيل بستان الذكر والحساب على أكثر من جهاز في نفس الوقت، لذلك تم تسجيل الخروج من هذا الجهاز.'
+          : 'تم تسجيل الدخول بنفس حساب Google من جهاز آخر، ولا يُسمح بتشغيل بستان الذكر والحساب على أكثر من جهاز في نفس الوقت، لذلك تم تسجيل الخروج من هذا الجهاز.';
+    } finally {
+      _isHandlingRemoteKick = false;
+    }
+  }
+
+  static void bindAuthListener() {
+    if (_authSub != null) return;
+    try {
+      final client = Supabase.instance.client;
+      _syncCurrentSessionState(client.auth.currentUser);
+      _authSub = client.auth.onAuthStateChange.listen((data) {
+        if (_isInteractiveSignInInProgress) return;
+        if (data.event == AuthChangeEvent.signedOut) {
+          if (!_isHandlingRemoteKick) {
+            unawaited(_handleSignedOutState());
+          }
+        } else {
+          unawaited(_syncCurrentSessionState(data.session?.user));
+        }
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> _handleSignedOutState() async {
+    _lastSyncedSessionUid = null;
+    _lastSessionVerifiedAt = null;
+    _cachedLocalSessionToken = null;
+    linkedGoogleEmailNotifier.value = null;
+    await _unsubscribeActiveSessionRealtime();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_googleAccountKey);
+      await prefs.remove(_sessionTokenKey);
+    } catch (_) {}
+    await DhikrGardenService.instance.clearLocalGarden();
+    await GlobalChallengeService().handleSessionChanged(null);
+    ReferralVerificationService.instance.clearCachedProfile();
+  }
+
+  static Future<void> _syncCurrentSessionState(User? user) async {
+    if (_isInteractiveSignInInProgress) return;
+    final email = user?.email?.trim();
+    if (user == null || email == null || email.isEmpty) {
+      if (linkedGoogleEmailNotifier.value != null) {
+        linkedGoogleEmailNotifier.value = null;
+      }
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_googleAccountKey);
+      if (saved == null || _normalizedEmail(saved) != _normalizedEmail(email)) {
+        await prefs.setString(_googleAccountKey, email);
+      }
+    } catch (_) {}
+    if (linkedGoogleEmailNotifier.value != email) {
+      linkedGoogleEmailNotifier.value = email;
+    }
+    _subscribeActiveSessionRealtime(user.id);
+    if (_lastSyncedSessionUid != user.id) {
+      _lastSyncedSessionUid = user.id;
+      await verifyActiveSession(force: true);
+      if (Supabase.instance.client.auth.currentUser?.id != user.id) {
+        return;
+      }
+      await DhikrGardenService.instance.handleSessionChanged(user.id);
+      await GlobalChallengeService().handleSessionChanged(user.id);
+      unawaited(ReferralVerificationService.instance.handleAuthChanged(user.id));
+    }
+  }
+
   // Get saved Gmail / Google account email
   static Future<String?> getSavedGoogleAccount() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedEmail = prefs.getString(_googleAccountKey);
-    if (savedEmail == null) return null;
     try {
       final user = Supabase.instance.client.auth.currentUser;
-      if (user == null ||
-          user.email == null ||
-          _normalizedEmail(savedEmail) != _normalizedEmail(user.email!)) {
+      final email = user?.email?.trim();
+      if (user == null || email == null || email.isEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.containsKey(_googleAccountKey)) {
+          await prefs.remove(_googleAccountKey);
+        }
+        linkedGoogleEmailNotifier.value = null;
         return null;
       }
-      return savedEmail;
+      final prefs = await SharedPreferences.getInstance();
+      final savedEmail = prefs.getString(_googleAccountKey);
+      if (savedEmail == null ||
+          _normalizedEmail(savedEmail) != _normalizedEmail(email)) {
+        await prefs.setString(_googleAccountKey, email);
+      }
+      linkedGoogleEmailNotifier.value = email;
+      return email;
     } catch (_) {
       return null;
     }
@@ -164,32 +553,63 @@ class BackupService {
   static Future<void> saveGoogleAccount(String email) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_googleAccountKey, email);
+    linkedGoogleEmailNotifier.value = email;
   }
 
   // Unlink / Remove saved Google account
   static Future<void> unlinkGoogleAccount() async {
+    _lastSyncedSessionUid = null;
+    _lastSessionVerifiedAt = null;
+    linkedGoogleEmailNotifier.value = null;
+    await _unsubscribeActiveSessionRealtime();
     final prefs = await SharedPreferences.getInstance();
+    final localToken =
+        _cachedLocalSessionToken ?? prefs.getString(_sessionTokenKey) ?? '';
+    _cachedLocalSessionToken = null;
     await prefs.remove(_googleAccountKey);
+    await prefs.remove(_sessionTokenKey);
+    try {
+      final client = Supabase.instance.client;
+      if (client.auth.currentSession != null) {
+        await client
+            .rpc(
+              'release_active_user_session',
+              params: {'p_session_token': localToken},
+            )
+            .timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {}
     await DhikrGardenService.instance.clearLocalGarden();
+    await GlobalChallengeService().handleSessionChanged(null);
+    ReferralVerificationService.instance.clearCachedProfile();
     try {
       if (await _googleSignIn.isSignedIn()) {
         await _googleSignIn.signOut();
       }
     } catch (_) {}
     try {
-      await Supabase.instance.client.auth.signOut();
+      await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}
   }
 
-  // Authenticate with Google, then exchange the verified ID token for a
-  // Supabase Auth session. An email address alone is never proof of ownership.
-  static Future<String?> selectGoogleAccount() async {
+  static Future<String?> selectGoogleAccount({
+    bool autoRestoreLatest = true,
+  }) async {
     if (_googleWebClientId.isEmpty) {
       debugPrint('Google authentication is not configured for this build.');
       return null;
     }
 
+    _isInteractiveSignInInProgress = true;
     try {
+      if (Supabase.instance.client.auth.currentSession == null) {
+        try {
+          if (await _googleSignIn.isSignedIn()) {
+            await _googleSignIn.signOut();
+          }
+        } catch (_) {}
+      }
+
       final account = await _googleSignIn.signIn();
       if (account == null) return null;
 
@@ -218,15 +638,52 @@ class BackupService {
         return null;
       }
 
-      // This RPC has no email parameter. It may only claim an unowned legacy
-      // row whose email matches the verified Google identity on the server.
+      clearRemoteSessionKickedNotice();
+      await _claimActiveSessionOnServer();
+      _subscribeActiveSessionRealtime(user.id);
       await Supabase.instance.client.rpc('claim_legacy_app_backup');
       await saveGoogleAccount(user.email!);
+      _lastSyncedSessionUid = user.id;
       await DhikrGardenService.instance.handleSessionChanged(user.id);
+      await GlobalChallengeService().handleSessionChanged(user.id);
+      unawaited(ReferralVerificationService.instance.handleAuthChanged(user.id));
+
+      if (autoRestoreLatest) {
+        try {
+          final metadata = await getCloudBackupMetadata(user.email!);
+          if (metadata != null && metadata['jsonStr'] != null) {
+            final restored =
+                await restoreBackupData(metadata['jsonStr'].toString());
+            if (restored) {
+              await DhikrGardenService.instance.handleSessionChanged(user.id);
+              await GlobalChallengeService().handleSessionChanged(user.id);
+              backupRestoredTickNotifier.value =
+                  backupRestoredTickNotifier.value + 1;
+            }
+          } else {
+            await uploadToCloud(user.email!);
+          }
+        } catch (e, stack) {
+          debugPrint('Auto sync/restore on Google link failed: $e');
+          AppErrorReporter.instance.reportSilent(
+            e,
+            stack,
+            source: 'BackupService.autoSyncRestore',
+          );
+        }
+      }
+
       return user.email;
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint('Google/Supabase authentication failed: $e');
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'BackupService.googleSignIn',
+      );
       await unlinkGoogleAccount();
+    } finally {
+      _isInteractiveSignInInProgress = false;
     }
     return null;
   }
@@ -340,8 +797,11 @@ class BackupService {
     try {
       final ownerId = _authenticatedOwnerId(googleEmail);
       if (ownerId == null) return false;
+      final isSessionValid = await verifyActiveSession();
+      if (!isSessionValid) return false;
 
       await DhikrGardenService.instance.syncWithCloud();
+      if (_authenticatedOwnerId(googleEmail) == null) return false;
       final jsonStr = await exportBackupData();
 
       final supabase = Supabase.instance.client;
@@ -358,8 +818,14 @@ class BackupService {
       );
 
       return true;
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint("Cloud backup upload error: $e");
+      await handleSessionReplacedIfError(e);
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'BackupService.uploadToCloud',
+      );
       return false;
     }
   }
@@ -400,8 +866,13 @@ class BackupService {
         };
       }
       return null;
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint("Error fetching cloud backup metadata: $e");
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'BackupService.getCloudBackupMetadata',
+      );
       return null;
     }
   }
@@ -422,8 +893,13 @@ class BackupService {
         return ok;
       }
       return false;
-    } catch (e) {
+    } catch (e, stack) {
       debugPrint("Cloud backup restore error: $e");
+      AppErrorReporter.instance.reportSilent(
+        e,
+        stack,
+        source: 'BackupService.restoreFromCloud',
+      );
       return false;
     }
   }

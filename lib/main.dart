@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +15,8 @@ import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'app/religious_app.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/fcm_push_service.dart';
+import 'core/services/app_navigation_config_service.dart';
+import 'core/services/backup_service.dart';
 import 'core/services/global_challenge_service.dart';
 import 'core/services/storage_service.dart';
 import 'core/constants/app_constants.dart';
@@ -29,6 +33,7 @@ import 'shared/widgets/athkar_bubble_overlay.dart';
 import 'shared/widgets/dhikr_overlay.dart';
 import 'shared/widgets/radio_overlay.dart';
 import 'shared/services/audio/radio_service.dart';
+import 'shared/services/telemetry/app_error_reporter.dart';
 import 'shared/services/updates/update_view_model.dart';
 import 'shared/services/seasonal/seasonal_campaign_service.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
@@ -36,13 +41,11 @@ import 'package:religious_tasks_app/features/quran/services/khatmah_planner_serv
 
 Future<void> _triggerBubbleAndAck(String mode) async {
   WidgetsFlutterBinding.ensureInitialized();
-  final shown = await AppNotificationService.showAthkarBubbleOverlay(mode);
-  if (shown) {
-    try {
-      await const MethodChannel('religious_tasks_app/athkar_bubble_trigger')
-          .invokeMethod<void>('notifyBubbleShown');
-    } catch (_) {}
-  }
+  await AppNotificationService.showAthkarBubbleFromBackground(mode);
+  try {
+    await const MethodChannel('religious_tasks_app/athkar_bubble_trigger')
+        .invokeMethod<void>('notifyBubbleShown');
+  } catch (_) {}
 }
 
 @pragma("vm:entry-point")
@@ -55,6 +58,18 @@ Future<void> triggerAthkarBubbleEvening() =>
 
 @pragma("vm:entry-point")
 Future<void> triggerSurahMulkBubble() => _triggerBubbleAndAck('SURAH_MULK');
+
+@pragma("vm:entry-point")
+Future<void> triggerFloatingDhikrOverlay() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppNotificationService.showFloatingDhikrFromBackground(
+    fromScheduledTrigger: true,
+  );
+  try {
+    await const MethodChannel('religious_tasks_app/athkar_bubble_trigger')
+        .invokeMethod<void>('notifyBubbleShown');
+  } catch (_) {}
+}
 
 @pragma("vm:entry-point")
 void overlayMain() {
@@ -78,6 +93,9 @@ class _OverlayRootState extends State<_OverlayRoot>
     with WidgetsBindingObserver {
   String? _mode;
   String? _dhikrText;
+  int _activeSeq = 0;
+  bool _isLoaded = false;
+  bool _isDismissed = false;
   StreamSubscription<dynamic>? _sub;
 
   @override
@@ -86,42 +104,174 @@ class _OverlayRootState extends State<_OverlayRoot>
     WidgetsBinding.instance.addObserver(this);
     _loadInitialMode();
     try {
-      _sub = FlutterOverlayWindow.overlayListener.listen((data) {
-        if (mounted && data is String) {
-          setState(() {
-            if (data == 'RADIO_MODE' ||
-                data == 'ATHKAR_MORNING' ||
-                data == 'ATHKAR_EVENING' ||
-                data == 'SURAH_MULK') {
-              _mode = data;
-            } else {
-              _mode = 'DHIKR';
-              _dhikrText = data;
-            }
-          });
-        }
-      });
+      _sub = FlutterOverlayWindow.overlayListener.listen(_handleOverlayData);
     } catch (_) {}
+  }
+
+  void _handleOverlayData(dynamic data) {
+    if (!mounted || data is! String) return;
+    final raw = data.trim();
+    if (raw.isEmpty) return;
+
+    if (raw == 'RADIO_MODE') {
+      setState(() {
+        _mode = 'RADIO_MODE';
+        _dhikrText = null;
+        _isDismissed = false;
+        _isLoaded = true;
+      });
+      return;
+    }
+
+    if (raw.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final mode = decoded['mode']?.toString().trim() ?? 'DHIKR';
+          final text = decoded['text']?.toString().trim() ?? '';
+          final seqRaw = decoded['seq'];
+          final seq = seqRaw is num ? seqRaw.toInt() : _activeSeq + 1;
+          if (mode == 'ATHKAR_MORNING' ||
+              mode == 'ATHKAR_EVENING' ||
+              mode == 'SURAH_MULK') {
+            setState(() {
+              _mode = mode;
+              _dhikrText = null;
+              _activeSeq = seq;
+              _isDismissed = false;
+              _isLoaded = true;
+            });
+            return;
+          }
+          if (mode == 'DHIKR' && text.isNotEmpty) {
+            if (_isDismissed || seq >= _activeSeq || text != _dhikrText) {
+              setState(() {
+                _mode = 'DHIKR';
+                _dhikrText = text;
+                _activeSeq = seq;
+                _isDismissed = false;
+                _isLoaded = true;
+              });
+            }
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (raw == 'ATHKAR_MORNING' ||
+        raw == 'ATHKAR_EVENING' ||
+        raw == 'SURAH_MULK') {
+      setState(() {
+        _mode = raw;
+        _dhikrText = null;
+        _activeSeq++;
+        _isDismissed = false;
+        _isLoaded = true;
+      });
+      return;
+    }
+
+    setState(() {
+      _mode = 'DHIKR';
+      _dhikrText = raw;
+      _activeSeq++;
+      _isDismissed = false;
+      _isLoaded = true;
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _loadInitialMode(overrideExisting: true);
+      unawaited(_loadInitialMode(fromResume: true));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      if (_mode == 'DHIKR' && mounted) {
+        setState(() {
+          _isDismissed = true;
+          _dhikrText = null;
+        });
+      }
     }
   }
 
-  Future<void> _loadInitialMode({bool overrideExisting = false}) async {
+  Future<void> _loadInitialMode({bool fromResume = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
-      final saved = prefs.getString('active_overlay_mode_v1');
-      if (mounted && saved != null && (overrideExisting || _mode == null)) {
-        if (_mode != saved) {
-          setState(() => _mode = saved);
+      final savedMode = prefs.getString('active_overlay_mode_v1');
+      final savedDhikr = prefs.getString('active_overlay_dhikr_text_v1')?.trim();
+      final savedSeq = prefs.getInt('active_overlay_seq_v1') ?? 0;
+      if (!mounted) return;
+
+      if (savedMode == 'RADIO_MODE') {
+        setState(() {
+          _mode = 'RADIO_MODE';
+          _dhikrText = null;
+          _isDismissed = false;
+          _isLoaded = true;
+        });
+        return;
+      }
+
+      if (savedMode == 'ATHKAR_MORNING' ||
+          savedMode == 'ATHKAR_EVENING' ||
+          savedMode == 'SURAH_MULK') {
+        final shouldShow = !fromResume ||
+            _isDismissed ||
+            savedSeq != _activeSeq ||
+            savedMode != _mode;
+        if (shouldShow) {
+          setState(() {
+            _mode = savedMode;
+            _dhikrText = null;
+            _activeSeq = savedSeq > 0 ? savedSeq : (_activeSeq + 1);
+            _isDismissed = false;
+            _isLoaded = true;
+          });
+          return;
         }
       }
-    } catch (_) {}
+
+      if (savedMode == 'DHIKR' &&
+          savedDhikr != null &&
+          savedDhikr.isNotEmpty) {
+        final shouldShow = !fromResume ||
+            _isDismissed ||
+            savedSeq != _activeSeq ||
+            savedDhikr != _dhikrText;
+        if (shouldShow) {
+          setState(() {
+            _mode = 'DHIKR';
+            _dhikrText = savedDhikr;
+            _activeSeq = savedSeq > 0 ? savedSeq : (_activeSeq + 1);
+            _isDismissed = false;
+            _isLoaded = true;
+          });
+          return;
+        }
+      }
+
+      if (!_isLoaded) {
+        setState(() {
+          _isLoaded = true;
+        });
+      }
+    } catch (_) {
+      if (mounted && !_isLoaded) {
+        setState(() => _isLoaded = true);
+      }
+    }
+  }
+
+  void _handleOverlayDismissed() {
+    if (!mounted) return;
+    setState(() {
+      _isDismissed = true;
+      _dhikrText = null;
+      _mode = null;
+    });
   }
 
   @override
@@ -133,22 +283,48 @@ class _OverlayRootState extends State<_OverlayRoot>
 
   @override
   Widget build(BuildContext context) {
-    final mode = _mode;
-    if (mode == 'RADIO_MODE') {
+    if (!_isLoaded || _isDismissed) {
+      return const SizedBox.shrink();
+    }
+    if (_mode == 'RADIO_MODE') {
       return const RadioOverlay();
     }
-    if (mode == 'ATHKAR_MORNING' ||
-        mode == 'ATHKAR_EVENING' ||
-        mode == 'SURAH_MULK') {
-      return AthkarBubbleOverlay(initialMode: mode!);
+    if (_mode == 'ATHKAR_MORNING' ||
+        _mode == 'ATHKAR_EVENING' ||
+        _mode == 'SURAH_MULK') {
+      return AthkarBubbleOverlay(
+        key: ValueKey('bubble_${_activeSeq}_$_mode'),
+        initialMode: _mode!,
+      );
     }
-    return DhikrOverlay(initialText: _dhikrText);
+    final text = _dhikrText?.trim() ?? '';
+    if (text.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return DhikrOverlay(
+      key: ValueKey('dhikr_${_activeSeq}_$text'),
+      initialText: text,
+      onDismissRequested: _handleOverlayDismissed,
+    );
   }
 }
 
 void main() async {
   debugPrint("🟢 Application Main Function Started");
   WidgetsFlutterBinding.ensureInitialized();
+
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    AppErrorReporter.instance.recordFlutterError(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    AppErrorReporter.instance.recordAsyncError(
+      error,
+      stack,
+      source: 'PlatformDispatcher',
+    );
+    return true;
+  };
 
   await Future.wait<void>([
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge),
@@ -163,6 +339,7 @@ void main() async {
   ]);
 
   HijriCalendar.setLocal('ar');
+  AppNavigationConfigService.instance.initLocal();
 
   final onboardingCompleted = StorageService.isInitialized &&
       (StorageService.instance.prefs.getBool('onboarding_completed') ?? false);
@@ -209,8 +386,12 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
       } finally {
         SeasonalCampaignService.completeSupabaseInit();
         GlobalChallengeService.completeSupabaseInit();
+        AppNavigationConfigService.instance.subscribeRealtime();
+        unawaited(AppNavigationConfigService.instance.refreshFromCloud(force: true));
         DhikrGardenService.instance.initLocal();
         DhikrGardenService.instance.bindAuthListener();
+        GlobalChallengeService().initLocal();
+        BackupService.bindAuthListener();
       }
     }(),
     () async {
@@ -231,6 +412,9 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
 
   Future<void>.delayed(const Duration(seconds: 2), () {
     unawaited(FcmPushService.instance.initialize());
+  });
+  Future<void>.delayed(const Duration(seconds: 5), () {
+    unawaited(AppErrorReporter.instance.initializeAndFlush());
   });
 
   if (onboardingCompleted) {

@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:religious_tasks_app/core/services/storage_service.dart';
+import 'package:religious_tasks_app/shared/services/anti_spam_guard.dart';
 import '../models/shared_dhikr_circle.dart';
 
 class SharedCircleException implements Exception {
@@ -21,10 +24,149 @@ class SharedDhikrCircleService {
 
   static const String _savedCirclesKey = 'shared_dhikr_saved_circles_v1';
   static const String _fallbackDeviceKey = 'shared_dhikr_fallback_device_v1';
+  static const String _banStateKey = 'shared_circle_ban_state_v1';
   static const MethodChannel _nativeChannel =
       MethodChannel('religious_tasks_app/native_adhan');
 
+  final AntiSpamGuard _banGuard = AntiSpamGuard(
+    prefPrefix: 'shared_circle_ban_',
+    scopeLabel: 'حلقات الصدقة الجارية والذكر',
+    banReasonText:
+        'الضغط السريع المتكرر في حلقات الصدقة الجارية دون قراءة الذكر',
+    actionVerb: 'التسبيح',
+    requireGoogleMessage: '',
+    humanCheckEmoji: '📿',
+  );
+
+  final ValueNotifier<SpamBanState> banNotifier =
+      ValueNotifier<SpamBanState>(const SpamBanState());
+
+  bool _localInitDone = false;
   String? _cachedDeviceId;
+
+  Duration get serverClockOffset => _banGuard.serverClockOffset;
+  bool get isCurrentlyBanned =>
+      banNotifier.value.hasActiveBan(_banGuard.serverClockOffset);
+
+  void initBanGuard() {
+    if (_localInitDone || !StorageService.isInitialized) return;
+    _localInitDone = true;
+    _banGuard.loadPrefs();
+    final raw = StorageService.instance.prefs.getString(_banStateKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          var parsed = SpamBanState.fromMap(
+            Map<String, dynamic>.from(decoded),
+          );
+          if (_banGuard.hasPendingUnsyncedBan) {
+            parsed = _banGuard.reconcileServerBan(parsed);
+          }
+          _commitBanState(parsed);
+        }
+      } catch (_) {}
+    } else if (_banGuard.hasPendingUnsyncedBan) {
+      _commitBanState(
+        _banGuard.reconcileServerBan(const SpamBanState()),
+      );
+    }
+  }
+
+  void _commitBanState(SpamBanState next) {
+    banNotifier.value = next;
+    if (StorageService.isInitialized) {
+      unawaited(
+        StorageService.instance.prefs.setString(
+          _banStateKey,
+          jsonEncode(next.toMap()),
+        ),
+      );
+    }
+  }
+
+  void clearExpiredBan() {
+    final reset = _banGuard.clearExpiredBanIfNeeded(banNotifier.value);
+    if (reset != null) {
+      _commitBanState(reset);
+    }
+  }
+
+  void completeHumanCheck() {
+    _banGuard.verifyHumanCheck();
+  }
+
+  AntiSpamTapOutcome registerTap() {
+    initBanGuard();
+    final res = _banGuard.evaluateTap(
+      currentState: banNotifier.value,
+      requiredCooldownMs: banNotifier.value.shortCooldownMs,
+      hasAuthenticatedSession: true,
+      requireAuth: false,
+    );
+    if (res.updatedState != banNotifier.value) {
+      _commitBanState(res.updatedState);
+    }
+    if (res.outcome.triggeredNewBan) {
+      unawaited(
+        _reportBanToCloud(res.outcome.banReason ?? _banGuard.banReasonText),
+      );
+    }
+    return res.outcome;
+  }
+
+  Future<SpamBanState> refreshBanStatus() async {
+    initBanGuard();
+    final client = _client;
+    if (client == null) {
+      return banNotifier.value;
+    }
+    try {
+      final deviceId = await _getDeviceId();
+      final res = await client
+          .rpc(
+            'get_shared_circle_ban_status',
+            params: {'p_device_id': deviceId},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res is Map) {
+        final parsed = SpamBanState.fromMap(Map<String, dynamic>.from(res));
+        final reconciled = _banGuard.reconcileServerBan(
+          parsed,
+          onUnsyncedLocalBan: (reason) => unawaited(_reportBanToCloud(reason)),
+        );
+        _commitBanState(reconciled);
+        return reconciled;
+      }
+    } catch (e) {
+      debugPrint('refreshBanStatus (circle) failed: $e');
+    }
+    return banNotifier.value;
+  }
+
+  Future<void> _reportBanToCloud(String reason) async {
+    final client = _client;
+    if (client == null) return;
+    try {
+      final deviceId = await _getDeviceId();
+      final res = await client
+          .rpc(
+            'report_shared_circle_spam_ban',
+            params: {
+              'p_device_id': deviceId,
+              'p_reason': reason,
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res is Map) {
+        _banGuard.markBanSynced();
+        final parsed = SpamBanState.fromMap(Map<String, dynamic>.from(res));
+        _commitBanState(_banGuard.reconcileServerBan(parsed));
+      }
+    } catch (e) {
+      debugPrint('_reportBanToCloud (circle) failed: $e');
+    }
+  }
 
   SupabaseClient? get _client {
     try {
@@ -236,12 +378,24 @@ class SharedDhikrCircleService {
       throw const SharedCircleException('تعذر تسجيل المشاركة.');
     } catch (e) {
       if (e is SharedCircleException) rethrow;
+      if (e.toString().contains('SPAM_BANNED')) {
+        unawaited(refreshBanStatus());
+        throw const SharedCircleException(
+          'تم إيقاف المشاركة مؤقتاً بسبب الضغط السريع المتكرر.',
+        );
+      }
       throw SharedCircleException(_mapError(e));
     }
   }
 
   String _mapError(Object error) {
     final raw = error.toString();
+    if (raw.contains('SPAM_BANNED')) {
+      return 'تم إيقاف المشاركة مؤقتاً بسبب الضغط السريع المتكرر.';
+    }
+    if (raw.contains('Circle increment rate exceeded')) {
+      return 'يرجى التمهّل في التسبيح قليلاً قبل المتابعة.';
+    }
     if (error is PostgrestException && error.message.trim().isNotEmpty) {
       return error.message.trim();
     }
