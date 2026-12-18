@@ -141,6 +141,10 @@ class _IlluminatedBanner extends StatelessWidget {
 }
 
 class _IlluminatedBorderPainter extends CustomPainter {
+  static final Paint _strokePaint = Paint()..style = PaintingStyle.stroke;
+  static final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
+  static final Path _rosettePath = Path();
+
   final Color goldBright;
   final Color goldDark;
   final Color emerald;
@@ -168,27 +172,25 @@ class _IlluminatedBorderPainter extends CustomPainter {
       const Radius.circular(8),
     );
 
-    final outerStroke = Paint()
+    _strokePaint
       ..color = goldDark
-      ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6;
-    final bandStroke = Paint()
-      ..color = sapphire.withValues(alpha: 0.45)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0;
-    final midGoldStroke = Paint()
-      ..color = goldBright
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    final innerStroke = Paint()
-      ..color = emerald.withValues(alpha: 0.65)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
+    canvas.drawRRect(outerRect, _strokePaint);
 
-    canvas.drawRRect(outerRect, outerStroke);
-    canvas.drawRRect(bandRect, bandStroke);
-    canvas.drawRRect(bandRect, midGoldStroke);
-    canvas.drawRRect(innerRect, innerStroke);
+    _strokePaint
+      ..color = sapphire.withValues(alpha: 0.45)
+      ..strokeWidth = 3.0;
+    canvas.drawRRect(bandRect, _strokePaint);
+
+    _strokePaint
+      ..color = goldBright
+      ..strokeWidth = 1.2;
+    canvas.drawRRect(bandRect, _strokePaint);
+
+    _strokePaint
+      ..color = emerald.withValues(alpha: 0.65)
+      ..strokeWidth = 1.0;
+    canvas.drawRRect(innerRect, _strokePaint);
 
     final corners = <Offset>[
       const Offset(11, 11),
@@ -204,40 +206,28 @@ class _IlluminatedBorderPainter extends CustomPainter {
   void _drawCornerRosette(Canvas canvas, Offset center) {
     const rOuter = 6.5;
     const rInner = 3.2;
-    final path = Path();
+    _rosettePath.reset();
     for (int i = 0; i < 8; i++) {
       final angle = (i * math.pi / 4) - math.pi / 2;
       final r = i.isEven ? rOuter : rInner;
       final x = center.dx + r * math.cos(angle);
       final y = center.dy + r * math.sin(angle);
       if (i == 0) {
-        path.moveTo(x, y);
+        _rosettePath.moveTo(x, y);
       } else {
-        path.lineTo(x, y);
+        _rosettePath.lineTo(x, y);
       }
     }
-    path.close();
+    _rosettePath.close();
 
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = emerald
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = goldBright
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0,
-    );
-    canvas.drawCircle(
-      center,
-      1.7,
-      Paint()
-        ..color = goldBright
-        ..style = PaintingStyle.fill,
-    );
+    _fillPaint.color = emerald;
+    canvas.drawPath(_rosettePath, _fillPaint);
+    _strokePaint
+      ..color = goldBright
+      ..strokeWidth = 1.0;
+    canvas.drawPath(_rosettePath, _strokePaint);
+    _fillPaint.color = goldBright;
+    canvas.drawCircle(center, 1.7, _fillPaint);
   }
 
   @override
@@ -250,6 +240,10 @@ class _IlluminatedBorderPainter extends CustomPainter {
 }
 
 class _IlluminatedBannerPainter extends CustomPainter {
+  static final Paint _strokePaint = Paint()..style = PaintingStyle.stroke;
+  static final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
+  static final Path _diamondPath = Path();
+
   final Color goldBright;
   final Color goldDark;
   final Color emerald;
@@ -285,31 +279,21 @@ class _IlluminatedBannerPainter extends CustomPainter {
       ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
     canvas.drawRRect(outerRect, bgShader);
 
-    canvas.drawRRect(
-      outerRect,
-      Paint()
-        ..color = goldDark
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4,
-    );
+    _strokePaint
+      ..color = goldDark
+      ..strokeWidth = 1.4;
+    canvas.drawRRect(outerRect, _strokePaint);
 
     final centerCartouche = RRect.fromRectAndRadius(
       Rect.fromLTWH(34, 3.5, size.width - 68, size.height - 7),
       const Radius.circular(9),
     );
-    canvas.drawRRect(
-      centerCartouche,
-      Paint()
-        ..color = cartoucheBg
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawRRect(
-      centerCartouche,
-      Paint()
-        ..color = goldBright
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.25,
-    );
+    _fillPaint.color = cartoucheBg;
+    canvas.drawRRect(centerCartouche, _fillPaint);
+    _strokePaint
+      ..color = goldBright
+      ..strokeWidth = 1.25;
+    canvas.drawRRect(centerCartouche, _strokePaint);
 
     final cy = size.height / 2;
     _drawSideMedallion(canvas, Offset(17, cy));
@@ -318,40 +302,24 @@ class _IlluminatedBannerPainter extends CustomPainter {
 
   void _drawSideMedallion(Canvas canvas, Offset center) {
     const r = 8.0;
-    final diamond = Path()
+    _diamondPath
+      ..reset()
       ..moveTo(center.dx, center.dy - r)
       ..lineTo(center.dx + r, center.dy)
       ..lineTo(center.dx, center.dy + r)
       ..lineTo(center.dx - r, center.dy)
       ..close();
 
-    canvas.drawPath(
-      diamond,
-      Paint()
-        ..color = sapphire
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawPath(
-      diamond,
-      Paint()
-        ..color = goldBright
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
-    canvas.drawCircle(
-      center,
-      3.5,
-      Paint()
-        ..color = emerald
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawCircle(
-      center,
-      1.6,
-      Paint()
-        ..color = goldBright
-        ..style = PaintingStyle.fill,
-    );
+    _fillPaint.color = sapphire;
+    canvas.drawPath(_diamondPath, _fillPaint);
+    _strokePaint
+      ..color = goldBright
+      ..strokeWidth = 1.2;
+    canvas.drawPath(_diamondPath, _strokePaint);
+    _fillPaint.color = emerald;
+    canvas.drawCircle(center, 3.5, _fillPaint);
+    _fillPaint.color = goldBright;
+    canvas.drawCircle(center, 1.6, _fillPaint);
   }
 
   @override

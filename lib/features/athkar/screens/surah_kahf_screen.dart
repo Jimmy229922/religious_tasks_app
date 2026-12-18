@@ -43,7 +43,7 @@ class SurahKahfScreen extends StatefulWidget {
 class _SurahKahfScreenState extends State<SurahKahfScreen> {
   bool _showControls = false;
   final ValueNotifier<bool> _showControlsNotifier = ValueNotifier<bool>(false);
-  int _selectedSectionId = 0; // 0 = Full Surah, 1..4 = Sections
+  final ValueNotifier<int> _selectedSectionIdNotifier = ValueNotifier<int>(0);
   int _currentPageIndex = 0; // 0..11 for Surah Al-Kahf pages (293..304)
   final ValueNotifier<int> _currentPageIndexNotifier = ValueNotifier<int>(0);
   late PageController _pageController;
@@ -91,17 +91,16 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
 
   void _syncSectionWithPage(int pageIndex) {
     final sectionId = _sectionIdForPageIndex(pageIndex);
-    if (sectionId == _selectedSectionId) return;
-    setState(() {
-      _selectedSectionId = sectionId;
-    });
+    if (sectionId == _selectedSectionIdNotifier.value) return;
+    _selectedSectionIdNotifier.value = sectionId;
     _scrollSelectedChipIntoView();
   }
 
   void _scrollSelectedChipIntoView() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final chipContext = _sectionChipKeys[_selectedSectionId].currentContext;
+      final chipContext =
+          _sectionChipKeys[_selectedSectionIdNotifier.value].currentContext;
       if (chipContext == null) return;
       Scrollable.ensureVisible(
         chipContext,
@@ -571,6 +570,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     _audioService.stateNotifier.removeListener(_onAudioStateChanged);
     unawaited(_audioService.stop());
     _showControlsNotifier.dispose();
+    _selectedSectionIdNotifier.dispose();
     _currentPageIndexNotifier.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _pageController.dispose();
@@ -618,7 +618,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
     _savedVerseBookmarkVerse = verseBmNum;
     _currentPageIndex = initialIdx;
     _currentPageIndexNotifier.value = initialIdx;
-    _selectedSectionId = _sectionIdForPageIndex(initialIdx);
+    _selectedSectionIdNotifier.value = _sectionIdForPageIndex(initialIdx);
 
     _pageController = PageController(initialPage: initialIdx);
     QcfMushafRepository.prefetchAdjacentPages(
@@ -968,9 +968,7 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
   }
 
   void _jumpToSection(int sectionId) {
-    setState(() {
-      _selectedSectionId = sectionId;
-    });
+    _selectedSectionIdNotifier.value = sectionId;
     int targetPageIdx = 0;
     if (sectionId == 1) targetPageIdx = 0; // Verses 1..27 (Page 293)
     if (sectionId == 2) targetPageIdx = 4; // Verse 32 starts on Page 297
@@ -1324,62 +1322,15 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                                               const BouncingScrollPhysics(),
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 8),
-                                          child: Row(
-                                            children: [
-                                              Padding(
-                                                key: _sectionChipKeys[0],
-                                                padding: const EdgeInsets.only(
-                                                    left: 6.0),
-                                                child: ChoiceChip(
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  materialTapTargetSize:
-                                                      MaterialTapTargetSize
-                                                          .shrinkWrap,
-                                                  avatar: Icon(
-                                                    Icons.menu_book_rounded,
-                                                    size: 14,
-                                                    color:
-                                                        _selectedSectionId == 0
-                                                            ? Colors.white
-                                                            : readerTheme
-                                                                .actionIcon,
-                                                  ),
-                                                  label: Text(
-                                                    "السورة كاملة (١٢ صفحة)",
-                                                    style: GoogleFonts.cairo(
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      fontSize: 10.5,
-                                                      color:
-                                                          _selectedSectionId ==
-                                                                  0
-                                                              ? Colors.white
-                                                              : readerTheme
-                                                                  .primaryText,
-                                                    ),
-                                                  ),
-                                                  selected:
-                                                      _selectedSectionId == 0,
-                                                  selectedColor: readerTheme
-                                                      .chipSelectedBackground,
-                                                  backgroundColor: readerTheme
-                                                      .chipUnselectedBackground,
-                                                  side: BorderSide(
-                                                    color: readerTheme.divider,
-                                                    width: 0.8,
-                                                  ),
-                                                  onSelected: (_) =>
-                                                      _jumpToSection(0),
-                                                ),
-                                              ),
-                                              ...SurahKahfData.sections
-                                                  .map((sec) {
-                                                final isSelected =
-                                                    _selectedSectionId ==
-                                                        sec.id;
-                                                return Padding(
-                                                  key: _sectionChipKeys[sec.id],
+                                          child: ValueListenableBuilder<int>(
+                                            valueListenable:
+                                                _selectedSectionIdNotifier,
+                                            builder:
+                                                (_, selectedSectionId, __) =>
+                                                    Row(
+                                              children: [
+                                                Padding(
+                                                  key: _sectionChipKeys[0],
                                                   padding:
                                                       const EdgeInsets.only(
                                                           left: 6.0),
@@ -1389,19 +1340,30 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                                                     materialTapTargetSize:
                                                         MaterialTapTargetSize
                                                             .shrinkWrap,
+                                                    avatar: Icon(
+                                                      Icons.menu_book_rounded,
+                                                      size: 14,
+                                                      color:
+                                                          selectedSectionId == 0
+                                                              ? Colors.white
+                                                              : readerTheme
+                                                                  .actionIcon,
+                                                    ),
                                                     label: Text(
-                                                      sec.title,
+                                                      "السورة كاملة (١٢ صفحة)",
                                                       style: GoogleFonts.cairo(
                                                         fontWeight:
                                                             FontWeight.bold,
                                                         fontSize: 10.5,
-                                                        color: isSelected
+                                                        color: selectedSectionId ==
+                                                                0
                                                             ? Colors.white
                                                             : readerTheme
                                                                 .primaryText,
                                                       ),
                                                     ),
-                                                    selected: isSelected,
+                                                    selected:
+                                                        selectedSectionId == 0,
                                                     selectedColor: readerTheme
                                                         .chipSelectedBackground,
                                                     backgroundColor: readerTheme
@@ -1412,11 +1374,57 @@ class _SurahKahfScreenState extends State<SurahKahfScreen> {
                                                       width: 0.8,
                                                     ),
                                                     onSelected: (_) =>
-                                                        _jumpToSection(sec.id),
+                                                        _jumpToSection(0),
                                                   ),
-                                                );
-                                              }),
-                                            ],
+                                                ),
+                                                ...SurahKahfData.sections
+                                                    .map((sec) {
+                                                  final isSelected =
+                                                      selectedSectionId ==
+                                                          sec.id;
+                                                  return Padding(
+                                                    key: _sectionChipKeys[
+                                                        sec.id],
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                            left: 6.0),
+                                                    child: ChoiceChip(
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      materialTapTargetSize:
+                                                          MaterialTapTargetSize
+                                                              .shrinkWrap,
+                                                      label: Text(
+                                                        sec.title,
+                                                        style:
+                                                            GoogleFonts.cairo(
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          fontSize: 10.5,
+                                                          color: isSelected
+                                                              ? Colors.white
+                                                              : readerTheme
+                                                                  .primaryText,
+                                                        ),
+                                                      ),
+                                                      selected: isSelected,
+                                                      selectedColor: readerTheme
+                                                          .chipSelectedBackground,
+                                                      backgroundColor: readerTheme
+                                                          .chipUnselectedBackground,
+                                                      side: BorderSide(
+                                                        color:
+                                                            readerTheme.divider,
+                                                        width: 0.8,
+                                                      ),
+                                                      onSelected: (_) =>
+                                                          _jumpToSection(
+                                                              sec.id),
+                                                    ),
+                                                  );
+                                                }),
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),

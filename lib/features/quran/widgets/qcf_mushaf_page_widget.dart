@@ -332,6 +332,7 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
                         : (isCompactPage
                             ? buildCompactVerses()
                             : _QcfStandardVersesSheet(
+                                entry: _preparedEntry!,
                                 lines: preparedLines,
                                 isDark: isDark,
                                 accentColor: widget.accentColor,
@@ -407,10 +408,33 @@ class _PreparedPageEntry {
   final String key;
   final List<_PreparedQcfLine> lines;
   int refCount = 0;
+  ui.Picture? _cachedStaticPicture;
+  Size? _cachedStaticSize;
+  bool? _cachedStaticIsDark;
 
   _PreparedPageEntry({required this.key, required this.lines});
 
+  void drawStaticPicture(Canvas canvas, Size size, bool isDark) {
+    if (lines.isEmpty || size.width <= 0 || size.height <= 0) return;
+    if (_cachedStaticPicture == null ||
+        _cachedStaticSize != size ||
+        _cachedStaticIsDark != isDark) {
+      _cachedStaticPicture?.dispose();
+      final recorder = ui.PictureRecorder();
+      final recordingCanvas = Canvas(recorder);
+      _QcfStaticLinesPainter.drawLines(recordingCanvas, size, lines, isDark);
+      _cachedStaticPicture = recorder.endRecording();
+      _cachedStaticSize = size;
+      _cachedStaticIsDark = isDark;
+    }
+    canvas.drawPicture(_cachedStaticPicture!);
+  }
+
   void disposeLines() {
+    _cachedStaticPicture?.dispose();
+    _cachedStaticPicture = null;
+    _cachedStaticSize = null;
+    _cachedStaticIsDark = null;
     for (final line in lines) {
       line.dispose();
     }
@@ -547,10 +571,24 @@ class _PartialPagePreparation {
 
 class _PreparedQcfLine {
   static final RegExp _surahPrefixRegex = RegExp(r'^سورة\s+');
+  static final Paint _lightOrnamentPaint = Paint()
+    ..color = const Color(0xFFFFFFFF);
+  static final Paint _highlightFillPaint = Paint();
+  static final Paint _highlightBorderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 0.9;
+  static final Paint _sajdahLinePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.45
+    ..strokeCap = StrokeCap.round;
+  static final Paint _sajdahOrnamentPaint = Paint()
+    ..style = PaintingStyle.fill;
+  static final Path _sajdahDiamondPath = Path();
 
   final QcfMushafLine rawLine;
   final TextPainter? textPainter;
   final List<Rect> ornamentRects;
+  final List<({Offset center, double radius, Paint paint})> darkOrnamentPaints;
   final Rect? sajdahRect;
   final Map<String, ({int start, int end})> verseCharRanges;
   final List<_AyahRef?> _charToAyah;
@@ -560,6 +598,8 @@ class _PreparedQcfLine {
     required this.rawLine,
     required this.textPainter,
     required this.ornamentRects,
+    this.darkOrnamentPaints =
+        const <({Offset center, double radius, Paint paint})>[],
     required this.sajdahRect,
     required this.verseCharRanges,
     required List<_AyahRef?> charToAyah,
@@ -660,9 +700,26 @@ class _PreparedQcfLine {
     final charToAyah = <_AyahRef?>[];
     int charOffset = 0;
     ({int start, int end})? sajdahRange;
+    StringBuffer? pendingText;
+    TextStyle? pendingStyle;
+
+    void flushSpan() {
+      if (pendingText != null && pendingText!.isNotEmpty) {
+        spans.add(TextSpan(text: pendingText!.toString(), style: pendingStyle));
+        pendingText = null;
+        pendingStyle = null;
+      }
+    }
 
     void appendChars(String text, TextStyle style, _AyahRef? ref) {
-      spans.add(TextSpan(text: text, style: style));
+      if (text.isEmpty) return;
+      if (identical(pendingStyle, style)) {
+        pendingText!.write(text);
+      } else {
+        flushSpan();
+        pendingStyle = style;
+        pendingText = StringBuffer(text);
+      }
       for (int c = 0; c < text.length; c++) {
         charToAyah.add(ref);
       }
@@ -713,6 +770,7 @@ class _PreparedQcfLine {
         appendChars(' ', baseStyle, sameAyah ? ref : null);
       }
     }
+    flushSpan();
 
     final tp = TextPainter(
       text: TextSpan(children: spans),
@@ -768,10 +826,34 @@ class _PreparedQcfLine {
       }
     }
 
+    final darkOrnamentPaints = isDark && ornamentRects.isNotEmpty
+        ? <({Offset center, double radius, Paint paint})>[
+            for (final rect in ornamentRects)
+              if (math.min(rect.width - 6.0, rect.height - 12.0) / 2.0 > 0.5)
+                (
+                  center: rect.center,
+                  radius: math.min(rect.width - 6.0, rect.height - 12.0) / 2.0,
+                  paint: Paint()
+                    ..shader = ui.Gradient.radial(
+                      rect.center,
+                      math.min(rect.width - 6.0, rect.height - 12.0) / 2.0,
+                      const <Color>[
+                        Color(0xFF1A222C),
+                        Color(0xFF1A222C),
+                        Color(0x33C9A354),
+                        Colors.transparent,
+                      ],
+                      const <double>[0.0, 0.46, 0.76, 1.0],
+                    ),
+                ),
+          ]
+        : const <({Offset center, double radius, Paint paint})>[];
+
     return _PreparedQcfLine._(
       rawLine: line,
       textPainter: tp,
       ornamentRects: ornamentRects,
+      darkOrnamentPaints: darkOrnamentPaints,
       sajdahRect: sajdahRect,
       verseCharRanges: verseCharRanges,
       charToAyah: charToAyah,
@@ -833,33 +915,16 @@ class _PreparedQcfLine {
     final tp = textPainter;
     if (tp == null) return;
 
-    for (final rect in ornamentRects) {
-      if (isDark) {
-        final diameter = math.min(rect.width - 6.0, rect.height - 12.0);
-        final radius = diameter / 2.0;
-        if (radius <= 0.5) continue;
-        final paint = Paint()
-          ..shader = ui.Gradient.radial(
-            rect.center,
-            radius,
-            const <Color>[
-              Color(0xFF1A222C),
-              Color(0xFF1A222C),
-              Color(0x33C9A354),
-              Colors.transparent,
-            ],
-            const <double>[0.0, 0.46, 0.76, 1.0],
-          );
-        canvas.drawCircle(rect.center, radius, paint);
-      } else {
+    if (isDark) {
+      for (final entry in darkOrnamentPaints) {
+        canvas.drawCircle(entry.center, entry.radius, entry.paint);
+      }
+    } else {
+      for (final rect in ornamentRects) {
         final diameter = math.min(rect.width - 8.0, rect.height - 18.0);
         final radius = diameter / 2.0;
         if (radius <= 0.5) continue;
-        canvas.drawCircle(
-          rect.center,
-          radius,
-          Paint()..color = const Color(0xFFFFFFFF),
-        );
+        canvas.drawCircle(rect.center, radius, _lightOrnamentPaint);
       }
     }
 
@@ -879,17 +944,12 @@ class _PreparedQcfLine {
     double opacity,
   ) {
     final clampedOpacity = opacity.clamp(0.0, 1.0);
-    canvas.drawRRect(
-      rrect,
-      Paint()..color = fillColor.withValues(alpha: fillColor.a * clampedOpacity),
-    );
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9
-        ..color = borderColor.withValues(alpha: borderColor.a * clampedOpacity),
-    );
+    _highlightFillPaint.color =
+        fillColor.withValues(alpha: fillColor.a * clampedOpacity);
+    canvas.drawRRect(rrect, _highlightFillPaint);
+    _highlightBorderPaint.color =
+        borderColor.withValues(alpha: borderColor.a * clampedOpacity);
+    canvas.drawRRect(rrect, _highlightBorderPaint);
   }
 
   static void _paintSajdahIndicator(
@@ -914,42 +974,35 @@ class _PreparedQcfLine {
     final ornamentColor =
         isDark ? const Color(0xFFE5C271) : const Color(0xFF4A2D0C);
 
-    final linePaint = Paint()
-      ..color = lineColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.45
-      ..strokeCap = StrokeCap.round;
+    _sajdahLinePaint.color = lineColor;
 
     const centerGap = 3.2;
     if (centerX - centerGap > lineStartX) {
       canvas.drawLine(
         Offset(lineStartX, lineY),
         Offset(centerX - centerGap, lineY),
-        linePaint,
+        _sajdahLinePaint,
       );
     }
     if (lineEndX > centerX + centerGap) {
       canvas.drawLine(
         Offset(centerX + centerGap, lineY),
         Offset(lineEndX, lineY),
-        linePaint,
+        _sajdahLinePaint,
       );
     }
 
     const r = 2.4;
-    final diamond = Path()
+    _sajdahDiamondPath
+      ..reset()
       ..moveTo(centerX, lineY - r)
       ..lineTo(centerX + r, lineY)
       ..lineTo(centerX, lineY + r)
       ..lineTo(centerX - r, lineY)
       ..close();
 
-    canvas.drawPath(
-      diamond,
-      Paint()
-        ..color = ornamentColor
-        ..style = PaintingStyle.fill,
-    );
+    _sajdahOrnamentPaint.color = ornamentColor;
+    canvas.drawPath(_sajdahDiamondPath, _sajdahOrnamentPaint);
   }
 
   void dispose() {
@@ -958,6 +1011,7 @@ class _PreparedQcfLine {
 }
 
 class _QcfStandardVersesSheet extends StatelessWidget {
+  final _PreparedPageEntry entry;
   final List<_PreparedQcfLine> lines;
   final bool isDark;
   final Color accentColor;
@@ -969,6 +1023,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
   final void Function(int surahNumber, int ayahNumber)? onLongPressVerse;
 
   const _QcfStandardVersesSheet({
+    required this.entry,
     required this.lines,
     required this.isDark,
     required this.accentColor,
@@ -1060,7 +1115,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
                     isComplex: true,
                     willChange: false,
                     painter: _QcfStaticLinesPainter(
-                      lines: lines,
+                      entry: entry,
                       isDark: isDark,
                     ),
                   ),
@@ -1098,16 +1153,20 @@ class _QcfStandardVersesSheet extends StatelessWidget {
 }
 
 class _QcfStaticLinesPainter extends CustomPainter {
-  final List<_PreparedQcfLine> lines;
+  final _PreparedPageEntry entry;
   final bool isDark;
 
   const _QcfStaticLinesPainter({
-    required this.lines,
+    required this.entry,
     required this.isDark,
   });
 
-  @override
-  void paint(Canvas canvas, Size size) {
+  static void drawLines(
+    Canvas canvas,
+    Size size,
+    List<_PreparedQcfLine> lines,
+    bool isDark,
+  ) {
     if (lines.isEmpty || size.width <= 0 || size.height <= 0) return;
     if (!kReleaseMode) {
       developer.Timeline.startSync('QCF.paintStaticLines(count:${lines.length})');
@@ -1144,8 +1203,13 @@ class _QcfStaticLinesPainter extends CustomPainter {
   }
 
   @override
+  void paint(Canvas canvas, Size size) {
+    entry.drawStaticPicture(canvas, size, isDark);
+  }
+
+  @override
   bool shouldRepaint(covariant _QcfStaticLinesPainter oldDelegate) {
-    return !identical(oldDelegate.lines, lines) ||
+    return !identical(oldDelegate.entry, entry) ||
         oldDelegate.isDark != isDark;
   }
 }
@@ -1345,6 +1409,9 @@ class MushafBookmarkRibbon extends StatelessWidget {
 }
 
 class _MushafBookmarkRibbonPainter extends CustomPainter {
+  static final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
+  static final Path _ribbonPath = Path();
+
   final bool isDark;
 
   const _MushafBookmarkRibbonPainter({required this.isDark});
@@ -1354,7 +1421,8 @@ class _MushafBookmarkRibbonPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
 
-    final ribbonPath = Path()
+    _ribbonPath
+      ..reset()
       ..moveTo(0, 0)
       ..lineTo(w, 0)
       ..lineTo(w, h)
@@ -1362,13 +1430,11 @@ class _MushafBookmarkRibbonPainter extends CustomPainter {
       ..lineTo(0, h)
       ..close();
 
-    final fillPaint = Paint()
-      ..color = isDark
-          ? const Color(0xFFE57373).withValues(alpha: 0.38)
-          : const Color(0xFFD9534F).withValues(alpha: 0.42)
-      ..style = PaintingStyle.fill;
+    _fillPaint.color = isDark
+        ? const Color(0xFFE57373).withValues(alpha: 0.38)
+        : const Color(0xFFD9534F).withValues(alpha: 0.42);
 
-    canvas.drawPath(ribbonPath, fillPaint);
+    canvas.drawPath(_ribbonPath, _fillPaint);
   }
 
   @override

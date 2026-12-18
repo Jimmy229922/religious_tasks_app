@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -437,9 +438,8 @@ class QcfMushafRepository {
     return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   }
 
-  static Future<String> _loadLayoutJson(int page) async {
-    final bytes = await _readAssetBytes(layoutAssetPathFor(page));
-    return utf8.decode(bytes);
+  static Future<Uint8List> _loadLayoutJsonBytes(int page) {
+    return _readAssetBytes(layoutAssetPathFor(page));
   }
 
   static Future<void> _dedupedFontLoad(
@@ -472,7 +472,7 @@ class QcfMushafRepository {
   static Future<void> _ensureFontLoaded(String family, String assetPath) =>
       _dedupedFontLoad(family, () => _readAssetBytes(assetPath));
 
-  static Future<String> _loadPageBundleAndFonts(int page) async {
+  static Future<Uint8List> _loadPageBundleAndFonts(int page) async {
     final pageFamily = fontFamilyFor(page);
     final basmalaFuture = _ensureFontLoaded(
       basmalaFontFamily,
@@ -497,17 +497,17 @@ class QcfMushafRepository {
             basmalaFuture,
             _registerFontBytes(pageFamily, fontBytes),
           ]);
-          return utf8.decode(layoutBytes);
+          return layoutBytes;
         }
       } catch (_) {}
     }
 
     final results = await Future.wait<dynamic>(<Future<dynamic>>[
-      _loadLayoutJson(page),
+      _loadLayoutJsonBytes(page),
       basmalaFuture,
       _ensureFontLoaded(pageFamily, fontAssetPathFor(page)),
     ]);
-    return results[0] as String;
+    return results[0] as Uint8List;
   }
 
   static String _cacheKey(int pageNumber, int? onlySurahNumber) =>
@@ -556,19 +556,16 @@ class QcfMushafRepository {
         int jsonReadUs = 0;
         int jsonParseUs = 0;
         final readSw = !kReleaseMode ? (Stopwatch()..start()) : null;
-        final layoutJson = await _loadPageBundleAndFonts(page);
+        final layoutBytes = await _loadPageBundleAndFonts(page);
         if (readSw != null) {
           readSw.stop();
           jsonReadUs = readSw.elapsedMicroseconds;
         }
         final parseSw = !kReleaseMode ? (Stopwatch()..start()) : null;
-        final pageData = await compute(
-          _parseQcfPageData,
-          _QcfParseArgs(
-            layoutJson: layoutJson,
-            fontFamily: fontFamilyFor(page),
-            onlySurahNumber: onlySurahNumber,
-          ),
+        final pageData = await _QcfParserWorker.parseBytes(
+          layoutBytes,
+          fontFamily: fontFamilyFor(page),
+          onlySurahNumber: onlySurahNumber,
         );
         if (parseSw != null) {
           parseSw.stop();
@@ -623,6 +620,8 @@ class QcfMushafRepository {
       'prefetchAdjacent scheduled center=$pageNumber dir=$readingDirection gen=$generation targets=$targets',
     );
 
+    final allowedPageSet = allowedPages?.toSet();
+
     SchedulerBinding.instance.scheduleTask<void>(
       () async {
         final sw = !kReleaseMode ? (Stopwatch()..start()) : null;
@@ -630,32 +629,34 @@ class QcfMushafRepository {
         for (int i = 0; i < targets.length; i++) {
           final target = targets[i];
           if (target < 1 || target > 604) continue;
-          if (allowedPages != null && !allowedPages.contains(target)) continue;
+          if (allowedPageSet != null && !allowedPageSet.contains(target)) {
+            continue;
+          }
           if (getCachedPage(target, onlySurahNumber: onlySurahNumber) != null) {
             continue;
+          }
+
+          if (generation != _pagePrefetchGeneration) {
+            _qcfPerfLog(
+              'prefetchAdjacent cancelled gen=$generation after=$loadedCount before=$target',
+            );
+            return;
           }
 
           final aheadSteps = (target - pageNumber) * readingDirection;
           final isImmediateAdjacent =
               i < 2 || (aheadSteps > 0 && aheadSteps <= 3);
-          if (generation != _pagePrefetchGeneration) {
-            if (!isImmediateAdjacent) {
-              _qcfPerfLog(
-                'prefetchAdjacent cancelled gen=$generation after=$loadedCount before=$target',
-              );
-              return;
-            }
-          }
           if (isImmediateAdjacent) {
             await SchedulerBinding.instance.endOfFrame;
+            await _waitForScrollIdle();
           } else {
             await _waitForSettledFrames();
-            if (generation != _pagePrefetchGeneration) {
-              _qcfPerfLog(
-                'prefetchAdjacent cancelled gen=$generation after=$loadedCount before=$target',
-              );
-              return;
-            }
+          }
+          if (generation != _pagePrefetchGeneration) {
+            _qcfPerfLog(
+              'prefetchAdjacent cancelled gen=$generation after=$loadedCount before=$target',
+            );
+            return;
           }
 
           try {
@@ -735,19 +736,129 @@ class QcfMushafRepository {
 }
 
 class _QcfParseArgs {
-  final String layoutJson;
+  final TransferableTypedData? layoutTransferable;
+  final Uint8List? layoutBytes;
   final String fontFamily;
   final int? onlySurahNumber;
 
   const _QcfParseArgs({
-    required this.layoutJson,
+    this.layoutTransferable,
+    this.layoutBytes,
     required this.fontFamily,
     this.onlySurahNumber,
   });
 }
 
+class _QcfParserWorker {
+  static SendPort? _workerPort;
+  static ReceivePort? _responsePort;
+  static Future<SendPort?>? _booting;
+  static int _nextRequestId = 0;
+  static final Map<int, Completer<QcfMushafPageData>> _pending =
+      <int, Completer<QcfMushafPageData>>{};
+
+  static Future<SendPort?> _ensureStarted() {
+    final existing = _workerPort;
+    if (existing != null) {
+      return Future<SendPort?>.value(existing);
+    }
+    return _booting ??= _spawnWorker();
+  }
+
+  static Future<SendPort?> _spawnWorker() async {
+    if (kIsWeb) {
+      _booting = null;
+      return null;
+    }
+    try {
+      final readyPort = ReceivePort();
+      final responsePort = ReceivePort();
+      _responsePort = responsePort;
+      responsePort.listen((dynamic message) {
+        if (message is List && message.length == 3) {
+          final id = message[0] as int;
+          final completer = _pending.remove(id);
+          if (completer == null || completer.isCompleted) return;
+          final error = message[2];
+          if (error != null) {
+            completer.completeError(error);
+          } else {
+            completer.complete(message[1] as QcfMushafPageData);
+          }
+        }
+      });
+
+      await Isolate.spawn<List<SendPort>>(
+        _qcfWorkerEntrypoint,
+        <SendPort>[readyPort.sendPort, responsePort.sendPort],
+      );
+      final workerPort = await readyPort.first as SendPort;
+      readyPort.close();
+      _workerPort = workerPort;
+      return workerPort;
+    } catch (_) {
+      _responsePort?.close();
+      _responsePort = null;
+      _workerPort = null;
+      _booting = null;
+      return null;
+    }
+  }
+
+  static Future<QcfMushafPageData> parseBytes(
+    Uint8List layoutBytes, {
+    required String fontFamily,
+    int? onlySurahNumber,
+  }) async {
+    final port = await _ensureStarted();
+    if (port == null) {
+      return _parseQcfPageData(
+        _QcfParseArgs(
+          layoutBytes: layoutBytes,
+          fontFamily: fontFamily,
+          onlySurahNumber: onlySurahNumber,
+        ),
+      );
+    }
+    final args = _QcfParseArgs(
+      layoutTransferable: TransferableTypedData.fromList(<Uint8List>[
+        layoutBytes,
+      ]),
+      fontFamily: fontFamily,
+      onlySurahNumber: onlySurahNumber,
+    );
+    final id = ++_nextRequestId;
+    final completer = Completer<QcfMushafPageData>();
+    _pending[id] = completer;
+    port.send(<Object?>[id, args]);
+    return completer.future;
+  }
+}
+
+void _qcfWorkerEntrypoint(List<SendPort> ports) {
+  final readyPort = ports[0];
+  final responsePort = ports[1];
+  final inbox = ReceivePort();
+  readyPort.send(inbox.sendPort);
+  inbox.listen((dynamic message) {
+    if (message is List && message.length == 2) {
+      final id = message[0] as int;
+      final args = message[1] as _QcfParseArgs;
+      try {
+        final parsed = _parseQcfPageData(args);
+        responsePort.send(<Object?>[id, parsed, null]);
+      } catch (e) {
+        responsePort.send(<Object?>[id, null, e.toString()]);
+      }
+    }
+  });
+}
+
 QcfMushafPageData _parseQcfPageData(_QcfParseArgs args) {
-  final decoded = jsonDecode(args.layoutJson) as Map<String, dynamic>;
+  final bytes = args.layoutTransferable?.materialize().asUint8List() ??
+      args.layoutBytes!;
+  final layoutJson = utf8.decode(bytes);
+  final decoded = jsonDecode(layoutJson) as Map<String, dynamic>;
   return QcfMushafPageData.fromJson(
     decoded,
     fontFamily: args.fontFamily,

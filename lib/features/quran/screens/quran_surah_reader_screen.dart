@@ -46,6 +46,10 @@ class QuranSurahReaderScreen extends StatefulWidget {
 }
 
 class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
+  static final Map<int, SurahInfo> _surahByNumber = <int, SurahInfo>{
+    for (final s in QuranData.surahs) s.number: s,
+  };
+
   late int _currentPage;
   late PageController _pageController;
   late List<int> _surahPages;
@@ -1326,10 +1330,8 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                     widget.khatmahMode ? _khatmahMilestoneLabelForPage : null,
                 onPageChanged: (_, newPage, cached) {
                   final range = QuranPageMapping.getPageRange(newPage);
-                  final meta = QuranData.surahs.firstWhere(
-                    (s) => s.number == range.startSurah,
-                    orElse: () => QuranData.surahs.first,
-                  );
+                  final meta =
+                      _surahByNumber[range.startSurah] ?? QuranData.surahs.first;
                   final nextSurahName = widget.singleSurahOnly
                       ? widget.surah.name
                       : (cached?.surahName ?? meta.name);

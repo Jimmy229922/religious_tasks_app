@@ -298,6 +298,7 @@ class BackupService {
                 unawaited(
                   handleSessionReplacedOnAnotherDevice(
                     activeDeviceLabel: activeLabel,
+                    verified: true,
                   ),
                 );
               }
@@ -400,6 +401,7 @@ class BackupService {
         if (status == 'replaced' || status == 'signed_out') {
           await handleSessionReplacedOnAnotherDevice(
             activeDeviceLabel: res['active_device_label']?.toString() ?? '',
+            verified: true,
           );
           return false;
         }
@@ -409,7 +411,7 @@ class BackupService {
       return true;
     } catch (e) {
       if (isSessionReplacedError(e)) {
-        await handleSessionReplacedOnAnotherDevice();
+        await handleSessionReplacedOnAnotherDevice(verified: true);
         return false;
       }
       return true;
@@ -418,14 +420,22 @@ class BackupService {
 
   static Future<void> handleSessionReplacedOnAnotherDevice({
     String activeDeviceLabel = '',
+    bool verified = false,
   }) async {
-    if (_isHandlingRemoteKick) return;
+    if (_isInteractiveSignInInProgress || _isHandlingRemoteKick) return;
     SupabaseClient? client;
     try {
       client = Supabase.instance.client;
     } catch (_) {}
     if (client?.auth.currentSession == null &&
         linkedGoogleEmailNotifier.value == null) {
+      return;
+    }
+
+    if (!verified &&
+        activeDeviceLabel.trim().isEmpty &&
+        client?.auth.currentSession != null) {
+      await verifyActiveSession(force: true);
       return;
     }
 
@@ -602,6 +612,9 @@ class BackupService {
 
     _isInteractiveSignInInProgress = true;
     try {
+      await _unsubscribeActiveSessionRealtime();
+      _lastSyncedSessionUid = null;
+      _lastSessionVerifiedAt = null;
       if (Supabase.instance.client.auth.currentSession == null) {
         try {
           if (await _googleSignIn.isSignedIn()) {
@@ -640,10 +653,10 @@ class BackupService {
 
       clearRemoteSessionKickedNotice();
       await _claimActiveSessionOnServer();
-      _subscribeActiveSessionRealtime(user.id);
       await Supabase.instance.client.rpc('claim_legacy_app_backup');
       await saveGoogleAccount(user.email!);
       _lastSyncedSessionUid = user.id;
+      _subscribeActiveSessionRealtime(user.id);
       await DhikrGardenService.instance.handleSessionChanged(user.id);
       await GlobalChallengeService().handleSessionChanged(user.id);
       unawaited(ReferralVerificationService.instance.handleAuthChanged(user.id));

@@ -232,27 +232,25 @@ class _AnimatedMushafBookIcon extends StatelessWidget {
               filterQuality: FilterQuality.medium,
             )
           else ...[
-            Opacity(
-              opacity: (1.0 - clamped).clamp(0.0, 1.0),
-              child: Image.asset(
-                fromAsset,
-                width: iconW,
-                height: iconH,
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-                filterQuality: FilterQuality.medium,
+            Image.asset(
+              fromAsset,
+              width: iconW,
+              height: iconH,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              opacity: AlwaysStoppedAnimation<double>(
+                (1.0 - clamped).clamp(0.0, 1.0),
               ),
             ),
-            Opacity(
-              opacity: clamped,
-              child: Image.asset(
-                toAsset,
-                width: iconW,
-                height: iconH,
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-                filterQuality: FilterQuality.medium,
-              ),
+            Image.asset(
+              toAsset,
+              width: iconW,
+              height: iconH,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              opacity: AlwaysStoppedAnimation<double>(clamped),
             ),
             if (leafWave > 0.04)
               Transform(

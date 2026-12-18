@@ -678,57 +678,59 @@ class MushafSurahHeaderBanner extends StatelessWidget {
     const goldColor = QuranTextFormatter.defaultGold;
     final titleColor = isDark ? const Color(0xFFFDE68A) : const Color(0xFF0F172A);
 
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 11),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: isDark
-              ? [
-                  const Color(0xFF13222E),
-                  const Color(0xFF1B3139),
-                  const Color(0xFF13222E),
-                ]
-              : [
-                  const Color(0xFFFEF9E7),
-                  const Color(0xFFFDF3D0),
-                  const Color(0xFFFEF9E7),
-                ],
-          begin: Alignment.centerRight,
-          end: Alignment.centerLeft,
-        ),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: goldColor.withValues(alpha: isDark ? 0.65 : 0.8),
-          width: 1.4,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: goldColor.withValues(alpha: isDark ? 0.12 : 0.16),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
+    return RepaintBoundary(
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 11),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: isDark
+                ? [
+                    const Color(0xFF13222E),
+                    const Color(0xFF1B3139),
+                    const Color(0xFF13222E),
+                  ]
+                : [
+                    const Color(0xFFFEF9E7),
+                    const Color(0xFFFDF3D0),
+                    const Color(0xFFFEF9E7),
+                  ],
+            begin: Alignment.centerRight,
+            end: Alignment.centerLeft,
           ),
-        ],
-      ),
-      child: CustomPaint(
-        painter: _MushafBannerOrnamentPainter(
-          goldColor: goldColor,
-          accentColor: accentColor,
-          isDark: isDark,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: goldColor.withValues(alpha: isDark ? 0.65 : 0.8),
+            width: 1.4,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: goldColor.withValues(alpha: isDark ? 0.12 : 0.16),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 6),
-          child: Center(
-            child: Text(
-              "سُورَةُ $surahName",
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.amiri(
-                fontSize: fontSize,
-                fontWeight: FontWeight.bold,
-                color: titleColor,
-                height: 1.25,
+        child: CustomPaint(
+          painter: _MushafBannerOrnamentPainter(
+            goldColor: goldColor,
+            accentColor: accentColor,
+            isDark: isDark,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 6),
+            child: Center(
+              child: Text(
+                "سُورَةُ $surahName",
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.amiri(
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.bold,
+                  color: titleColor,
+                  height: 1.25,
+                ),
               ),
             ),
           ),
