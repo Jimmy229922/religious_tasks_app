@@ -572,7 +572,11 @@ class _KhatmahPlannerSheetState extends State<KhatmahPlannerSheet> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       decoration: _cardDecoration(isDark: isDark, cardBg: cardBg),
-      child: SwitchListTile.adaptive(
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: SwitchListTile.adaptive(
         contentPadding: EdgeInsets.zero,
         activeTrackColor: widget.emerald,
         secondary: Container(
@@ -603,6 +607,7 @@ class _KhatmahPlannerSheetState extends State<KhatmahPlannerSheet> {
         ),
         value: _startFromCurrentPage,
         onChanged: (val) => setState(() => _startFromCurrentPage = val),
+        ),
       ),
     );
   }

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#06130f">
+  <title>رفيق المسلم — لوحة الإدارة والتحكم</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <section id="login-view" class="login-shell">
+    <div class="login-card">
+      <div class="brand-badge">
+        <span class="brand-crescent" aria-hidden="true">☪</span>
+        <div>
+          <h1>رفيق المسلم</h1>
+          <p class="muted">بوابة الإدارة المركزية المحمية</p>
+        </div>
+      </div>
+
+      <div class="login-notice">
+        <strong>تحقق ثنائي حصري عبر تليجرام</strong>
+        <p>لا توجد أي مفاتيح سرية مخزنة في المتصفح. يصدر رمز دخول مؤقت (5 دقائق) عبر بوت الإدارة على تليجرام.</p>
+      </div>
+
+      <div id="login-alert" class="alert hidden" role="alert"></div>
+
+      <div class="login-actions">
+        <button id="request-otp-btn" type="button" class="btn btn-gold btn-full">
+          إرسال رمز الدخول إلى تليجرام
+        </button>
+        <p class="helper-hint">أو أرسل الأمر <code>/dashboard</code> مباشرة لبوت الإدارة في تليجرام.</p>
+      </div>
+
+      <form id="otp-form" class="otp-form" novalidate>
+        <label for="otp-input" class="field-label">رمز التحقق (6 أرقام)</label>
+        <input
+          id="otp-input"
+          type="text"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="6"
+          pattern="\d{6}"
+          dir="ltr"
+          placeholder="000000"
+          class="input otp-input"
+          required
+        >
+        <button id="verify-otp-btn" type="submit" class="btn btn-primary btn-full">
+          دخول إلى لوحة الإدارة
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <div id="app-view" class="app-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="القائمة الرئيسية">
+      <div class="sidebar-brand">
+        <span class="brand-crescent" aria-hidden="true">☪</span>
+        <div>
+          <h2>رفيق المسلم</h2>
+          <span>مركز الإدارة</span>
+        </div>
+        <button id="close-sidebar-btn" type="button" class="icon-btn mobile-only" aria-label="إغلاق القائمة">✕</button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button type="button" class="nav-item active" data-tab="overview">
+          <span class="nav-icon">📊</span>
+          <span>النظرة العامة</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="errors">
+          <span class="nav-icon">🚨</span>
+          <span>مركز الأخطاء الصامتة</span>
+          <span id="nav-badge-errors" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="gardens">
+          <span class="nav-icon">🌴</span>
+          <span>بستان الذاكرين</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="community">
+          <span class="nav-icon">🕊️</span>
+          <span>خواطر الخير</span>
+          <span id="nav-badge-community" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="notifications">
+          <span class="nav-icon">📢</span>
+          <span>الإشعارات والتبويبات</span>
+        </button>
+        <button type="button" class="nav-item" data-tab="circles">
+          <span class="nav-icon">🤲</span>
+          <span>حلقات الصدقة والذكر</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="session-expiry-label" class="session-pill">جلسة مفعّلة</div>
+        <button id="logout-btn" type="button" class="btn btn-danger-outline btn-full">
+          تسجيل الخروج
+        </button>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-start">
+          <button id="open-sidebar-btn" type="button" class="icon-btn mobile-only" aria-label="فتح القائمة">☰</button>
+          <div>
+            <h1 id="page-title">النظرة العامة</h1>
+            <p id="page-subtitle" class="muted">متابعة شاملة لحظية للتطبيق والخدمات</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-btn" type="button" class="btn btn-secondary">
+            تحديث البيانات
+          </button>
+        </div>
+      </header>
+
+      <main id="main-content" class="main-content"></main>
+    </div>
+  </div>
+
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">التفاصيل</h3>
+        <button id="modal-close-btn" type="button" class="icon-btn" aria-label="إغلاق">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+</body>
+</html>

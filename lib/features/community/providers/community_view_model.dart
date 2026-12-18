@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
+import 'package:religious_tasks_app/features/garden/services/dhikr_garden_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -487,6 +488,7 @@ class CommunityViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       final saved = await _service.setDisplayName(name);
+      DhikrGardenService.instance.applyUnifiedDisplayName(saved);
       final current = _quota;
       _quota = CommunityQuota(
         displayName: saved,
@@ -519,7 +521,8 @@ class CommunityViewModel extends ChangeNotifier {
     notifyListeners();
     try {
       if (newDisplayName != null && newDisplayName.trim().isNotEmpty) {
-        await _service.setDisplayName(newDisplayName);
+        final saved = await _service.setDisplayName(newDisplayName);
+        DhikrGardenService.instance.applyUnifiedDisplayName(saved);
       }
       final created = await _service.createPost(content, category: category);
       _myPosts = [created, ..._myPosts];

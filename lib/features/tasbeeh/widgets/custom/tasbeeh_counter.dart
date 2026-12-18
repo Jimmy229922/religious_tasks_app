@@ -8,6 +8,7 @@ import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 class TasbeehCounter extends StatefulWidget {
   final int count;
   final bool Function() onIncrement;
+  final int Function()? cooldownRemainingMsProvider;
   final bool isCompleted;
   final bool requiresAuth;
   final int cycleSize;
@@ -17,6 +18,7 @@ class TasbeehCounter extends StatefulWidget {
     super.key,
     required this.count,
     required this.onIncrement,
+    this.cooldownRemainingMsProvider,
     this.isCompleted = false,
     this.requiresAuth = false,
     this.cycleSize = 33,
@@ -76,12 +78,21 @@ class _TasbeehCounterState extends State<TasbeehCounter>
     if (widget.isCompleted) return;
     final accepted = widget.onIncrement();
     if (!accepted) {
-      if (_cooldownController.isAnimating && !_showSlowDownHint) {
+      final remainingMs = widget.cooldownRemainingMsProvider?.call() ?? 0;
+      if (!_cooldownController.isAnimating && remainingMs > 0) {
+        _cooldownController.duration = Duration(milliseconds: remainingMs);
+        _cooldownController.forward(from: 0.0);
+      }
+      if ((_cooldownController.isAnimating || remainingMs > 0) &&
+          !_showSlowDownHint) {
         setState(() => _showSlowDownHint = true);
       }
       return;
     }
-    _showSlowDownHint = false;
+    if (_showSlowDownHint) {
+      setState(() => _showSlowDownHint = false);
+    }
+    _cooldownController.duration = widget.cooldownDuration;
     _cooldownController.forward(from: 0.0);
     try {
       await _tapController.forward();
@@ -154,24 +165,6 @@ class _TasbeehCounterState extends State<TasbeehCounter>
                     isDark: isDark,
                   ),
                 ),
-              ),
-              AnimatedBuilder(
-                animation: _cooldownController,
-                builder: (context, _) {
-                  if (!_cooldownController.isAnimating) {
-                    return const SizedBox.shrink();
-                  }
-                  return SizedBox(
-                    width: 210,
-                    height: 210,
-                    child: CircularProgressIndicator(
-                      value: _cooldownController.value,
-                      strokeWidth: 4.5,
-                      backgroundColor: _gold.withValues(alpha: 0.14),
-                      valueColor: AlwaysStoppedAnimation<Color>(accent),
-                    ),
-                  );
-                },
               ),
               Container(
                 width: 194,
@@ -246,47 +239,137 @@ class _TasbeehCounterState extends State<TasbeehCounter>
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          widget.isCompleted
-                              ? Icons.emoji_events_rounded
-                              : (widget.requiresAuth
-                                  ? Icons.lock_outline_rounded
-                                  : Icons.touch_app_rounded),
-                          size: 14,
-                          color: widget.requiresAuth
-                              ? _gold
-                              : (isDark ? Colors.white54 : Colors.black45),
-                        ),
-                        const SizedBox(width: 4),
-                        Flexible(
-                          child: Text(
-                            widget.isCompleted
-                                ? 'الهدف المليون'
-                                : (widget.requiresAuth
-                                    ? 'اربط Gmail للتسبيح'
-                                    : (_showSlowDownHint
-                                        ? 'تمهّل وانطق الذكر بقلبك 🤍'
-                                        : 'اضغط للتسبيح')),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: _showSlowDownHint ? 10.5 : 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: widget.requiresAuth
-                                  ? (isDark ? _goldLight : const Color(0xFF92400E))
-                                  : (_showSlowDownHint
-                                      ? (isDark ? _goldLight : emerald)
-                                      : (isDark ? Colors.white60 : Colors.black54)),
-                            ),
-                          ),
-                        ),
-                      ],
+                    RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _cooldownController,
+                        builder: (context, _) {
+                          final waiting =
+                              !widget.isCompleted &&
+                              !widget.requiresAuth &&
+                              _cooldownController.isAnimating;
+                          if (waiting) {
+                            final progress =
+                                _cooldownController.value.clamp(0.0, 1.0);
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 112,
+                                  height: 7,
+                                  padding: const EdgeInsets.all(1),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? Colors.white.withValues(alpha: 0.14)
+                                        : emerald.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: FractionallySizedBox(
+                                        widthFactor: progress,
+                                        heightFactor: 1.0,
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              colors: [accent, _gold],
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _showSlowDownHint
+                                      ? 'تمهّل لحظة حتى يكتمل التحميل 🤍'
+                                      : 'انتظر لحظة...',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 10.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark ? _goldLight : emerald,
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                widget.isCompleted
+                                    ? Icons.emoji_events_rounded
+                                    : (widget.requiresAuth
+                                        ? Icons.lock_outline_rounded
+                                        : Icons.touch_app_rounded),
+                                size: 14,
+                                color: widget.requiresAuth
+                                    ? _gold
+                                    : (isDark
+                                        ? Colors.white54
+                                        : Colors.black45),
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  widget.isCompleted
+                                      ? 'الهدف المليون'
+                                      : (widget.requiresAuth
+                                          ? 'اربط Gmail للتسبيح'
+                                          : 'اضغط للتسبيح'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: widget.requiresAuth
+                                        ? (isDark
+                                            ? _goldLight
+                                            : const Color(0xFF92400E))
+                                        : (isDark
+                                            ? Colors.white60
+                                            : Colors.black54),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
                     ),
                   ],
+                ),
+              ),
+              IgnorePointer(
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: _cooldownController,
+                    builder: (context, _) {
+                      if (widget.isCompleted ||
+                          widget.requiresAuth ||
+                          !_cooldownController.isAnimating) {
+                        return const SizedBox.shrink();
+                      }
+                      return SizedBox(
+                        width: 194,
+                        height: 194,
+                        child: CircularProgressIndicator(
+                          value: _cooldownController.value,
+                          strokeWidth: 4.0,
+                          backgroundColor: Colors.transparent,
+                          valueColor: AlwaysStoppedAnimation<Color>(accent),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ],

@@ -549,6 +549,7 @@ class DhikrGardenProfile {
     return 0;
   }
 
+  static const int maxRealms = 1000;
   static const int realmPalmSpan = 60;
   static const int realmTreeSpan = 50;
   static const int realmRoseSpan = 80;
@@ -578,7 +579,7 @@ class DhikrGardenProfile {
 
   int get unlockedRealmsCount {
     int count = 1;
-    while (count < 50 && isRealmComplete(count)) {
+    while (count < maxRealms && isRealmComplete(count)) {
       count++;
     }
     return count;
@@ -658,12 +659,17 @@ class DhikrGardenProfile {
   }
 
   int _effectiveBaselineValue(int realmNumber, String key, int span) {
-    if (realmNumber <= 1) return 0;
-    final b = realmBaselines[realmNumber];
-    if (b != null && b.containsKey(key)) {
-      return b[key] ?? 0;
+    int r = realmNumber;
+    int missingSteps = 0;
+    while (r > 1) {
+      final b = realmBaselines[r];
+      if (b != null && b.containsKey(key)) {
+        return (b[key] ?? 0) + (missingSteps * span);
+      }
+      missingSteps++;
+      r--;
     }
-    return _effectiveBaselineValue(realmNumber - 1, key, span) + span;
+    return missingSteps * span;
   }
 
   DhikrGardenProfile forRealm(int realmNumber) {

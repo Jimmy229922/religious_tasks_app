@@ -72,7 +72,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     _knownUnlockedRealms = initialUnlocked;
     _selectedRealm = initialUnlocked;
     _realmPageController = PageController(
-      initialPage: (initialUnlocked - 1).clamp(0, 999),
+      initialPage: (initialUnlocked - 1).clamp(0, DhikrGardenProfile.maxRealms - 1),
     );
     DhikrGardenService.instance.myGardenNotifier
         .addListener(_onGardenProfileChanged);
@@ -114,6 +114,60 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     }
   }
 
+  Future<void> _openRealmJumpDialog(int totalRealms, int activeRealm) async {
+    final controller = TextEditingController(text: activeRealm.toString());
+    int? chosen;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            'الانتقال السريع للروضة',
+            style: GoogleFonts.cairo(fontWeight: FontWeight.bold, fontSize: 15.5),
+          ),
+          content: TextField(
+            controller: controller,
+            keyboardType: TextInputType.number,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'رقم الروضة (١ إلى ${_arDigits(totalRealms)})',
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (raw) {
+              final n = int.tryParse(raw.trim());
+              if (n != null && n >= 1 && n <= totalRealms) {
+                chosen = n;
+                Navigator.pop(ctx);
+              }
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('إلغاء', style: GoogleFonts.cairo()),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final n = int.tryParse(controller.text.trim());
+                if (n != null) {
+                  chosen = n.clamp(1, totalRealms);
+                }
+                Navigator.pop(ctx);
+              },
+              child: Text('انتقال', style: GoogleFonts.cairo()),
+            ),
+          ],
+        ),
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 300), controller.dispose);
+    if (chosen != null && mounted) {
+      _selectRealm(chosen!);
+    }
+  }
+
   void _onGardenProfileChanged() {
     if (!mounted) return;
     final nextUnlocked =
@@ -126,7 +180,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_realmPageController.hasClients) return;
-      final pageIdx = (nextUnlocked - 1).clamp(0, 999);
+      final pageIdx = (nextUnlocked - 1).clamp(0, DhikrGardenProfile.maxRealms - 1);
       if (_realmPageController.page?.round() != pageIdx) {
         _realmPageController.jumpToPage(pageIdx);
       }
@@ -855,7 +909,6 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
       return;
     }
     final cur = vm.myGarden;
-    final nameCtrl = TextEditingController(text: cur.displayName);
     final intentionCtrl = TextEditingController(text: cur.intentionBanner);
     bool isPublic = cur.isPublic;
     bool saving = false;
@@ -874,16 +927,39 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(
-                    controller: nameCtrl,
-                    maxLength: 35,
-                    decoration: const InputDecoration(
-                      labelText: 'الاسم الظاهر في البساتين',
-                      border: OutlineInputBorder(),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: _gold.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: _gold.withValues(alpha: 0.35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'الاسم المعتمد: ${cur.displayName}',
+                          style: GoogleFonts.cairo(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'يُعتمد هذا الاسم تلقائياً من صفحة «خواطر الخير» ويوحَّد في كامل البرنامج.',
+                          style: GoogleFonts.cairo(
+                            fontSize: 10.5,
+                            color: Theme.of(ctx).brightness == Brightness.dark
+                                ? Colors.white70
+                                : Colors.grey.shade700,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: intentionCtrl,
                     maxLength: 120,
@@ -919,7 +995,6 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                           await vm.updatePreferences(
                             isPublic: isPublic,
                             intentionBanner: intentionCtrl.text,
-                            displayName: nameCtrl.text,
                           );
                           if (ctx.mounted) Navigator.pop(ctx);
                         } catch (e) {
@@ -939,7 +1014,6 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
       ),
     );
     Future<void>.delayed(const Duration(milliseconds: 350), () {
-      nameCtrl.dispose();
       intentionCtrl.dispose();
     });
   }
@@ -1871,19 +1945,25 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     final showTopPodium = vm.searchQuery.trim().isEmpty &&
         vm.activeBoard != 'recent' &&
         gardens.isNotEmpty;
+    final extraFooter = vm.hasMorePublicGardens ? 1 : 0;
 
     if (!showTopPodium) {
       return ListView.builder(
         physics: kAppPullToRefreshPhysics,
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
-        itemCount: gardens.length,
-        itemBuilder: (context, index) => _buildStandardPublicGardenTile(
-          gardens[index],
-          index + 1,
-          vm.activeBoard,
-          isDark,
-          accent,
-        ),
+        itemCount: gardens.length + extraFooter,
+        itemBuilder: (context, index) {
+          if (index >= gardens.length) {
+            return _buildLoadMorePublicGardensButton(vm, isDark, accent);
+          }
+          return _buildStandardPublicGardenTile(
+            gardens[index],
+            index + 1,
+            vm.activeBoard,
+            isDark,
+            accent,
+          );
+        },
       );
     }
 
@@ -1893,7 +1973,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     return ListView.builder(
       physics: kAppPullToRefreshPhysics,
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
-      itemCount: rest.length + 1,
+      itemCount: rest.length + 1 + extraFooter,
       itemBuilder: (context, index) {
         if (index == 0) {
           return RepaintBoundary(
@@ -1905,6 +1985,9 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
             ),
           );
         }
+        if (index - 1 >= rest.length) {
+          return _buildLoadMorePublicGardensButton(vm, isDark, accent);
+        }
         final g = rest[index - 1];
         return _buildStandardPublicGardenTile(
           g,
@@ -1914,6 +1997,49 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
           accent,
         );
       },
+    );
+  }
+
+  Widget _buildLoadMorePublicGardensButton(
+    DhikrGardenViewModel vm,
+    bool isDark,
+    Color accent,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 12),
+      child: Center(
+        child: OutlinedButton.icon(
+          onPressed: vm.isLoadingMorePublic ? null : vm.loadMorePublicGardens,
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+            side: BorderSide(color: _gold.withValues(alpha: 0.65)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          icon: vm.isLoadingMorePublic
+              ? SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: isDark ? _goldLight : accent,
+                  ),
+                )
+              : Icon(
+                  Icons.expand_more_rounded,
+                  color: isDark ? _goldLight : accent,
+                ),
+          label: Text(
+            vm.isLoadingMorePublic ? 'جاري التحميل...' : 'عرض المزيد من البساتين',
+            style: GoogleFonts.cairo(
+              fontWeight: FontWeight.bold,
+              fontSize: 12.5,
+              color: isDark ? _goldLight : accent,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -2279,53 +2405,58 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
           color: _gold.withValues(alpha: 0.35),
         ),
       ),
-      child: ListTile(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => GardenVisitScreen(
-              ownerUserId: g.userId,
-              initialDisplayName: g.displayName,
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => GardenVisitScreen(
+                ownerUserId: g.userId,
+                initialDisplayName: g.displayName,
+              ),
             ),
           ),
-        ),
-        leading: CircleAvatar(
-          backgroundColor: _gold.withValues(alpha: 0.18),
-          child: Text(
-            QuranTextFormatter.toArabicDigits(rankNumber.toString()),
-            style: GoogleFonts.cairo(
-              fontWeight: FontWeight.bold,
-              color: isDark ? _goldLight : accent,
+          leading: CircleAvatar(
+            backgroundColor: _gold.withValues(alpha: 0.18),
+            child: Text(
+              QuranTextFormatter.toArabicDigits(rankNumber.toString()),
+              style: GoogleFonts.cairo(
+                fontWeight: FontWeight.bold,
+                color: isDark ? _goldLight : accent,
+              ),
             ),
           ),
-        ),
-        title: Row(
-          children: [
-            Flexible(
-              child: Text(
-                g.displayName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.cairo(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  g.displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.cairo(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
                 ),
               ),
-            ),
-            if (g.badgeStatus != AccountBadgeStatus.none) ...[
-              const SizedBox(width: 4),
-              VerificationBadgeIcon(
-                status: g.badgeStatus,
-                size: 16,
-              ),
+              if (g.badgeStatus != AccountBadgeStatus.none) ...[
+                const SizedBox(width: 4),
+                VerificationBadgeIcon(
+                  status: g.badgeStatus,
+                  size: 16,
+                ),
+              ],
             ],
-          ],
+          ),
+          subtitle: Text(
+            '$boardHighlight  •  🌿 ${_arDigits(g.unlockedRealmsCount)} روضة  •  🌴 ${_arDigits(g.palmsCount)}  •  🌳 ${_arDigits(g.treesCount)}  •  🏰 ${_arDigits(g.palacesCount)}  •  🤲 ${_arDigits(g.blessingsCount)}',
+            style: GoogleFonts.cairo(fontSize: 11),
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
         ),
-        subtitle: Text(
-          '$boardHighlight  •  🌿 ${_arDigits(g.unlockedRealmsCount)} روضة  •  🌴 ${_arDigits(g.palmsCount)}  •  🌳 ${_arDigits(g.treesCount)}  •  🏰 ${_arDigits(g.palacesCount)}  •  🤲 ${_arDigits(g.blessingsCount)}',
-          style: GoogleFonts.cairo(fontSize: 11),
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded),
       ),
     );
   }
@@ -2437,6 +2568,18 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                     : null,
                 icon: const Icon(Icons.chevron_left_rounded, size: 22),
               ),
+              if (totalRealms > 4)
+                IconButton(
+                  tooltip: 'الانتقال لروضة محددة',
+                  constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _openRealmJumpDialog(totalRealms, activeRealm),
+                  icon: Icon(
+                    Icons.tag_rounded,
+                    size: 18,
+                    color: isDark ? _goldLight : accent,
+                  ),
+                ),
             ],
           ),
           AnimatedCrossFade(
@@ -2452,7 +2595,9 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
               padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
               child: remainingItems.isEmpty
                   ? Text(
-                      '١٠٠٪ • اكتملت هذه الروضة وتم فتح ${DhikrGardenProfile.realmTitleFor(activeRealm + 1)} بنجاح ✨',
+                      activeRealm >= DhikrGardenProfile.maxRealms
+                          ? '١٠٠٪ • مبارك! أتممت الروضات كلها (${_arDigits(DhikrGardenProfile.maxRealms)}) ✨'
+                          : '١٠٠٪ • اكتملت هذه الروضة وتم فتح ${DhikrGardenProfile.realmTitleFor(activeRealm + 1)} بنجاح ✨',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.cairo(
                         fontSize: 11,
@@ -2464,7 +2609,9 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Text(
-                          '${_arDigits(realmPct)}٪ لفتح ${DhikrGardenProfile.realmTitleFor(activeRealm + 1)} — المتبقي:',
+                          activeRealm >= DhikrGardenProfile.maxRealms
+                              ? '${_arDigits(realmPct)}٪ لإتمام الروضة ${_arDigits(DhikrGardenProfile.maxRealms)} — المتبقي:'
+                              : '${_arDigits(realmPct)}٪ لفتح ${DhikrGardenProfile.realmTitleFor(activeRealm + 1)} — المتبقي:',
                           textAlign: TextAlign.center,
                           softWrap: true,
                           style: GoogleFonts.cairo(

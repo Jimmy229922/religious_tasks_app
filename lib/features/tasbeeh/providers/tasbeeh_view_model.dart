@@ -28,6 +28,7 @@ class TasbeehViewModel extends ChangeNotifier {
   bool _isSyncing = false;
   bool _isRefreshingBan = false;
   bool _isLinkingAccount = false;
+  int _lastCooldownRemainingMs = 0;
   Timer? _syncTimer;
   StreamSubscription<Map<String, dynamic>>? _challengeSubscription;
   StreamSubscription<dynamic>? _authSubscription;
@@ -56,6 +57,7 @@ class TasbeehViewModel extends ChangeNotifier {
       !_globalService.hasAuthenticatedSession;
   bool get isLinkingAccount => _isLinkingAccount;
   bool get isRefreshingBan => _isRefreshingBan;
+  int get lastCooldownRemainingMs => _lastCooldownRemainingMs;
   SpamBanState get challengeBan => _globalService.challengeBanNotifier.value;
   bool get isChallengeBanned => _globalService.isCurrentlyBanned;
   Duration get serverClockOffset => _globalService.serverClockOffset;
@@ -293,10 +295,12 @@ class TasbeehViewModel extends ChangeNotifier {
   }
 
   AntiSpamTapOutcome increment() {
+    _lastCooldownRemainingMs = 0;
     if (isChallengeCompleted) {
       return const AntiSpamTapOutcome(accepted: false);
     }
     final outcome = _globalService.recordChallengeTap(_selectedDhikr);
+    _lastCooldownRemainingMs = outcome.cooldownRemainingMs;
     if (!outcome.accepted) {
       if (outcome.isBanned) {
         _syncTimer?.cancel();

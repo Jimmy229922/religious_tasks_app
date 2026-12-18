@@ -3380,9 +3380,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : _emerald.withValues(alpha: 0.16),
             ),
           ),
-          child: Column(
-            children: [
-              ListTile(
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(20),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                ListTile(
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 leading: Container(
@@ -3453,7 +3457,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ).then((_) => _loadSettings());
                 },
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
@@ -5569,33 +5574,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           color: _gold.withValues(alpha: isDark ? 0.22 : 0.3),
                         ),
                       ),
-                      child: SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: _autoSyncEnabled,
-                        activeTrackColor: _emerald,
-                        title: Text(
-                          'مزامنة تلقائية لحفظ التقدم',
-                          style: GoogleFonts.cairo(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        borderRadius: BorderRadius.circular(14),
+                        clipBehavior: Clip.antiAlias,
+                        child: SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _autoSyncEnabled,
+                          activeTrackColor: _emerald,
+                          title: Text(
+                            'مزامنة تلقائية لحفظ التقدم',
+                            style: GoogleFonts.cairo(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
-                        subtitle: Text(
-                          'يحفظ مهامك وختمتك وأذكارك وإعداداتك سحابياً عند الخروج من التطبيق لتستعيدها على أي هاتف',
-                          style: GoogleFonts.cairo(
-                            fontSize: 11,
-                            height: 1.45,
-                            color: isDark ? Colors.white60 : Colors.grey[700],
+                          subtitle: Text(
+                            'يحفظ مهامك وختمتك وأذكارك وإعداداتك سحابياً عند الخروج من التطبيق لتستعيدها على أي هاتف',
+                            style: GoogleFonts.cairo(
+                              fontSize: 11,
+                              height: 1.45,
+                              color: isDark ? Colors.white60 : Colors.grey[700],
+                            ),
                           ),
+                          onChanged: (val) async {
+                            setState(() => _autoSyncEnabled = val);
+                            await BackupService.setAutoSyncEnabled(val);
+                            if (val) {
+                              unawaited(BackupService.syncIfAutoEnabled(
+                                  minInterval: Duration.zero));
+                            }
+                          },
                         ),
-                        onChanged: (val) async {
-                          setState(() => _autoSyncEnabled = val);
-                          await BackupService.setAutoSyncEnabled(val);
-                          if (val) {
-                            unawaited(BackupService.syncIfAutoEnabled(
-                                minInterval: Duration.zero));
-                          }
-                        },
                       ),
                     ),
                   ],

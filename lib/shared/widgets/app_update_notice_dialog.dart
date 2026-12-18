@@ -217,28 +217,33 @@ class AppUpdateNoticeDialog extends StatelessWidget {
                           : accent.withValues(alpha: 0.16),
                     ),
                   ),
-                  child: CheckboxListTile(
-                    value: dontShowToday,
-                    onChanged: (val) => onToggleDontShowToday(val ?? false),
-                    controlAffinity: ListTileControlAffinity.leading,
-                    activeColor: accent,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 2,
-                    ),
-                    title: Text(
-                      'عدم الإظهار مرة أخرى اليوم',
-                      style: GoogleFonts.cairo(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    borderRadius: BorderRadius.circular(14),
+                    clipBehavior: Clip.antiAlias,
+                    child: CheckboxListTile(
+                      value: dontShowToday,
+                      onChanged: (val) => onToggleDontShowToday(val ?? false),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: accent,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 2,
                       ),
-                    ),
-                    subtitle: Text(
-                      'سيظهر التذكير مجدداً في اليوم التالي حتى تقوم بالتحديث',
-                      style: GoogleFonts.cairo(
-                        fontSize: 10.8,
-                        color: isDark ? Colors.white60 : Colors.grey.shade600,
+                      title: Text(
+                        'عدم الإظهار مرة أخرى اليوم',
+                        style: GoogleFonts.cairo(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
+                      subtitle: Text(
+                        'سيظهر التذكير مجدداً في اليوم التالي حتى تقوم بالتحديث',
+                        style: GoogleFonts.cairo(
+                          fontSize: 10.8,
+                          color: isDark ? Colors.white60 : Colors.grey.shade600,
+                        ),
                       ),
                     ),
                   ),

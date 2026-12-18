@@ -257,6 +257,8 @@ class _CustomTasbeehScreenState extends State<CustomTasbeehScreen> {
                                 : TasbeehCounter(
                                     count: vm.counter,
                                     onIncrement: () => _handleTasbeehTap(vm),
+                                    cooldownRemainingMsProvider: () =>
+                                        vm.lastCooldownRemainingMs,
                                     isCompleted: vm.isChallengeCompleted,
                                     requiresAuth:
                                         vm.globalContributionRequiresAccount,

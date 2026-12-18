@@ -83,7 +83,8 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_realmPageController.hasClients) return;
-        final targetPage = (_selectedRealm - 1).clamp(0, 999);
+        final targetPage =
+            (_selectedRealm - 1).clamp(0, DhikrGardenProfile.maxRealms - 1);
         if (_realmPageController.page?.round() != targetPage) {
           _realmPageController.jumpToPage(targetPage);
         }

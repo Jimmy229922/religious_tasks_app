@@ -23,6 +23,7 @@ const BOT_COMMANDS = [
   { command: 'tabs', description: '📱 إظهار وإخفاء عناصر الشريط السفلي' },
   { command: 'manage', description: '🛠️ إدارة وإخفاء الإشعارات النشطة (عامة وخاصة)' },
   { command: 'stats', description: '📊 عرض إحصائيات التفاعل وسورة الكهف' },
+  { command: 'dashboard', description: '🖥️ إصدار رمز دخول سريع للوحة إدارة الويب' },
   { command: 'help', description: '🤖 عرض تفاصيل وأوامر البوت' },
 ];
 
@@ -457,6 +458,7 @@ async function handleTelegramMessage(
       text: [
         '🤖 <b>أوامر بوت رفيق المسلم</b>',
         '',
+        '• /dashboard — إصدار رمز دخول سريع للوحة إدارة الويب',
         '• /notify — إرسال إشعار عام أو تفاعلي لكل المستخدمين',
         '• /errors — لوحة متابعة أعطال وأخطاء التطبيق وتصدير التقارير',
         '• /videos — إضافة وتعديل وحذف فيديوهات ومنشئي المحتوى',
@@ -536,6 +538,30 @@ async function handleTelegramMessage(
       text: panel.text,
       parse_mode: 'HTML',
       reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/dashboard' || cmd === '/لوحة_التحكم' || cmd === '/اللوحة') {
+    await ensureTelegramCommands(botToken, allowedChatId, true);
+    const code = await issueDashboardOtp();
+    const text = code
+      ? [
+          '🖥️ <b>لوحة إدارة رفيق المسلم (ويب)</b>',
+          '',
+          `🔢 <b>رمز الدخول السريع (اضغط للنسخ):</b> <code>${code}</code>`,
+          '⏱️ صالح لمدة <b>5 دقائق</b> ولمرة واحدة فقط.',
+          '',
+          '📂 افتح ملف <code>admin_dashboard/index.html</code> على جهازك وأدخل هذا الرمز مباشرة.',
+        ].join('\n')
+      : '❌ تعذر إصدار رمز الدخول حالياً. تأكد من تنفيذ ترحيل قاعدة بيانات لوحة الإدارة أولاً.';
+
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text,
+      parse_mode: 'HTML',
     });
     return new Response(JSON.stringify({ ok: true }), {
       headers: { 'Content-Type': 'application/json' },
@@ -1534,6 +1560,43 @@ async function handleTelegramCallback(
   return new Response(JSON.stringify({ ok: true }), {
     headers: { 'Content-Type': 'application/json' },
   });
+}
+
+async function issueDashboardOtp(): Promise<string | null> {
+  try {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    const code = String(100000 + (arr[0] % 900000));
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(code),
+    );
+    const codeHash = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const expiresAt = new Date(now + 5 * 60 * 1000).toISOString();
+
+    await supabaseRest('admin_dashboard_otps?consumed_at=is.null', {
+      method: 'PATCH',
+      body: JSON.stringify({ consumed_at: nowIso }),
+    });
+
+    const insertRes = await supabaseRest('admin_dashboard_otps', {
+      method: 'POST',
+      body: JSON.stringify({
+        code_hash: codeHash,
+        source_ip: 'telegram_bot',
+        attempts: 0,
+        max_attempts: 5,
+        expires_at: expiresAt,
+      }),
+    });
+    return insertRes.ok ? code : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 Deno.serve(async (req: Request) => {

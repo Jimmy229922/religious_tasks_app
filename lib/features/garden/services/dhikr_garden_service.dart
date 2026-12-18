@@ -869,7 +869,7 @@ class DhikrGardenService {
       realmBaselines: _copyBaselines(_realmBaselines),
     );
     int r = 1;
-    while (r < 50 && updated.isRealmComplete(r)) {
+    while (r < DhikrGardenProfile.maxRealms && updated.isRealmComplete(r)) {
       final nextR = r + 1;
       if (!_realmBaselines.containsKey(nextR)) {
         _realmBaselines[nextR] = updated.snapshotAsRealmBaseline();
@@ -1158,9 +1158,11 @@ class DhikrGardenService {
     final completer = Completer<DhikrGardenProfile>();
     _inFlightFetchFuture = completer.future;
     try {
-      final res = await client
-          .rpc('get_my_dhikr_garden')
-          .timeout(const Duration(seconds: 12));
+      final res = await _rpcWithTransientRetry(
+        () => client
+            .rpc('get_my_dhikr_garden')
+            .timeout(const Duration(seconds: 12)),
+      );
       if (client.auth.currentUser?.id != uid) {
         completer.complete(myGardenNotifier.value);
         return myGardenNotifier.value;
@@ -1231,23 +1233,25 @@ class DhikrGardenService {
     final snapshot = Map<String, int>.from(_pending);
     var syncSucceeded = false;
     try {
-      final res = await client
-          .rpc(
-            'sync_my_dhikr_garden',
-            params: {
-              'p_palms_delta': snapshot['palms'] ?? 0,
-              'p_trees_delta': snapshot['trees'] ?? 0,
-              'p_salawat_delta': snapshot['salawat'] ?? 0,
-              'p_treasures_delta': snapshot['treasures'] ?? 0,
-              'p_ikhlas_delta': snapshot['ikhlas'] ?? 0,
-              'p_rawatib_done': (snapshot['rawatib'] ?? 0) > 0,
-              'p_morning_done': (snapshot['morning'] ?? 0) > 0,
-              'p_evening_done': (snapshot['evening'] ?? 0) > 0,
-              'p_kahf_done': (snapshot['kahf'] ?? 0) > 0,
-              'p_night_done': (snapshot['night'] ?? 0) > 0,
-            },
-          )
-          .timeout(const Duration(seconds: 12));
+      final res = await _rpcWithTransientRetry(
+        () => client
+            .rpc(
+              'sync_my_dhikr_garden',
+              params: {
+                'p_palms_delta': snapshot['palms'] ?? 0,
+                'p_trees_delta': snapshot['trees'] ?? 0,
+                'p_salawat_delta': snapshot['salawat'] ?? 0,
+                'p_treasures_delta': snapshot['treasures'] ?? 0,
+                'p_ikhlas_delta': snapshot['ikhlas'] ?? 0,
+                'p_rawatib_done': (snapshot['rawatib'] ?? 0) > 0,
+                'p_morning_done': (snapshot['morning'] ?? 0) > 0,
+                'p_evening_done': (snapshot['evening'] ?? 0) > 0,
+                'p_kahf_done': (snapshot['kahf'] ?? 0) > 0,
+                'p_night_done': (snapshot['night'] ?? 0) > 0,
+              },
+            )
+            .timeout(const Duration(seconds: 12)),
+      );
 
       if (client.auth.currentUser?.id != uid) {
         completer.complete(myGardenNotifier.value);
@@ -1333,10 +1337,48 @@ class DhikrGardenService {
     }
   }
 
+  void applyUnifiedDisplayName(String displayName) {
+    final clean = displayName.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean.length < 2 || clean.length > 35) return;
+    final current = myGardenNotifier.value;
+    if (current.displayName == clean) return;
+    myGardenNotifier.value = current.copyWith(displayName: clean);
+    _persistLocal();
+  }
+
+  bool _isTransientGatewayError(Object error) {
+    if (BackupService.isSessionReplacedError(error)) return false;
+    if (error is TimeoutException) return true;
+    final raw = error.toString().toLowerCase();
+    if (raw.contains('auth_required') ||
+        raw.contains('google_identity_required') ||
+        raw.contains('spam_banned')) {
+      return false;
+    }
+    return raw.contains('504') ||
+        raw.contains('503') ||
+        raw.contains('502') ||
+        raw.contains('gateway timeout') ||
+        raw.contains('timed out');
+  }
+
+  Future<dynamic> _rpcWithTransientRetry(
+    Future<dynamic> Function() rpcCall,
+  ) async {
+    try {
+      return await rpcCall();
+    } catch (e) {
+      if (!_isTransientGatewayError(e)) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      return await rpcCall();
+    }
+  }
+
   Future<List<DhikrGardenProfile>> fetchPublicGardens({
     String board = 'all_time',
     String search = '',
     int limit = 30,
+    int offset = 0,
   }) async {
     final client = _client;
     if (client == null) return const [];
@@ -1348,7 +1390,7 @@ class DhikrGardenService {
               'p_board': board,
               'p_search': search.trim(),
               'p_limit': limit,
-              'p_offset': 0,
+              'p_offset': offset,
             },
           )
           .timeout(const Duration(seconds: 12));

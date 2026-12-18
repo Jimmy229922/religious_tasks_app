@@ -12,12 +12,16 @@ class DhikrGardenViewModel extends ChangeNotifier {
   final GardenAmbientSoundService _ambientService =
       GardenAmbientSoundService.instance;
 
+  static const int _pageSize = 30;
+
   GardenDhikrType _selectedDhikr = GardenDhikrType.palm;
   List<DhikrGardenProfile> _publicGardens = const [];
   String _activeBoard = 'all_time';
   String _searchQuery = '';
   bool _isLoadingMyGarden = false;
   bool _isLoadingPublic = false;
+  bool _isLoadingMorePublic = false;
+  bool _hasMorePublicGardens = false;
   bool _isLinking = false;
   String? _publicError;
   String? _tapFeedback;
@@ -32,6 +36,8 @@ class DhikrGardenViewModel extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   bool get isLoadingMyGarden => _isLoadingMyGarden;
   bool get isLoadingPublic => _isLoadingPublic;
+  bool get isLoadingMorePublic => _isLoadingMorePublic;
+  bool get hasMorePublicGardens => _hasMorePublicGardens;
   bool get isLinking => _isLinking;
   bool get isAuthenticated => _service.hasAuthenticatedSession;
   bool get requiresHumanVerification => _service.requiresHumanVerification;
@@ -133,19 +139,51 @@ class DhikrGardenViewModel extends ChangeNotifier {
 
   Future<void> loadPublicGardens() async {
     _isLoadingPublic = true;
+    _isLoadingMorePublic = false;
     _publicError = null;
     notifyListeners();
     try {
-      _publicGardens = await _service.fetchPublicGardens(
+      final fetched = await _service.fetchPublicGardens(
         board: _activeBoard,
         search: _searchQuery,
+        limit: _pageSize,
+        offset: 0,
       );
+      _publicGardens = fetched;
+      _hasMorePublicGardens = fetched.length >= _pageSize;
     } on GardenException catch (e) {
       _publicError = e.message;
     } catch (_) {
       _publicError = 'تعذر تحميل بساتين الذاكرين الآن.';
     } finally {
       _isLoadingPublic = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadMorePublicGardens() async {
+    if (_isLoadingPublic || _isLoadingMorePublic || !_hasMorePublicGardens) {
+      return;
+    }
+    _isLoadingMorePublic = true;
+    notifyListeners();
+    try {
+      final nextBatch = await _service.fetchPublicGardens(
+        board: _activeBoard,
+        search: _searchQuery,
+        limit: _pageSize,
+        offset: _publicGardens.length,
+      );
+      final existingIds = _publicGardens.map((g) => g.userId).toSet();
+      final additions = nextBatch
+          .where((g) => !existingIds.contains(g.userId))
+          .toList(growable: false);
+      _publicGardens = [..._publicGardens, ...additions];
+      _hasMorePublicGardens = nextBatch.length >= _pageSize;
+    } catch (_) {
+      _hasMorePublicGardens = false;
+    } finally {
+      _isLoadingMorePublic = false;
       notifyListeners();
     }
   }
