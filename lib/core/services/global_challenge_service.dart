@@ -212,8 +212,10 @@ class GlobalChallengeService {
     final state = challengeBanNotifier.value;
     final classified = DhikrGardenService.classifyDhikrText(dhikrText);
     if (classified != null) {
-      return classified == GardenDhikrType.treasure ||
-              classified == GardenDhikrType.salawat
+      if (classified == GardenDhikrType.salawat) {
+        return (state.shortCooldownMs + state.longCooldownMs) ~/ 2;
+      }
+      return classified == GardenDhikrType.treasure
           ? state.longCooldownMs
           : state.shortCooldownMs;
     }

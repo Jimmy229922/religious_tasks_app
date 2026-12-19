@@ -6,10 +6,12 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
+import '../../onboarding/presentation/screens/welcome_intro_screen.dart';
 import '../../tasks/screens/tasks_screen.dart';
 import '../../settings/screens/permissions_onboarding_screen.dart';
 
@@ -56,6 +58,32 @@ class _SplashScreenState extends State<SplashScreen> {
     } catch (_) {}
   }
 
+  static const String _welcomeIntroCompletedKey = 'welcome_intro_completed_v1';
+  static const List<String> _existingUserMarkerKeys = [
+    'saved_google_account_email',
+    'saved_tasks_v2',
+    'last_opened_date_v2',
+    'total_dhikr_count_v1',
+    'total_tasbeeh_count_v1',
+    'prophet_prayer_counter',
+    'quran_last_page',
+    'last_read_page_number',
+    'athkar_morning_date',
+    'athkar_evening_date',
+    'calculation_method',
+  ];
+
+  bool _isExistingUser(SharedPreferences prefs) {
+    if (prefs.getBool('onboarding_completed') ?? false) return true;
+    for (final key in _existingUserMarkerKeys) {
+      if (prefs.containsKey(key)) return true;
+    }
+    try {
+      if (Supabase.instance.client.auth.currentSession != null) return true;
+    } catch (_) {}
+    return false;
+  }
+
   Future<void> _checkOnboardingAndNavigate() async {
     try {
       final prefs = await (StorageService.isInitialized
@@ -63,8 +91,14 @@ class _SplashScreenState extends State<SplashScreen> {
           : SharedPreferences.getInstance());
       final bool onboardingCompleted =
           prefs.getBool('onboarding_completed') ?? false;
+      final bool welcomeIntroCompleted =
+          prefs.getBool(_welcomeIntroCompletedKey) ?? false;
+      final bool existingUser = _isExistingUser(prefs);
 
       if (onboardingCompleted) {
+        if (!welcomeIntroCompleted) {
+          await prefs.setBool(_welcomeIntroCompletedKey, true);
+        }
         await Future<void>.delayed(const Duration(milliseconds: 1500));
         if (!mounted) return;
         _navigateToHome();
@@ -77,8 +111,24 @@ class _SplashScreenState extends State<SplashScreen> {
         if (!mounted) return;
         if (allGranted) {
           await prefs.setBool('onboarding_completed', true);
+          await prefs.setBool(_welcomeIntroCompletedKey, true);
           _navigateToHome();
+        } else if (!welcomeIntroCompleted && !existingUser) {
+          Navigator.of(context).pushReplacement(
+            PageRouteBuilder(
+              pageBuilder: (context, animation, secondaryAnimation) =>
+                  WelcomeIntroScreen(themeProvider: widget.themeProvider),
+              transitionsBuilder:
+                  (context, animation, secondaryAnimation, child) {
+                return FadeTransition(opacity: animation, child: child);
+              },
+              transitionDuration: const Duration(milliseconds: 350),
+            ),
+          );
         } else {
+          if (!welcomeIntroCompleted) {
+            await prefs.setBool(_welcomeIntroCompletedKey, true);
+          }
           if (!mounted) return;
           Navigator.of(context).pushReplacement(
             PageRouteBuilder(

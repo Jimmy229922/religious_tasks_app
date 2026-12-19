@@ -563,6 +563,9 @@ async function dispatchAthkarSlot(
       hhmmCol: string;
       sentDateCol: string;
       wakeMode: string;
+      targetRoute: string;
+      title: string;
+      body: string;
     }
   > = {
     morning: {
@@ -570,18 +573,27 @@ async function dispatchAthkarSlot(
       hhmmCol: 'morning_utc_hhmm',
       sentDateCol: 'last_morning_sent_date',
       wakeMode: 'ATHKAR_MORNING',
+      targetRoute: 'athkar_morning',
+      title: 'حان موعد أذكار الصباح ☀️',
+      body: 'ابدأ يومك بحصن الله وذكره؛ ستظهر لك أيقونة أذكار الصباح خلال ثوانٍ.',
     },
     evening: {
       enabledCol: 'evening_enabled',
       hhmmCol: 'evening_utc_hhmm',
       sentDateCol: 'last_evening_sent_date',
       wakeMode: 'ATHKAR_EVENING',
+      targetRoute: 'athkar_evening',
+      title: 'حان موعد أذكار المساء 🌆',
+      body: 'اغتنم وقت المساء بحفظ الله وسكينته؛ ستظهر لك أيقونة أذكار المساء خلال ثوانٍ.',
     },
     surah_mulk: {
       enabledCol: 'surah_mulk_enabled',
       hhmmCol: 'surah_mulk_utc_hhmm',
       sentDateCol: 'last_surah_mulk_sent_date',
       wakeMode: 'SURAH_MULK',
+      targetRoute: 'surah_mulk',
+      title: 'موعد قراءة سورة الملك 🌙',
+      body: 'المنجية قبل النوم؛ ستظهر لك أيقونة سورة الملك خلال ثوانٍ.',
     },
   };
 
@@ -619,7 +631,11 @@ async function dispatchAthkarSlot(
       data: {
         event_type: 'athkar_wake',
         wake_bubble_mode: cfg.wakeMode,
-        delay_seconds: '0',
+        delay_seconds: '5',
+        action_type: 'open_route',
+        action_target: cfg.targetRoute,
+        title: cfg.title,
+        body: cfg.body,
       },
       android: {
         collapse_key: `athkar_${kind}`,

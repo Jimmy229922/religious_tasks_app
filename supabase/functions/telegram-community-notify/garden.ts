@@ -93,7 +93,36 @@ export async function notifyGardenBanToTelegram(params: {
 function hasActiveKahf(expiresRaw: unknown): boolean {
   if (!expiresRaw) return false;
   const ms = Date.parse(String(expiresRaw));
-  return Number.isFinite(ms) && ms > Date.now();
+  const diff = ms - Date.now();
+  return Number.isFinite(ms) && diff > 0 && diff <= 26 * 3_600_000;
+}
+
+function resolveFridayKahfExpiryIso(): string {
+  const now = new Date();
+  const cairoParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const part = (type: string) =>
+    cairoParts.find((p) => p.type === type)?.value ?? '';
+  const weekday = part('weekday');
+  const hour = Number(part('hour') || '0');
+  const y = part('year');
+  const m = part('month');
+  const d = part('day');
+  const baseDate = new Date(`${y}-${m}-${d}T18:30:00+02:00`);
+  if (weekday === 'Thu' && hour >= 16) {
+    return new Date(baseDate.getTime() + 86_400_000).toISOString();
+  }
+  if (weekday === 'Fri' && hour < 20) {
+    return baseDate.toISOString();
+  }
+  return new Date(now.getTime() + 24 * 3_600_000).toISOString();
 }
 
 export async function buildGardenOverviewPayload(): Promise<{
@@ -554,8 +583,8 @@ export async function buildGardenEditElementsPayload(userId: string): Promise<{
       ],
       [
         kahfOn
-          ? { text: '🌑 إطفاء نور الكهف', callback_data: `grd_q:${uid}:k0` }
-          : { text: '✨ تفعيل نور الكهف 7 أيام', callback_data: `grd_q:${uid}:k+7` },
+          ? { text: '🌑 إطفاء نور الجمعة', callback_data: `grd_q:${uid}:k0` }
+          : { text: '✨ تفعيل نور الجمعة', callback_data: `grd_q:${uid}:k+7` },
         { text: '🌿 إتمام روضة (+60/50/80/40/25)', callback_data: `grd_q:${uid}:full` },
       ],
       [
@@ -652,7 +681,9 @@ async function applyGardenElementPatch(
     if (patch.blessingsDelta !== undefined) nextBlessings += patch.blessingsDelta;
     if (patch.kahfDays !== undefined) {
       nextKahf = patch.kahfDays > 0
-        ? new Date(Date.now() + patch.kahfDays * 86_400_000).toISOString()
+        ? (patch.kahfDays === 1
+            ? resolveFridayKahfExpiryIso()
+            : new Date(Date.now() + patch.kahfDays * 86_400_000).toISOString())
         : null;
     }
   }
@@ -793,10 +824,10 @@ function parseQuickOp(op: string): { patch: GardenElementPatch; toast: string } 
     };
   }
   if (op === 'k+7') {
-    return { patch: { kahfDays: 7 }, toast: 'تم تفعيل نور سورة الكهف ٧ أيام ✨' };
+    return { patch: { kahfDays: 1 }, toast: 'تم تفعيل نور الجمعة حتى مغرب الجمعة ✨' };
   }
   if (op === 'k0') {
-    return { patch: { kahfDays: 0 }, toast: 'تم إيقاف نور الكهف 🌑' };
+    return { patch: { kahfDays: 0 }, toast: 'تم إيقاف نور الجمعة 🌑' };
   }
   const m = op.match(/^([ptracmnb])([+-]\d+)$/);
   if (!m) return null;

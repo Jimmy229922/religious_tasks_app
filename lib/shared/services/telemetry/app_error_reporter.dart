@@ -70,6 +70,90 @@ class AppErrorReporter {
     } catch (_) {}
   }
 
+  static bool isTransientNetworkError(
+    Object error, {
+    String source = '',
+    String stackTrace = '',
+  }) {
+    final lowerMsg = error.toString().toLowerCase();
+    final lowerSrc = source.toLowerCase();
+    final lowerStack = stackTrace.toLowerCase();
+
+    if (error is SocketException) return true;
+
+    final hasSocketNoise = lowerMsg.contains('failed host lookup') ||
+        lowerMsg.contains('no address associated with hostname') ||
+        lowerMsg.contains('network is unreachable') ||
+        lowerMsg.contains('connection timed out') ||
+        lowerMsg.contains('connection refused') ||
+        lowerMsg.contains('connection reset by peer') ||
+        lowerMsg.contains('connection closed before full header') ||
+        lowerMsg.contains('connection closed while receiving data') ||
+        lowerMsg.contains('software caused connection abort') ||
+        lowerMsg.contains('broken pipe') ||
+        lowerMsg.contains('errno = 7') ||
+        lowerMsg.contains('errno = 101') ||
+        lowerMsg.contains('errno = 110') ||
+        lowerMsg.contains('errno = 111') ||
+        lowerMsg.contains('errno = 113');
+
+    if (hasSocketNoise) return true;
+
+    if (error is HttpException &&
+        (lowerMsg.contains('connection closed') ||
+            lowerMsg.contains('connection reset') ||
+            lowerMsg.contains('broken pipe'))) {
+      return true;
+    }
+
+    if (lowerMsg.contains('authretryablefetchexception') &&
+        lowerMsg.contains('statuscode: null') &&
+        (lowerMsg.contains('socketexception') ||
+            lowerMsg.contains('clientexception') ||
+            lowerMsg.contains('timeout'))) {
+      return true;
+    }
+
+    if (lowerMsg.contains('failed to load font') &&
+        (lowerMsg.contains('fonts.gstatic.com') ||
+            lowerMsg.contains('socketexception') ||
+            lowerMsg.contains('clientexception'))) {
+      return true;
+    }
+
+    final isMapTile = lowerSrc.contains('image resource service') ||
+        lowerStack.contains('flutter_map') ||
+        lowerStack.contains('network_tile_provider');
+    if (isMapTile &&
+        (lowerMsg.contains('arcgisonline.com') ||
+            lowerMsg.contains('openstreetmap.org') ||
+            lowerMsg.contains('socketexception') ||
+            lowerMsg.contains('clientexception') ||
+            lowerMsg.contains('timeout'))) {
+      return true;
+    }
+
+    final isNetworkTimeout =
+        error is TimeoutException || lowerMsg.contains('timeoutexception');
+    if (isNetworkTimeout) {
+      final isKnownNetworkSource = lowerSrc.contains('fcmpushservice') ||
+          lowerSrc.contains('dhikrgardenservice') ||
+          lowerSrc.contains('backupservice') ||
+          lowerSrc.contains('image resource service');
+      final isKnownNetworkStack = lowerStack.contains('postgrest') ||
+          lowerStack.contains('gotrue') ||
+          lowerStack.contains('supabase') ||
+          lowerStack.contains('package:http/') ||
+          lowerStack.contains('flutter_map') ||
+          lowerStack.contains('google_fonts');
+      if (isKnownNetworkSource || isKnownNetworkStack) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   void reportSilent(
     Object error,
     StackTrace? stack, {
@@ -81,10 +165,11 @@ class AppErrorReporter {
     if (_isReporting) return;
     try {
       final rawMsg = error.toString();
-      if (_shouldIgnore(rawMsg, source)) return;
+      final rawStack = stack?.toString() ?? '';
+      if (_shouldIgnore(error, rawMsg, source, rawStack)) return;
 
       final errorType = error.runtimeType.toString();
-      final stackStr = _sanitizeText(stack?.toString() ?? '', maxLen: 5000);
+      final stackStr = _sanitizeText(rawStack, maxLen: 5000);
       final cleanMsg = _sanitizeText(rawMsg, maxLen: 900);
       final cleanSource = _sanitizeText(source, maxLen: 80);
       final cleanLayer = _normalizeLayer(layer);
@@ -422,7 +507,12 @@ class AppErrorReporter {
     }
   }
 
-  bool _shouldIgnore(String message, String source) {
+  bool _shouldIgnore(
+    Object error,
+    String message,
+    String source,
+    String stackTrace,
+  ) {
     final lowerMsg = message.toLowerCase();
     final lowerSrc = source.toLowerCase();
     if (lowerMsg.contains('report-app-error') ||
@@ -434,6 +524,13 @@ class AppErrorReporter {
         lowerMsg.contains('sign_in_canceled') ||
         lowerMsg.contains('cancelled by user') ||
         lowerMsg.contains('canceled')) {
+      return true;
+    }
+    if (isTransientNetworkError(
+      error,
+      source: source,
+      stackTrace: stackTrace,
+    )) {
       return true;
     }
     return false;

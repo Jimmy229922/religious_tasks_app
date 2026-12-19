@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:religious_tasks_app/features/community/models/verification_badge.dart';
+import '../services/garden_theme_pack_service.dart';
 
 enum GardenDhikrType {
   palm,
@@ -33,7 +34,7 @@ enum GardenDhikrType {
           'اللَّهُمَّ صَلِّ وَسَلِّمْ عَلَى نَبِيِّنَا مُحَمَّدٍ ﷺ',
         GardenDhikrType.treasure => 'لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ',
         GardenDhikrType.ikhlas =>
-          'قُلْ هُوَ اللَّهُ أَحَدٌ ۝ اللَّهُ الصَّمَدُ ۝ لَمْ يَلِدْ وَلَمْ يُولَدْ ۝ وَلَمْ يَكُن لَّهُ كُفُوًا أَحَدٌ',
+          'قُلْ هُوَ اللَّهُ أَحَدٌ ﴿١﴾ اللَّهُ الصَّمَدُ ﴿٢﴾ لَمْ يَلِدْ وَلَمْ يُولَدْ ﴿٣﴾ وَلَمْ يَكُن لَّهُ كُفُوًا أَحَدٌ ﴿٤﴾',
       };
 
   String get hadithReference => switch (this) {
@@ -54,7 +55,7 @@ enum GardenDhikrType {
         GardenDhikrType.tree => 2000,
         GardenDhikrType.salawat => 1500,
         GardenDhikrType.treasure => 1300,
-        GardenDhikrType.ikhlas => 2000,
+        GardenDhikrType.ikhlas => 4500,
       };
 
   String get iconEmoji => switch (this) {
@@ -386,8 +387,42 @@ class DhikrGardenProfile {
     return formatYmd(lastWateredDate!) == effectiveTodayKey();
   }
 
-  bool get hasActiveKahfLight =>
-      kahfLightExpiresAt != null && kahfLightExpiresAt!.isAfter(DateTime.now());
+  static (DateTime, DateTime) Function(DateTime now)? fridayWindowResolver;
+
+  static (DateTime, DateTime)? currentFridayKahfWindow([DateTime? reference]) {
+    final now = reference ?? DateTime.now();
+    if (now.weekday != DateTime.thursday && now.weekday != DateTime.friday) {
+      return null;
+    }
+    final (DateTime start, DateTime end) pair;
+    final resolver = fridayWindowResolver;
+    if (resolver != null) {
+      pair = resolver(now);
+    } else {
+      final thursday = now.weekday == DateTime.thursday
+          ? DateTime(now.year, now.month, now.day)
+          : DateTime(now.year, now.month, now.day)
+              .subtract(const Duration(days: 1));
+      final friday = thursday.add(const Duration(days: 1));
+      pair = (
+        DateTime(thursday.year, thursday.month, thursday.day, 18),
+        DateTime(friday.year, friday.month, friday.day, 18),
+      );
+    }
+    if (!now.isBefore(pair.$1) && now.isBefore(pair.$2)) {
+      return pair;
+    }
+    return null;
+  }
+
+  bool get hasActiveKahfLight {
+    final expires = kahfLightExpiresAt;
+    if (expires == null) return false;
+    final now = DateTime.now();
+    if (!expires.isAfter(now)) return false;
+    if (currentFridayKahfWindow(now) == null) return false;
+    return expires.difference(now) <= const Duration(hours: 26);
+  }
 
   Duration remainingSpamBan([Duration clockOffset = Duration.zero]) {
     if (spamBanUntil == null) return Duration.zero;
@@ -627,6 +662,15 @@ class DhikrGardenProfile {
   }
 
   static String realmTitleFor(int realmNumber) {
+    final packTitle = GardenThemePackService.instance.titleForRealm(realmNumber);
+    if (packTitle != null) return packTitle;
+    if (realmNumber >= 20) {
+      return switch ((realmNumber - 20) % 3) {
+        0 => 'الروضة $realmNumber • جنة الياقوت واللازورد',
+        1 => 'الروضة $realmNumber • روضة الدرّ والمرجان',
+        _ => 'الروضة $realmNumber • حديقة الزمرد القمرية',
+      };
+    }
     return switch (realmNumber) {
       1 => 'الروضة ١ • المرج الأخضر الأم',
       2 => 'الروضة ٢ • واحة الصفاء الذهبية',
@@ -823,7 +867,7 @@ class DhikrGardenProfile {
           iconEmoji: '✨',
           description: 'إحياء الجمعة بنور سورة الكهف',
           unlockRequirement:
-              'اقرأ سورة الكهف كاملة من صفحة السورة لتُضيء بستانك بنور ما بين الجمعتين ٧ أيام.',
+              'اقرأ سورة الكهف كاملة ما بين مغرب الخميس ومغرب الجمعة لتُضيء بستانك بنور الجمعة حتى الغروب.',
           currentProgress: hasActiveKahfLight ? 1 : 0,
           targetProgress: 1,
           unlocked: hasActiveKahfLight,
@@ -856,7 +900,8 @@ class DhikrGardenProfile {
       GardenDhikrType.palm => shortCooldownMs,
       GardenDhikrType.treasure => (shortCooldownMs + 100).clamp(600, 5000),
       GardenDhikrType.salawat => ((shortCooldownMs + longCooldownMs) ~/ 2),
-      GardenDhikrType.tree || GardenDhikrType.ikhlas => longCooldownMs,
+      GardenDhikrType.tree => longCooldownMs,
+      GardenDhikrType.ikhlas => (longCooldownMs + 2500).clamp(800, 10000),
     };
   }
 

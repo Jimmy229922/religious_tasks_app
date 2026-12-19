@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -234,6 +236,7 @@ class _TasksScreenState extends State<TasksScreen>
 
   void _onTabChanged() {
     if (!mounted) return;
+    AppRouteTracker.instance.setActiveHomeTab(_currentTabIndexNotifier.value);
     AppRouteTracker.instance.isEmbeddedGardenTabActive =
         _currentTabIndexNotifier.value == 4;
     if (_currentTabIndexNotifier.value == 4 &&
@@ -242,8 +245,17 @@ class _TasksScreenState extends State<TasksScreen>
       AppRouteTracker.instance.isEmbeddedGardenTabActive = false;
     }
     try {
-      Provider.of<CommunityViewModel>(context, listen: false)
-          .setTabVisible(_currentTabIndexNotifier.value == 3);
+      final isCommunityTab = _currentTabIndexNotifier.value == 3;
+      final communityVm =
+          Provider.of<CommunityViewModel>(context, listen: false);
+      if (isCommunityTab) {
+        Future<void>.delayed(const Duration(milliseconds: 280), () {
+          if (!mounted || _currentTabIndexNotifier.value != 3) return;
+          communityVm.setTabVisible(true);
+        });
+      } else {
+        communityVm.setTabVisible(false);
+      }
     } catch (_) {}
     if (_currentTabIndexNotifier.value != 4 &&
         GardenAmbientSoundService.instance.isPlayingNotifier.value) {
@@ -253,6 +265,7 @@ class _TasksScreenState extends State<TasksScreen>
 
   void _syncCommunityBadgeOnStartup() {
     if (!mounted) return;
+    AppRouteTracker.instance.setActiveHomeTab(_currentTabIndexNotifier.value);
     AppRouteTracker.instance.isEmbeddedGardenTabActive =
         _currentTabIndexNotifier.value == 4;
     if (_currentTabIndexNotifier.value == 4 &&
@@ -277,10 +290,14 @@ class _TasksScreenState extends State<TasksScreen>
   }
 
   Future<void> _runStartupChecks() async {
-    await _checkFridaySurahKahfReminder();
+    final openedTarget = await _checkInitialWidgetTarget();
     if (!mounted) return;
-    await _checkInitialWidgetTarget();
+    await _checkAndShowEssentialPermissionsSheet();
     if (!mounted) return;
+    if (!openedTarget) {
+      await _checkFridaySurahKahfReminder();
+      if (!mounted) return;
+    }
     await _refreshMoazzenSetupBanner();
     if (!mounted) return;
     await _refreshGoogleLinkBanner();
@@ -292,6 +309,58 @@ class _TasksScreenState extends State<TasksScreen>
     await _checkAndShowAppUpdateNotice();
     if (!mounted) return;
     await _checkAndShowSeasonalCampaign();
+  }
+
+  Future<void> _checkAndShowEssentialPermissionsSheet() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('essential_perms_prompt_shown_v1') ?? false) return;
+      final statuses = await Future.wait<PermissionStatus>([
+        Permission.notification.status,
+        Permission.locationWhenInUse.status,
+        if (Platform.isAndroid) Permission.scheduleExactAlarm.status,
+        if (Platform.isAndroid) Permission.ignoreBatteryOptimizations.status,
+        if (Platform.isAndroid) Permission.systemAlertWindow.status,
+      ]);
+      final notifGranted = statuses[0].isGranted;
+      final locGranted = statuses[1].isGranted;
+      final exactAlarmGranted =
+          Platform.isAndroid ? statuses[2].isGranted : true;
+      final batteryGranted = Platform.isAndroid ? statuses[3].isGranted : true;
+      final overlayGranted = Platform.isAndroid ? statuses[4].isGranted : true;
+      if (notifGranted &&
+          locGranted &&
+          exactAlarmGranted &&
+          batteryGranted &&
+          overlayGranted) {
+        await prefs.setBool('essential_perms_prompt_shown_v1', true);
+        return;
+      }
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (sheetCtx) => _EssentialPermissionsBottomSheet(
+          initialNotifGranted: notifGranted,
+          initialLocationGranted: locGranted,
+          initialExactAlarmGranted: exactAlarmGranted,
+          initialBatteryGranted: batteryGranted,
+          initialOverlayGranted: overlayGranted,
+          onPermissionsUpdated: (locNowGranted, notifNowGranted) async {
+            if (!mounted) return;
+            final vm = Provider.of<TasksViewModel>(context, listen: false);
+            if (locNowGranted) {
+              unawaited(vm.refreshLocation(userInitiated: false));
+            }
+            if (notifNowGranted) {
+              unawaited(AppNotificationService().syncRecurringSchedules());
+            }
+          },
+        ),
+      );
+      await prefs.setBool('essential_perms_prompt_shown_v1', true);
+    } catch (_) {}
   }
 
   Future<void> _checkAndShowAppUpdateNotice() async {
@@ -461,15 +530,17 @@ class _TasksScreenState extends State<TasksScreen>
     }
   }
 
-  Future<void> _checkInitialWidgetTarget() async {
+  Future<bool> _checkInitialWidgetTarget() async {
     try {
       const channel = MethodChannel('religious_tasks_app/native_adhan');
       final target =
           await channel.invokeMethod<String>('getInitialWidgetTarget');
       if (target != null && target.isNotEmpty && mounted) {
         await _handleWidgetLaunchTarget(target);
+        return true;
       }
     } catch (_) {}
+    return false;
   }
 
   Future<void> _handleWidgetLaunchTarget(String target) async {
@@ -669,7 +740,11 @@ class _TasksScreenState extends State<TasksScreen>
       });
     } else if (state == AppLifecycleState.paused) {
       _lastBackPressTime = null;
-      unawaited(BackupService.syncIfAutoEnabled());
+      unawaited(
+        BackupService.syncIfAutoEnabled(
+          minInterval: const Duration(minutes: 2),
+        ),
+      );
     } else if (state == AppLifecycleState.inactive) {
       _lastBackPressTime = null;
     }
@@ -1176,34 +1251,73 @@ class _TasksScreenState extends State<TasksScreen>
                       );
                     }
                     if (tabIdx == 4) {
-                      return const _KeepAliveTabPage(
-                        key: ValueKey<int>(4),
+                      return _KeepAliveTabPage(
+                        key: const ValueKey<int>(4),
                         child: RepaintBoundary(
-                          child: DhikrGardenScreen(embedded: true),
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: _currentTabIndexNotifier,
+                            builder: (context, currentTab, child) {
+                              return TickerMode(
+                                enabled: currentTab == 4,
+                                child: child!,
+                              );
+                            },
+                            child: const DhikrGardenScreen(embedded: true),
+                          ),
+                        ),
+                      );
+                    }
+                    if (tabIdx == 2) {
+                      return _KeepAliveTabPage(
+                        key: const ValueKey<int>(2),
+                        child: RepaintBoundary(
+                          child: AllFeaturesScreen(
+                            vm: Provider.of<TasksViewModel>(
+                              context,
+                              listen: false,
+                            ),
+                            embedded: true,
+                            themeProvider: widget.themeProvider,
+                          ),
                         ),
                       );
                     }
                     return _KeepAliveTabPage(
                       key: ValueKey<int>(tabIdx),
                       child: RepaintBoundary(
-                        child: Consumer<TasksViewModel>(
-                          builder: (context, vm, _) {
-                            final allSunnah = vm.otherTasks;
-                            final displayedSunnah = _showRemainingSunnahOnly
-                                ? allSunnah.where((t) => !t.isCompleted).toList()
-                                : allSunnah;
-                            return _buildTabContent(
-                              tabIndex: tabIdx,
-                              context: context,
-                              vm: vm,
-                              isDark: isDark,
-                              backgroundColor: backgroundColor,
-                              iconColor: iconColor,
-                              textScale: textScale,
-                              allSunnah: allSunnah,
-                              displayedSunnah: displayedSunnah,
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _currentTabIndexNotifier,
+                          builder: (context, currentTab, child) {
+                            return TickerMode(
+                              enabled: currentTab == tabIdx,
+                              child: child!,
                             );
                           },
+                          child: Consumer<TasksViewModel>(
+                            builder: (context, vm, _) {
+                              final allSunnah = tabIdx == 1
+                                  ? vm.otherTasks
+                                  : const <TaskItem>[];
+                              final displayedSunnah = tabIdx == 1
+                                  ? (_showRemainingSunnahOnly
+                                      ? allSunnah
+                                          .where((t) => !t.isCompleted)
+                                          .toList()
+                                      : allSunnah)
+                                  : const <TaskItem>[];
+                              return _buildTabContent(
+                                tabIndex: tabIdx,
+                                context: context,
+                                vm: vm,
+                                isDark: isDark,
+                                backgroundColor: backgroundColor,
+                                iconColor: iconColor,
+                                textScale: textScale,
+                                allSunnah: allSunnah,
+                                displayedSunnah: displayedSunnah,
+                              );
+                            },
+                          ),
                         ),
                       ),
                     );
@@ -3200,10 +3314,13 @@ class _TasksScreenState extends State<TasksScreen>
           ),
         ],
         image: DecorationImage(
-          image: AssetImage(
-            isDark
-                ? 'assets/images/worship_hero_dark.webp'
-                : 'assets/images/worship_hero_light.webp',
+          image: ResizeImage(
+            AssetImage(
+              isDark
+                  ? 'assets/images/worship_hero_dark.webp'
+                  : 'assets/images/worship_hero_light.webp',
+            ),
+            width: 900,
           ),
           fit: BoxFit.cover,
         ),
@@ -3748,7 +3865,31 @@ class _MainTabScrollPhysics extends PageScrollPhysics {
 
 class _WorshipArchLatticePainter extends CustomPainter {
   final Color color;
+  static Size? _cachedSize;
+  static Path? _cachedPath;
+
   const _WorshipArchLatticePainter({required this.color});
+
+  static Path _getLatticePath(Size size) {
+    if (_cachedSize == size && _cachedPath != null) {
+      return _cachedPath!;
+    }
+    final path = Path();
+    const step = 28.0;
+    for (double x = 0; x <= size.width + step; x += step) {
+      for (double y = 0; y <= size.height + step; y += step) {
+        path
+          ..moveTo(x, y - 9)
+          ..lineTo(x + 9, y)
+          ..lineTo(x, y + 9)
+          ..lineTo(x - 9, y)
+          ..close();
+      }
+    }
+    _cachedSize = size;
+    _cachedPath = path;
+    return path;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -3756,22 +3897,480 @@ class _WorshipArchLatticePainter extends CustomPainter {
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
-
-    const step = 28.0;
-    for (double x = 0; x <= size.width + step; x += step) {
-      for (double y = 0; y <= size.height + step; y += step) {
-        final path = Path()
-          ..moveTo(x, y - 9)
-          ..lineTo(x + 9, y)
-          ..lineTo(x, y + 9)
-          ..lineTo(x - 9, y)
-          ..close();
-        canvas.drawPath(path, paint);
-      }
-    }
+    canvas.drawPath(_getLatticePath(size), paint);
   }
 
   @override
   bool shouldRepaint(covariant _WorshipArchLatticePainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+class _EssentialPermissionsBottomSheet extends StatefulWidget {
+  final bool initialNotifGranted;
+  final bool initialLocationGranted;
+  final bool initialExactAlarmGranted;
+  final bool initialBatteryGranted;
+  final bool initialOverlayGranted;
+  final Future<void> Function(bool locGranted, bool notifGranted)
+      onPermissionsUpdated;
+
+  const _EssentialPermissionsBottomSheet({
+    required this.initialNotifGranted,
+    required this.initialLocationGranted,
+    required this.initialExactAlarmGranted,
+    required this.initialBatteryGranted,
+    required this.initialOverlayGranted,
+    required this.onPermissionsUpdated,
+  });
+
+  @override
+  State<_EssentialPermissionsBottomSheet> createState() =>
+      _EssentialPermissionsBottomSheetState();
+}
+
+class _EssentialPermissionsBottomSheetState
+    extends State<_EssentialPermissionsBottomSheet>
+    with WidgetsBindingObserver {
+  static const Color _gold = Color(0xFFD4AF37);
+  static const Color _goldLight = Color(0xFFFDE68A);
+  late bool _notifGranted = widget.initialNotifGranted;
+  late bool _locGranted = widget.initialLocationGranted;
+  late bool _exactAlarmGranted = widget.initialExactAlarmGranted;
+  late bool _batteryGranted = widget.initialBatteryGranted;
+  late bool _overlayGranted = widget.initialOverlayGranted;
+  bool _isBusy = false;
+
+  bool get _allGranted =>
+      _notifGranted &&
+      _locGranted &&
+      _exactAlarmGranted &&
+      _batteryGranted &&
+      _overlayGranted;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_refreshStatuses());
+    }
+  }
+
+  Future<void> _refreshStatuses() async {
+    try {
+      final statuses = await Future.wait<PermissionStatus>([
+        Permission.notification.status,
+        Permission.locationWhenInUse.status,
+        if (Platform.isAndroid) Permission.scheduleExactAlarm.status,
+        if (Platform.isAndroid) Permission.ignoreBatteryOptimizations.status,
+        if (Platform.isAndroid) Permission.systemAlertWindow.status,
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _notifGranted = statuses[0].isGranted;
+        _locGranted = statuses[1].isGranted;
+        if (Platform.isAndroid) {
+          _exactAlarmGranted = statuses[2].isGranted;
+          _batteryGranted = statuses[3].isGranted;
+          _overlayGranted = statuses[4].isGranted;
+        }
+      });
+      await widget.onPermissionsUpdated(_locGranted, _notifGranted);
+      if (mounted && _allGranted) {
+        Navigator.of(context).pop();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _requestSingle(Permission permission) async {
+    if (_isBusy) return;
+    setState(() => _isBusy = true);
+    try {
+      if (permission == Permission.ignoreBatteryOptimizations) {
+        final st = await permission.request();
+        if (!st.isGranted) {
+          await openAppSettings();
+        }
+      } else {
+        await permission.request();
+      }
+      await _refreshStatuses();
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _requestAllMissing() async {
+    if (_isBusy) return;
+    setState(() => _isBusy = true);
+    try {
+      if (!_notifGranted) {
+        _notifGranted = (await Permission.notification.request()).isGranted;
+      }
+      if (!_locGranted) {
+        _locGranted =
+            (await Permission.locationWhenInUse.request()).isGranted;
+      }
+      if (Platform.isAndroid) {
+        if (!_exactAlarmGranted) {
+          _exactAlarmGranted =
+              (await Permission.scheduleExactAlarm.request()).isGranted;
+        }
+        if (!_batteryGranted) {
+          _batteryGranted =
+              (await Permission.ignoreBatteryOptimizations.request()).isGranted;
+        }
+        if (!_overlayGranted) {
+          _overlayGranted =
+              (await Permission.systemAlertWindow.request()).isGranted;
+        }
+      }
+      await widget.onPermissionsUpdated(_locGranted, _notifGranted);
+      if (mounted) {
+        setState(() {});
+        if (_allGranted) {
+          Navigator.of(context).pop();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF0A241D) : Colors.white;
+    final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
+    final textMuted = isDark ? Colors.white70 : const Color(0xFF475569);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Container(
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: Border.all(
+              color: _gold.withValues(alpha: isDark ? 0.5 : 0.65),
+              width: 1.3,
+            ),
+          ),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            14,
+            20,
+            16 + MediaQuery.paddingOf(context).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white24 : Colors.black12,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 54,
+                          height: 54,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _gold.withValues(alpha: 0.16),
+                            border:
+                                Border.all(color: _gold.withValues(alpha: 0.7)),
+                          ),
+                          child: Icon(
+                            Icons.verified_user_rounded,
+                            size: 28,
+                            color: isDark
+                                ? _goldLight
+                                : const Color(0xFFB45309),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'تفعيل صلاحيات التطبيق',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.cairo(
+                          fontSize: 17.5,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? _goldLight : const Color(0xFF0F3D3E),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'فعّل الصلاحيات التالية ليعمل الأذان والمواقيت والأيقونة العائمة بأفضل دقة',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.cairo(
+                          fontSize: 12,
+                          color: textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _buildSectionLabel(
+                        'الصلاحيات الأساسية',
+                        isDark ? _goldLight : const Color(0xFF0F3D3E),
+                      ),
+                      const SizedBox(height: 7),
+                      _buildPermRow(
+                        icon: Icons.notifications_active_rounded,
+                        title: 'الإشعارات والتنبيهات',
+                        subtitle: 'لتنبيهات الأذان والأذكار والختمة',
+                        badgeText: 'أساسي',
+                        granted: _notifGranted,
+                        isDark: isDark,
+                        textPrimary: textPrimary,
+                        textMuted: textMuted,
+                        onTap: () => _requestSingle(Permission.notification),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildPermRow(
+                        icon: Icons.location_on_rounded,
+                        title: 'الموقع الجغرافي',
+                        subtitle: 'لحساب مواقيت الصلاة واتجاه القبلة',
+                        badgeText: 'أساسي',
+                        granted: _locGranted,
+                        isDark: isDark,
+                        textPrimary: textPrimary,
+                        textMuted: textMuted,
+                        onTap: () =>
+                            _requestSingle(Permission.locationWhenInUse),
+                      ),
+                      if (Platform.isAndroid) ...[
+                        const SizedBox(height: 14),
+                        _buildSectionLabel(
+                          'صلاحيات الدقة والاستقرار',
+                          isDark ? _goldLight : const Color(0xFF0F3D3E),
+                        ),
+                        const SizedBox(height: 7),
+                        _buildPermRow(
+                          icon: Icons.alarm_on_rounded,
+                          title: 'المنبه الدقيق',
+                          subtitle: 'لانطلاق الأذان في الثانية المحددة',
+                          badgeText: 'مطلوب',
+                          granted: _exactAlarmGranted,
+                          isDark: isDark,
+                          textPrimary: textPrimary,
+                          textMuted: textMuted,
+                          onTap: () =>
+                              _requestSingle(Permission.scheduleExactAlarm),
+                        ),
+                        const SizedBox(height: 8),
+                        _buildPermRow(
+                          icon: Icons.battery_saver_rounded,
+                          title: 'إلغاء قيود البطارية',
+                          subtitle: 'لمنع النظام من إيقاف الأذان بالخلفية',
+                          badgeText: 'مطلوب',
+                          granted: _batteryGranted,
+                          isDark: isDark,
+                          textPrimary: textPrimary,
+                          textMuted: textMuted,
+                          onTap: () => _requestSingle(
+                            Permission.ignoreBatteryOptimizations,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        _buildPermRow(
+                          icon: Icons.layers_rounded,
+                          title: 'الظهور فوق التطبيقات',
+                          subtitle: 'لإظهار الأيقونة العائمة وشاشة الأذان',
+                          badgeText: 'مطلوب',
+                          granted: _overlayGranted,
+                          isDark: isDark,
+                          textPrimary: textPrimary,
+                          textMuted: textMuted,
+                          onTap: () =>
+                              _requestSingle(Permission.systemAlertWindow),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                height: 48,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [_goldLight, _gold],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      foregroundColor: const Color(0xFF041D16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: _isBusy ? null : _requestAllMissing,
+                    icon: _isBusy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Color(0xFF041D16),
+                            ),
+                          )
+                        : const Icon(
+                            Icons.check_circle_outline_rounded,
+                            size: 20,
+                          ),
+                    label: Text(
+                      'تفعيل الصلاحيات الآن',
+                      style: GoogleFonts.cairo(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              TextButton(
+                onPressed: _isBusy ? null : () => Navigator.of(context).pop(),
+                child: Text(
+                  'لاحقاً',
+                  style: GoogleFonts.cairo(
+                    fontSize: 12.5,
+                    color: textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionLabel(String text, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Text(
+        text,
+        style: GoogleFonts.cairo(
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPermRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String badgeText,
+    required bool granted,
+    required bool isDark,
+    required Color textPrimary,
+    required Color textMuted,
+    required VoidCallback onTap,
+  }) {
+    final badgeColor =
+        granted ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
+    return InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: granted || _isBusy ? null : onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9.5),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.05)
+              : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(
+            color: granted
+                ? const Color(0xFF10B981).withValues(alpha: 0.5)
+                : _gold.withValues(alpha: 0.42),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icon, size: 19, color: badgeColor),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: GoogleFonts.cairo(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: textPrimary,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: GoogleFonts.cairo(fontSize: 10.5, color: textMuted),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: badgeColor.withValues(alpha: 0.55)),
+              ),
+              child: Text(
+                granted ? 'مفعّل ✓' : badgeText,
+                style: GoogleFonts.cairo(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: badgeColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

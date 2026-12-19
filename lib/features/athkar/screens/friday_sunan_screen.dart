@@ -116,7 +116,7 @@ class _FridaySunanScreenState extends State<FridaySunanScreen>
     _FridaySunnahItem(
       id: _kahfSunnahId,
       title: 'قراءة سورة الكهف',
-      subtitle: 'يُفتح لك من النور ما بين الجمعتين، وتُربط تلقائياً عند إتمامها.',
+      subtitle: 'يُضيء بستانك بنور الجمعة من مغرب الخميس حتى مغرب الجمعة، وتُربط تلقائياً عند إتمامها.',
       timeHint: 'من مغرب الخميس لغروب الجمعة',
       icon: Icons.menu_book_rounded,
       color: Color(0xFF10B981),

@@ -1336,25 +1336,19 @@ class TasksViewModel extends ChangeNotifier {
   int get completedCount => _tasks.where((t) => t.isCompleted).length;
   double get progress => totalCount == 0 ? 0.0 : completedCount / totalCount;
 
-  List<TaskItem> get prayerTasks => _tasks
-      .where((t) => [
-            kPrayerFajr,
-            kPrayerDhuhr,
-            kPrayerAsr,
-            kPrayerMaghrib,
-            kPrayerIsha
-          ].contains(t.name))
-      .toList();
+  static const Set<String> _prayerTaskNames = {
+    kPrayerFajr,
+    kPrayerDhuhr,
+    kPrayerAsr,
+    kPrayerMaghrib,
+    kPrayerIsha,
+  };
 
-  List<TaskItem> get otherTasks => _tasks
-      .where((t) => ![
-            kPrayerFajr,
-            kPrayerDhuhr,
-            kPrayerAsr,
-            kPrayerMaghrib,
-            kPrayerIsha
-          ].contains(t.name))
-      .toList();
+  List<TaskItem> get prayerTasks =>
+      _tasks.where((t) => _prayerTaskNames.contains(t.name)).toList();
+
+  List<TaskItem> get otherTasks =>
+      _tasks.where((t) => !_prayerTaskNames.contains(t.name)).toList();
 
   // Aliases for backward compatibility or cleaner UI refactoring
   String get dailyInspiration => _currentInspiration;

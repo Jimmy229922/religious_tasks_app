@@ -45,11 +45,26 @@ class CommunityViewModel extends ChangeNotifier {
   Future<void>? _inFlightRefreshAll;
   bool _isDisposed = false;
 
+  List<CommunityPost>? _cachedFilteredFeed;
+  CommunityPostCategory? _cachedFilteredCategory;
+
   List<CommunityPost> get feedPosts => _feedPosts;
   List<CommunityPost> get filteredFeedPosts {
     final category = _selectedCategory;
     if (category == null) return _feedPosts;
-    return _feedPosts.where((post) => post.category == category).toList();
+    if (_cachedFilteredFeed != null && _cachedFilteredCategory == category) {
+      return _cachedFilteredFeed!;
+    }
+    final filtered =
+        _feedPosts.where((post) => post.category == category).toList();
+    _cachedFilteredCategory = category;
+    _cachedFilteredFeed = filtered;
+    return filtered;
+  }
+
+  void _invalidateFilteredFeedCache() {
+    _cachedFilteredFeed = null;
+    _cachedFilteredCategory = null;
   }
 
   List<CommunityPost> get myPosts => _myPosts;
@@ -136,7 +151,9 @@ class CommunityViewModel extends ChangeNotifier {
     List<CommunityPost> previousMyPosts,
     List<CommunityPost> nextMyPosts,
   ) async {
-    if (StorageService.isInitialized) {
+    if (StorageService.isInitialized &&
+        (_watchedPendingIds.isNotEmpty ||
+            nextMyPosts.any((p) => p.status == CommunityPostStatus.pending))) {
       try {
         await StorageService.instance.prefs.reload();
         _loadApprovalTracking();
@@ -406,6 +423,7 @@ class CommunityViewModel extends ChangeNotifier {
 
     try {
       _feedPosts = await _service.fetchApprovedFeed();
+      _invalidateFilteredFeedCache();
       _lastFeedFetchAt = DateTime.now();
       if (_isTabVisible) {
         _markCurrentFeedSeenInternal();
@@ -506,6 +524,7 @@ class CommunityViewModel extends ChangeNotifier {
       _feedPosts = _feedPosts
           .map((p) => p.isMine ? p.copyWith(authorName: saved) : p)
           .toList();
+      _invalidateFilteredFeedCache();
     } finally {
       _isSubmitting = false;
       notifyListeners();
@@ -554,6 +573,7 @@ class CommunityViewModel extends ChangeNotifier {
     );
     notifyListeners();
 
+    bool needsFinalNotify = false;
     try {
       final server = await _service.toggleLike(
         post.id,
@@ -567,6 +587,10 @@ class CommunityViewModel extends ChangeNotifier {
           likesCount: resolvedCount,
         ),
       );
+      if (server.liked != optimisticLiked ||
+          resolvedCount != optimisticCount) {
+        needsFinalNotify = true;
+      }
       if (!server.wasAlreadySynced && server.liked) {
         unawaited(
           ReferralVerificationService.instance.fetchMyProfile().then((_) {
@@ -581,10 +605,13 @@ class CommunityViewModel extends ChangeNotifier {
       _replacePostEverywhere(
         post.copyWith(isLikedByMe: oldLiked, likesCount: oldCount),
       );
+      needsFinalNotify = true;
       rethrow;
     } finally {
       _likingPostIds.remove(post.id);
-      notifyListeners();
+      if (needsFinalNotify) {
+        notifyListeners();
+      }
     }
   }
 
@@ -593,6 +620,7 @@ class CommunityViewModel extends ChangeNotifier {
     if (deleted) {
       _myPosts.removeWhere((p) => p.id == postId);
       _feedPosts.removeWhere((p) => p.id == postId);
+      _invalidateFilteredFeedCache();
       if (_watchedPendingIds.remove(postId)) {
         await _persistApprovalTracking();
         _syncPendingPollTimer();
@@ -614,6 +642,7 @@ class CommunityViewModel extends ChangeNotifier {
     final feedIdx = _feedPosts.indexWhere((p) => p.id == updated.id);
     if (feedIdx != -1) {
       _feedPosts[feedIdx] = updated;
+      _invalidateFilteredFeedCache();
     }
     final myIdx = _myPosts.indexWhere((p) => p.id == updated.id);
     if (myIdx != -1) {

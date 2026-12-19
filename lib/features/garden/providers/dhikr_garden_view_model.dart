@@ -95,16 +95,22 @@ class DhikrGardenViewModel extends ChangeNotifier {
   }
 
   void clearExpiredBan() {
+    final before = _service.myGardenNotifier.value;
     _service.clearExpiredBanIfNeeded();
+    var changed = !identical(before, _service.myGardenNotifier.value);
     if (!_service.isCurrentlyBanned &&
         _tapFeedback != null &&
         _tapFeedback!.contains('حظر')) {
       _tapFeedback = 'تم إعادة تفعيل الذكر، سبّح بخشوع وتدبّر 🤍';
+      changed = true;
     }
-    notifyListeners();
+    if (changed) {
+      notifyListeners();
+    }
   }
 
   GardenTapOutcome plantSelected() {
+    final before = _service.myGardenNotifier.value;
     final outcome = _service.plantInteractive(_selectedDhikr);
     if (outcome.accepted) {
       _tapFeedback = outcome.newPalacesBuilt > 0
@@ -115,7 +121,9 @@ class DhikrGardenViewModel extends ChangeNotifier {
     } else {
       _tapFeedback = outcome.feedbackMessage;
     }
-    notifyListeners();
+    if (identical(before, _service.myGardenNotifier.value)) {
+      notifyListeners();
+    }
     return outcome;
   }
 
@@ -203,7 +211,6 @@ class DhikrGardenViewModel extends ChangeNotifier {
 
   Future<void> toggleAmbientSound() async {
     await _ambientService.setEnabled(!_ambientService.isPlayingNotifier.value);
-    notifyListeners();
   }
 
   Future<String?> linkGoogleAccount() async {

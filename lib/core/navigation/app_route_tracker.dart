@@ -8,18 +8,36 @@ class AppRouteTracker extends NavigatorObserver {
   static const String athkarMorningRoute = '/athkar_details_morning';
   static const String athkarEveningRoute = '/athkar_details_evening';
   static const String customTasbeehRoute = '/custom_tasbeeh';
+  static const String nearbyMosquesRoute = '/nearby_mosques';
+  static const String qiblaRoute = '/qibla';
+
+  static const Map<int, String> _homeTabRoutes = <int, String>{
+    0: '/tab/home',
+    1: '/tab/ibadat',
+    2: '/tab/services',
+    3: '/tab/community',
+    4: dhikrGardenRoute,
+    5: '/tab/videos',
+  };
 
   final List<Route<dynamic>> _stack = <Route<dynamic>>[];
   final Map<Route<dynamic>, String> _routeTags = <Route<dynamic>, String>{};
   bool isEmbeddedGardenTabActive = false;
+  int _activeHomeTabIndex = 0;
+
+  void setActiveHomeTab(int logicalIndex) {
+    _activeHomeTabIndex = logicalIndex;
+  }
 
   String? get currentRouteName {
     if (_stack.isNotEmpty) {
       final top = _stack.last;
       final named = _routeTags[top] ?? top.settings.name;
-      if (named != null && named.isNotEmpty) return named;
+      if (named != null && named.isNotEmpty && named != '/') return named;
+      if (_stack.length > 1) return '/';
     }
-    return isEmbeddedGardenTabActive ? dhikrGardenRoute : '/';
+    if (isEmbeddedGardenTabActive) return dhikrGardenRoute;
+    return _homeTabRoutes[_activeHomeTabIndex] ?? '/';
   }
 
   static String athkarRouteFor({required bool isMorning}) =>

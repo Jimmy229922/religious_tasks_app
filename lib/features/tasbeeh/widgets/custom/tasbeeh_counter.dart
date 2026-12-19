@@ -49,6 +49,7 @@ class _TasbeehCounterState extends State<TasbeehCounter>
     _cooldownController = AnimationController(
       vsync: this,
       duration: widget.cooldownDuration,
+      animationBehavior: AnimationBehavior.preserve,
     )..addStatusListener((status) {
         if (status == AnimationStatus.completed && mounted) {
           setState(() => _showSlowDownHint = false);

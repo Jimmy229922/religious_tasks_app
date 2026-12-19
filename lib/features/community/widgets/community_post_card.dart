@@ -57,6 +57,7 @@ class CommunityPostCard extends StatelessWidget {
     final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
     final textMuted = isDark ? Colors.white60 : const Color(0xFF64748B);
     final trimmedAuthor = post.authorName.trim();
+    final daysRemaining = post.daysRemaining;
     final initial = trimmedAuthor.isNotEmpty
         ? String.fromCharCode(trimmedAuthor.runes.first)
         : 'م';
@@ -189,8 +190,8 @@ class CommunityPostCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (!showStatusBadge && post.daysRemaining > 0) ...[
-                _buildExpiryChip(isDark, textMuted),
+              if (!showStatusBadge && daysRemaining > 0) ...[
+                _buildExpiryChip(isDark, textMuted, daysRemaining),
                 if (onDelete != null || onReport != null)
                   const SizedBox(width: 2),
               ],
@@ -633,9 +634,9 @@ class CommunityPostCard extends StatelessWidget {
     );
   }
 
-  Widget _buildExpiryChip(bool isDark, Color textMuted) {
+  Widget _buildExpiryChip(bool isDark, Color textMuted, int daysRemaining) {
     final daysAr =
-        QuranTextFormatter.toArabicDigits(post.daysRemaining.toString());
+        QuranTextFormatter.toArabicDigits(daysRemaining.toString());
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(

@@ -234,7 +234,7 @@ class _AthkarDetailsScreenState extends State<AthkarDetailsScreen> {
         primary: seedColor,
         brightness: _isNightMode ? Brightness.dark : Brightness.light,
       ),
-      textTheme: GoogleFonts.cairoTextTheme(baseTheme.textTheme),
+      textTheme: baseTheme.textTheme.apply(fontFamily: 'Cairo'),
       scaffoldBackgroundColor:
           _isNightMode ? Colors.black : const Color(0xFFF6F7FB),
       cardTheme: CardThemeData(

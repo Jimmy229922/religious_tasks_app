@@ -52,7 +52,7 @@ class IslamicHomeDashboard extends StatefulWidget {
 }
 
 class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const Color _gold = Color(0xFFD4AF37);
   static const Color _goldLight = Color(0xFFFDE68A);
   static final intl.DateFormat _clockFormat = intl.DateFormat('hh:mm a', 'ar');
@@ -64,10 +64,15 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
   late final Animation<double> _lanternGlowAnimation;
   final ValueNotifier<DateTime> _nowNotifier =
       ValueNotifier<DateTime>(DateTime.now());
+  late final ValueNotifier<String> _clockTextNotifier =
+      ValueNotifier<String>(_clockFormat.format(_nowNotifier.value));
+  bool _isForeground = true;
+  bool _isTabActive = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _lanternController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2600),
@@ -89,10 +94,41 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
       });
     });
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        _nowNotifier.value = DateTime.now();
-      }
+      if (!mounted || !_isForeground || !_isTabActive) return;
+      _syncNow();
     });
+  }
+
+  void _syncNow() {
+    final now = DateTime.now();
+    _nowNotifier.value = now;
+    final clockText = _clockFormat.format(now);
+    if (_clockTextNotifier.value != clockText) {
+      _clockTextNotifier.value = clockText;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final active = TickerMode.valuesOf(context).enabled;
+    if (active != _isTabActive) {
+      _isTabActive = active;
+      if (_isTabActive && _isForeground) {
+        _syncNow();
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final fg = state == AppLifecycleState.resumed;
+    if (fg != _isForeground) {
+      _isForeground = fg;
+      if (_isForeground && _isTabActive && mounted) {
+        _syncNow();
+      }
+    }
   }
 
   @override
@@ -111,9 +147,11 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _lanternController.dispose();
     _timer.cancel();
     _nowNotifier.dispose();
+    _clockTextNotifier.dispose();
     super.dispose();
   }
 
@@ -518,10 +556,10 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          ValueListenableBuilder<DateTime>(
-                            valueListenable: _nowNotifier,
-                            builder: (_, now, __) => Text(
-                              _clockFormat.format(now),
+                          ValueListenableBuilder<String>(
+                            valueListenable: _clockTextNotifier,
+                            builder: (_, clockText, __) => Text(
+                              clockText,
                               style: GoogleFonts.ibmPlexMono(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.bold,
@@ -789,16 +827,18 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
                           isDarkScene ? _goldLight : const Color(0xFFB45309),
                     ),
                     const SizedBox(width: 5),
-                    ValueListenableBuilder<DateTime>(
-                      valueListenable: _nowNotifier,
-                      builder: (_, now, __) => Text(
-                        _formatCountdownArabic(vm.nextPrayerTime, now),
-                        style: GoogleFonts.cairo(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.bold,
-                          color: isDarkScene
-                              ? _goldLight
-                              : const Color(0xFF78350F),
+                    RepaintBoundary(
+                      child: ValueListenableBuilder<DateTime>(
+                        valueListenable: _nowNotifier,
+                        builder: (_, now, __) => Text(
+                          _formatCountdownArabic(vm.nextPrayerTime, now),
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: isDarkScene
+                                ? _goldLight
+                                : const Color(0xFF78350F),
+                          ),
                         ),
                       ),
                     ),
@@ -859,9 +899,10 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
     bool isDark,
     Color accent,
   ) {
+    final prayerTasks = vm.prayerTasks;
     return Row(
-      children: List.generate(vm.prayerTasks.length, (i) {
-        final task = vm.prayerTasks[i];
+      children: List.generate(prayerTasks.length, (i) {
+        final task = prayerTasks[i];
         final isNext = vm.nextPrayerName.isNotEmpty &&
             task.name.contains(vm.nextPrayerName);
         final done = task.isCompleted;
@@ -872,7 +913,7 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
         return Expanded(
           child: Padding(
             padding: EdgeInsets.only(
-              left: i == vm.prayerTasks.length - 1 ? 0 : 5,
+              left: i == prayerTasks.length - 1 ? 0 : 5,
             ),
             child: InkWell(
               onTap: () => widget.onOpenPrayerDetails(task),
@@ -974,21 +1015,23 @@ class _IslamicHomeDashboardState extends State<IslamicHomeDashboard>
                       fit: BoxFit.scaleDown,
                       child: Directionality(
                         textDirection: TextDirection.ltr,
-                        child: ValueListenableBuilder<DateTime>(
-                          valueListenable: _nowNotifier,
-                          builder: (_, now, __) => Text(
-                            _shortCountdown(task, now),
-                            maxLines: 1,
-                            style: GoogleFonts.ibmPlexMono(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w600,
-                              color: isNext
-                                  ? (isDark
-                                      ? _goldLight
-                                      : const Color(0xFF78350F))
-                                  : (isDark
-                                      ? _goldLight.withValues(alpha: 0.85)
-                                      : const Color(0xFFB45309)),
+                        child: RepaintBoundary(
+                          child: ValueListenableBuilder<DateTime>(
+                            valueListenable: _nowNotifier,
+                            builder: (_, now, __) => Text(
+                              _shortCountdown(task, now),
+                              maxLines: 1,
+                              style: GoogleFonts.ibmPlexMono(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w600,
+                                color: isNext
+                                    ? (isDark
+                                        ? _goldLight
+                                        : const Color(0xFF78350F))
+                                    : (isDark
+                                        ? _goldLight.withValues(alpha: 0.85)
+                                        : const Color(0xFFB45309)),
+                              ),
                             ),
                           ),
                         ),

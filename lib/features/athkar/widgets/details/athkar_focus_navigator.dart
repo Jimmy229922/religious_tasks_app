@@ -58,7 +58,9 @@ class AthkarFocusNavigator extends StatelessWidget {
           ),
           child: Text(
             '${currentIndex + 1} / $totalCount',
-            style: GoogleFonts.ibmPlexMono(
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontFeatures: const [FontFeature.tabularFigures()],
               color: isDark ? goldLight : const Color(0xFF78350F),
               fontWeight: FontWeight.bold,
             ),

@@ -283,6 +283,7 @@ class _QiblaInteractiveMapState extends State<QiblaInteractiveMap> {
                       children: [
                         TileLayer(
                           urlTemplate: tileUrl,
+                          maxNativeZoom: 18,
                           userAgentPackageName: 'com.jimmy.religiousapp',
                           errorTileCallback: (_, __, ___) {},
                         ),

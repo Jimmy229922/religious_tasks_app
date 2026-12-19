@@ -32,9 +32,16 @@ Future<void> _dispatchWakeFromRemoteMessage(
 
   final seq = message.data['wake_seq']?.toString().trim() ??
       DateTime.now().millisecondsSinceEpoch.toString();
+  final parsedDelaySec =
+      int.tryParse(message.data['delay_seconds']?.toString().trim() ?? '') ??
+          (eventType == 'athkar_wake' ? 5 : 0);
+  final delayMs = (parsedDelaySec.clamp(0, 20) * 1000).toString();
   try {
     await HomeWidget.saveWidgetData<String>('pending_fcm_wake_mode', wakeMode);
-    await HomeWidget.saveWidgetData<String>('pending_fcm_wake_delay_ms', '0');
+    await HomeWidget.saveWidgetData<String>(
+      'pending_fcm_wake_delay_ms',
+      delayMs,
+    );
     await HomeWidget.saveWidgetData<String>('pending_fcm_wake_seq', seq);
     await HomeWidget.updateWidget(
       qualifiedAndroidName: 'com.jimmy.religiousapp.AthkarBubbleWakeReceiver',
@@ -340,13 +347,29 @@ class FcmPushService {
 
       final client = Supabase.instance.client;
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      await client.rpc(
-        'upsert_push_schedule',
-        params: <String, dynamic>{
-          'p_token': cleanToken,
-          ...decoded,
-        },
-      ).timeout(const Duration(seconds: 10));
+      Future<void> pushSchedule() => client
+          .rpc(
+            'upsert_push_schedule',
+            params: <String, dynamic>{
+              'p_token': cleanToken,
+              ...decoded,
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+
+      try {
+        await pushSchedule();
+      } catch (e, stack) {
+        if (!AppErrorReporter.isTransientNetworkError(
+          e,
+          source: 'FcmPushService.flushSchedule',
+          stackTrace: stack.toString(),
+        )) {
+          rethrow;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+        await pushSchedule();
+      }
 
       _lastSyncedToken = cleanToken;
       await prefs.setString(_lastSyncedScheduleKey, combinedSignature);

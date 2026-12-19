@@ -121,23 +121,25 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
               curve: Curves.easeOutCubic,
               reverseCurve: Curves.easeOutCubic,
             ),
-            child: ColoredBox(
-              color: context.appScaffoldBg,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildCompactTopCard(context, vm, isDark, accent),
-                    const SizedBox(height: 8),
-                    _buildSegmentSwitcher(isDark, accent, vm),
-                    if (_selectedSegment == 0) ...[
+            child: RepaintBoundary(
+              child: ColoredBox(
+                color: context.appScaffoldBg,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildCompactTopCard(context, vm, isDark, accent),
                       const SizedBox(height: 8),
-                      _buildCategoryFilterBar(isDark, accent, vm),
-                      _buildLikesChallengeBanner(isDark, accent, vm),
+                      _buildSegmentSwitcher(isDark, accent, vm),
+                      if (_selectedSegment == 0) ...[
+                        const SizedBox(height: 8),
+                        _buildCategoryFilterBar(isDark, accent, vm),
+                        _buildLikesChallengeBanner(isDark, accent, vm),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -203,22 +205,20 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {
                           final post = posts[index];
-                          return RepaintBoundary(
-                            child: CommunityPostCard(
-                              key: ValueKey<String>(post.id),
-                              post: post,
-                              showStatusBadge: _selectedSegment == 1,
-                              showMostLikedBadge:
-                                  mostLikedId != null && post.id == mostLikedId,
-                              isLiking: vm.isLiking(post.id),
-                              onToggleLike: () => _handleToggleLike(vm, post),
-                              onDelete: post.isMine
-                                  ? () => _confirmDeletePost(vm, post)
-                                  : null,
-                              onReport: !post.isMine
-                                  ? () => _showReportDialog(vm, post)
-                                  : null,
-                            ),
+                          return CommunityPostCard(
+                            key: ValueKey<String>(post.id),
+                            post: post,
+                            showStatusBadge: _selectedSegment == 1,
+                            showMostLikedBadge:
+                                mostLikedId != null && post.id == mostLikedId,
+                            isLiking: vm.isLiking(post.id),
+                            onToggleLike: () => _handleToggleLike(vm, post),
+                            onDelete: post.isMine
+                                ? () => _confirmDeletePost(vm, post)
+                                : null,
+                            onReport: !post.isMine
+                                ? () => _showReportDialog(vm, post)
+                                : null,
                           );
                         },
                         childCount: posts.length,

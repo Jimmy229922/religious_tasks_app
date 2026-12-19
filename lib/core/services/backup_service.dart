@@ -150,6 +150,39 @@ class BackupService {
     'moazzen_setup_banner_dismissed',
     'dhikr_garden_mood_override_v1',
     'dhikr_garden_realm_baselines_v1',
+    'baqarah_daily_active_date_v1',
+    'baqarah_daily_bookmarks_v1',
+    'baqarah_daily_completed_sections_v1',
+    'baqarah_daily_last_completed_date_v1',
+    'baqarah_daily_missed_for_date_v1',
+    'baqarah_daily_missed_yesterday_count_v1',
+    'baqarah_daily_total_completed_v1',
+    'baqarah_reader_font_size_v1',
+    'friday_dua_counters_v1',
+    'friday_sunan_checked_ids_v1',
+    'friday_sunan_week_date_v1',
+    'auto_athkar_fullscreen_enabled_v1',
+    'dhikr_display_mode_v1',
+    'evening_athkar_hour_v1',
+    'evening_athkar_minute_v1',
+    'moazzen_user_selected_v1',
+    'morning_athkar_hour_v1',
+    'morning_athkar_minute_v1',
+    'quiet_hours_enabled_v1',
+    'quiet_hours_end_hour_v1',
+    'quiet_hours_end_minute_v1',
+    'quiet_hours_start_hour_v1',
+    'quiet_hours_start_minute_v1',
+    'quran_preferred_reciter_id',
+    'last_latitude',
+    'last_longitude',
+    'last_location_name',
+    'shared_dhikr_saved_circles_v1',
+    'community_seen_post_ids_v1',
+    'app_inbox_read_ids_v1',
+    'app_inbox_completed_ids_v1',
+    'app_inbox_dismissed_ids_v1',
+    'app_smart_athkar_log_v1',
   };
 
   static const Set<String> _allowedBackupKeyPrefixes = {
@@ -651,41 +684,10 @@ class BackupService {
         return null;
       }
 
-      clearRemoteSessionKickedNotice();
-      await _claimActiveSessionOnServer();
-      await Supabase.instance.client.rpc('claim_legacy_app_backup');
-      await saveGoogleAccount(user.email!);
-      _lastSyncedSessionUid = user.id;
-      _subscribeActiveSessionRealtime(user.id);
-      await DhikrGardenService.instance.handleSessionChanged(user.id);
-      await GlobalChallengeService().handleSessionChanged(user.id);
-      unawaited(ReferralVerificationService.instance.handleAuthChanged(user.id));
-
-      if (autoRestoreLatest) {
-        try {
-          final metadata = await getCloudBackupMetadata(user.email!);
-          if (metadata != null && metadata['jsonStr'] != null) {
-            final restored =
-                await restoreBackupData(metadata['jsonStr'].toString());
-            if (restored) {
-              await DhikrGardenService.instance.handleSessionChanged(user.id);
-              await GlobalChallengeService().handleSessionChanged(user.id);
-              backupRestoredTickNotifier.value =
-                  backupRestoredTickNotifier.value + 1;
-            }
-          } else {
-            await uploadToCloud(user.email!);
-          }
-        } catch (e, stack) {
-          debugPrint('Auto sync/restore on Google link failed: $e');
-          AppErrorReporter.instance.reportSilent(
-            e,
-            stack,
-            source: 'BackupService.autoSyncRestore',
-          );
-        }
-      }
-
+      await _finalizeAuthenticatedSession(
+        user,
+        autoRestoreLatest: autoRestoreLatest,
+      );
       return user.email;
     } catch (e, stack) {
       debugPrint('Google/Supabase authentication failed: $e');
@@ -699,6 +701,47 @@ class BackupService {
       _isInteractiveSignInInProgress = false;
     }
     return null;
+  }
+
+  static Future<void> _finalizeAuthenticatedSession(
+    User user, {
+    required bool autoRestoreLatest,
+  }) async {
+    clearRemoteSessionKickedNotice();
+    await _claimActiveSessionOnServer();
+    await Supabase.instance.client.rpc('claim_legacy_app_backup');
+    final email = user.email!;
+    await saveGoogleAccount(email);
+    _lastSyncedSessionUid = user.id;
+    _subscribeActiveSessionRealtime(user.id);
+    await DhikrGardenService.instance.handleSessionChanged(user.id);
+    await GlobalChallengeService().handleSessionChanged(user.id);
+    unawaited(ReferralVerificationService.instance.handleAuthChanged(user.id));
+
+    if (autoRestoreLatest) {
+      try {
+        final metadata = await getCloudBackupMetadata(email);
+        if (metadata != null && metadata['jsonStr'] != null) {
+          final restored =
+              await restoreBackupData(metadata['jsonStr'].toString());
+          if (restored) {
+            await DhikrGardenService.instance.handleSessionChanged(user.id);
+            await GlobalChallengeService().handleSessionChanged(user.id);
+            backupRestoredTickNotifier.value =
+                backupRestoredTickNotifier.value + 1;
+          }
+        } else {
+          await uploadToCloud(email);
+        }
+      } catch (e, stack) {
+        debugPrint('Auto sync/restore on auth link failed: $e');
+        AppErrorReporter.instance.reportSilent(
+          e,
+          stack,
+          source: 'BackupService.autoSyncRestore',
+        );
+      }
+    }
   }
 
   static String? _authenticatedOwnerId(String googleEmail) {

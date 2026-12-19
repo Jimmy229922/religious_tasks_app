@@ -9,6 +9,7 @@ import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/community/models/verification_badge.dart';
 import '../models/dhikr_garden.dart';
 import '../services/dhikr_garden_service.dart';
+import '../services/garden_theme_pack_service.dart';
 import '../widgets/garden_scene_canvas.dart';
 
 class GardenVisitScreen extends StatefulWidget {
@@ -81,6 +82,9 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
         _selectedRealm = _selectedRealm.clamp(1, loaded.unlockedRealmsCount);
         _isLoading = false;
       });
+      unawaited(
+        GardenThemePackService.instance.ensureRealmDownloaded(_selectedRealm),
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_realmPageController.hasClients) return;
         final targetPage =
@@ -353,11 +357,92 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _gold.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: _gold.withValues(alpha: 0.42),
+                              ),
+                            ),
+                            child: Text(
+                              '${garden.realmRankTitle} • ${garden.isWateredToday ? "مسقي اليوم 💧" : "بانتظار السُقيا"}',
+                              style: GoogleFonts.cairo(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: isDark ? _goldLight : accent,
+                              ),
+                            ),
+                          ),
+                          if (garden.hasActiveKahfLight)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF59E0B)
+                                    .withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _goldLight.withValues(alpha: 0.72),
+                                ),
+                              ),
+                              child: Text(
+                                '✨ نور الجمعة',
+                                style: GoogleFonts.cairo(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark
+                                      ? _goldLight
+                                      : const Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                          if (garden.recentBlessings.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF06B6D4)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF67E8F9)
+                                      .withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: Text(
+                                '💧 غيث ${QuranTextFormatter.toArabicDigits(garden.recentBlessings.length.toString())}',
+                                style: GoogleFonts.cairo(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark
+                                      ? const Color(0xFFA5F3FC)
+                                      : const Color(0xFF0E7490),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
                       SizedBox(
-                        height: 260,
+                        height: 230,
                         child: PageView.builder(
                           controller: _realmPageController,
+                          allowImplicitScrolling: true,
                           itemCount: garden.unlockedRealmsCount,
                           physics: garden.unlockedRealmsCount > 1
                               ? const BouncingScrollPhysics()
@@ -367,13 +452,23 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                             if (_selectedRealm != nextRealm) {
                               HapticFeedback.selectionClick();
                               setState(() => _selectedRealm = nextRealm);
+                              unawaited(
+                                GardenThemePackService.instance
+                                    .ensureRealmDownloaded(nextRealm),
+                              );
                             }
                           },
                           itemBuilder: (context, index) {
-                            return GardenSceneCanvas(
-                              profile: garden,
-                              height: 260,
-                              realmNumber: index + 1,
+                            final realmNumber = index + 1;
+                            return RepaintBoundary(
+                              key: ValueKey<String>(
+                                'visit_realm_page_$realmNumber',
+                              ),
+                              child: GardenSceneCanvas(
+                                profile: garden,
+                                height: 230,
+                                realmNumber: realmNumber,
+                              ),
                             );
                           },
                         ),
@@ -410,14 +505,20 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                                 icon: const Icon(Icons.chevron_right_rounded),
                               ),
                               Expanded(
-                                child: Text(
-                                  '${DhikrGardenProfile.realmTitleFor(_selectedRealm)} (${QuranTextFormatter.toArabicDigits(_selectedRealm.toString())} / ${QuranTextFormatter.toArabicDigits(garden.unlockedRealmsCount.toString())})',
-                                  textAlign: TextAlign.center,
-                                  style: GoogleFonts.cairo(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.bold,
-                                    color: isDark ? _goldLight : accent,
-                                  ),
+                                child: ValueListenableBuilder<int>(
+                                  valueListenable: GardenThemePackService
+                                      .instance.packVersionNotifier,
+                                  builder: (context, _, __) {
+                                    return Text(
+                                      '${DhikrGardenProfile.realmTitleFor(_selectedRealm)} (${QuranTextFormatter.toArabicDigits(_selectedRealm.toString())} / ${QuranTextFormatter.toArabicDigits(garden.unlockedRealmsCount.toString())})',
+                                      textAlign: TextAlign.center,
+                                      style: GoogleFonts.cairo(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: isDark ? _goldLight : accent,
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
                               IconButton(

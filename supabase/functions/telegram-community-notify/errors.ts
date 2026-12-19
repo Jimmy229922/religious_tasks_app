@@ -7,6 +7,217 @@ import {
 
 const PAGE_SIZE = 8;
 
+const ROUTE_FRIENDLY_LABELS: Record<string, string> = {
+  '/': 'الشاشة الرئيسية',
+  '/tab/home': 'التبويب الرئيسي (مواقيت الصلاة والمهام)',
+  '/tab/ibadat': 'تبويب العبادات',
+  '/tab/services': 'تبويب الخدمات والمزايا',
+  '/tab/community': 'تبويب خواطر الخير',
+  '/tab/garden': 'تبويب بستان الذكر',
+  '/tab/videos': 'تبويب المرئيات الدعوية',
+  '/dhikr_garden': 'شاشة بستان الذكر',
+  '/athkar_details_morning': 'شاشة أذكار الصباح',
+  '/athkar_details_evening': 'شاشة أذكار المساء',
+  '/adhkar_morning': 'شاشة أذكار الصباح',
+  '/adhkar_evening': 'شاشة أذكار المساء',
+  '/athkar_auto_morning': 'شاشة استماع أذكار الصباح',
+  '/athkar_auto_evening': 'شاشة استماع أذكار المساء',
+  '/custom_tasbeeh': 'شاشة التسبيح الإلكتروني',
+  '/nearby_mosques': 'شاشة المساجد القريبة (الخريطة)',
+  '/qibla': 'شاشة اتجاه القبلة (البوصلة والخريطة)',
+  '/radio': 'شاشة راديو القرآن الكريم',
+  '/happiness_jar': 'شاشة برطمان السعادة',
+  '/videos': 'شاشة المرئيات الدعوية',
+  '/friday_sunan': 'شاشة سنن يوم الجمعة',
+  '/surah_kahf': 'شاشة سورة الكهف',
+  '/surah_mulk': 'شاشة سورة الملك',
+  '/quran': 'شاشة القرآن الكريم',
+  '/community': 'شاشة خواطر الخير',
+  '/statistics': 'شاشة الإحصائيات',
+  '/settings': 'شاشة الإعدادات والمؤذن',
+  '/settings_account': 'شاشة حسابك والتوثيق والدعوات',
+  '/native': 'خدمة Android الخلفية (الأذان / الإشعارات / الويدجت)',
+};
+
+function resolveFriendlyRoute(route: string, layer: string): string {
+  const clean = route.trim();
+  if (clean && ROUTE_FRIENDLY_LABELS[clean]) {
+    return ROUTE_FRIENDLY_LABELS[clean];
+  }
+  if (clean && clean !== '/') {
+    return `شاشة (${clean})`;
+  }
+  if (layer === 'native_android') {
+    return ROUTE_FRIENDLY_LABELS['/native'];
+  }
+  return 'الشاشة الرئيسية';
+}
+
+function buildPlainArabicExplanation(params: {
+  source: string;
+  layer: string;
+  severity: string;
+  errorType: string;
+  route: string;
+  message: string;
+  stackTrace: string;
+}): { where: string; what: string; impact: string } {
+  const srcLower = params.source.toLowerCase();
+  const typeLower = params.errorType.toLowerCase();
+  const msgLower = params.message.toLowerCase();
+  const stackLower = params.stackTrace.toLowerCase();
+  const combined = `${srcLower}\n${typeLower}\n${msgLower}\n${stackLower}`;
+
+  const routeLabel = resolveFriendlyRoute(params.route, params.layer);
+  const isSpecificRoute =
+    params.route.trim() !== '' &&
+    params.route.trim() !== '/' &&
+    params.route.trim() !== '/tab/home';
+
+  let where = routeLabel;
+  if (combined.includes('arcgisonline.com') || combined.includes('world_imagery')) {
+    where = isSpecificRoute
+      ? `${routeLabel} (صور القمر الصناعي)`
+      : 'خريطة المساجد القريبة أو خريطة القبلة (صور القمر الصناعي)';
+  } else if (
+    combined.includes('openstreetmap.org') ||
+    combined.includes('network_tile_provider') ||
+    combined.includes('flutter_map')
+  ) {
+    where = isSpecificRoute
+      ? `${routeLabel} (الخريطة التفاعلية)`
+      : 'خريطة المساجد القريبة أو خريطة القبلة';
+  } else if (combined.includes('fonts.gstatic.com') || combined.includes('google_fonts')) {
+    where = isSpecificRoute
+      ? `${routeLabel} — تحميل خط للواجهة`
+      : 'تحميل خط من خطوط واجهة التطبيق';
+  } else if (
+    combined.includes('fcmpushservice') ||
+    combined.includes('fcm_push_service') ||
+    combined.includes('upsert_push_schedule')
+  ) {
+    where = 'خدمة مزامنة الإشعارات والتذكيرات التلقائية (الأذكار والذكر العائم)';
+  } else if (
+    combined.includes('dhikrgardenservice') ||
+    combined.includes('dhikr_garden_service') ||
+    combined.includes('get_my_dhikr_garden') ||
+    combined.includes('sync_my_dhikr_garden')
+  ) {
+    where = 'بستان الذكر (المزامنة مع السيرفر)';
+  } else if (
+    combined.includes('backupservice') ||
+    combined.includes('backup_service') ||
+    combined.includes('app_backups')
+  ) {
+    where = 'النسخ الاحتياطي السحابي لحساب Google';
+  } else if (
+    combined.includes('refresh_token') ||
+    combined.includes('gotrue') ||
+    typeLower.includes('authretryablefetchexception')
+  ) {
+    where = 'تجديد جلسة تسجيل الدخول بحساب Google في الخلفية';
+  } else if (combined.includes('app_notification_service') || combined.includes('adhan')) {
+    where = 'خدمة الأذان والتنبيهات في الخلفية';
+  } else if (combined.includes('radioservice') || combined.includes('radio_view_model')) {
+    where = 'راديو القرآن الكريم (البث المباشر)';
+  } else if (combined.includes('videos_service') || combined.includes('youtube')) {
+    where = 'قسم المرئيات الدعوية';
+  } else if (combined.includes('community_service') || combined.includes('community_view_model')) {
+    where = 'قسم خواطر الخير';
+  }
+
+  const isOffline =
+    combined.includes('failed host lookup') ||
+    combined.includes('no address associated with hostname') ||
+    combined.includes('network is unreachable') ||
+    combined.includes('connection refused') ||
+    combined.includes('connection reset by peer') ||
+    combined.includes('software caused connection abort') ||
+    combined.includes('broken pipe') ||
+    combined.includes('errno = 7') ||
+    combined.includes('errno = 101') ||
+    combined.includes('errno = 111') ||
+    combined.includes('errno = 113');
+
+  const isTimeout =
+    typeLower.includes('timeoutexception') ||
+    combined.includes('timeoutexception') ||
+    combined.includes('connection timed out') ||
+    combined.includes('errno = 110');
+
+  let what = '';
+  let impact = '';
+
+  if (
+    combined.includes('arcgisonline.com') ||
+    combined.includes('openstreetmap.org') ||
+    combined.includes('network_tile_provider')
+  ) {
+    what = 'مربع من صور الخريطة معرفش يتحمّل لأن النت عند المستخدم كان بطيء أو قاطع (أو الزووم عالي زيادة).';
+    impact = 'بسيط ومؤقت — الخريطة بتفضل شغالة وباقي المربعات بتتحمل لما النت يتحسن.';
+  } else if (combined.includes('fonts.gstatic.com') || combined.includes('failed to load font')) {
+    what = 'التطبيق حاول يحمّل خط من الإنترنت عشان يعرض بيه الكلام، بس الموبايل ما كانش فيه نت وقتها.';
+    impact = 'التطبيق بيفتح عادي بخط بديل — محتاج ندمج كل الخطوط محلياً عشان ما يطلبش نت تاني.';
+  } else if (typeLower.includes('authretryablefetchexception') && (isOffline || isTimeout)) {
+    what = 'التطبيق حاول يجدد جلسة دخول Google في الخلفية بس النت كان قاطع أو بطيء جداً.';
+    impact = 'مؤقت بسبب النت — الحساب مش بيتسجّل خروجه والتجديد بيتم تلقائي لما النت يرجع.';
+  } else if (combined.includes('upsert_push_schedule') && (isOffline || isTimeout)) {
+    what = 'مزامنة مواعيد إشعارات الأذكار والذكر العائم مع السيرفر اتأخرت أو النت فصل قبل ما تخلص.';
+    impact = 'بسيط ومؤقت — المواعيد محفوظة على الموبايل وهتتبعت تاني تلقائي.';
+  } else if (combined.includes('dhikrgardenservice') && (isOffline || isTimeout)) {
+    what = 'التطبيق حاول يحدّث بيانات بستان الذكر من السيرفر بس النت كان قاطع أو بطيء.';
+    impact = 'بسيط ومؤقت — الأذكار والنقاط محفوظة محلياً وهتتزامن لما النت يرجع.';
+  } else if (combined.includes('backupservice') && (isOffline || isTimeout)) {
+    what = 'محاولة رفع النسخة الاحتياطية السحابية فشلت مؤقتاً بسبب انقطاع أو بطء النت.';
+    impact = 'بسيط ومؤقت — البيانات محفوظة على الموبايل والمحاولة هتتكرر لوحدها.';
+  } else if (isOffline) {
+    what = 'الموبايل ما كانش فيه إنترنت وقتها (أو النت قطع فجأة)، فمقدرش يوصل للسيرفر.';
+    impact = 'مش عطل في الكود — غالباً مشكلة نت عند المستخدم نفسه.';
+  } else if (isTimeout) {
+    what = 'النت عند المستخدم كان بطيء جداً أو السيرفر اتأخر في الرد فانتهت مهلة الانتظار.';
+    impact = 'مؤقت غالباً — لو اتكرر مع مستخدمين كتير في نفس الوقت يبقى السيرفر محتاج مراجعة.';
+  } else if (combined.includes('renderflex overflowed') || combined.includes('overflowed by')) {
+    what = 'مشكلة تصميم في الشاشة: عنصر أو كلام طلع برّه المساحة المخصصة ليه (غالباً على شاشة صغيرة أو خط مكبّر).';
+    impact = 'عطل حقيقي في الواجهة ومحتاج تظبيط عشان ما يظهرش شريط أصفر/أسود.';
+  } else if (combined.includes('missingpluginexception')) {
+    what = 'استدعاء وظيفة أندرويد/مكتبة مش مربوطة صح أو مش مدعومة على جهاز المستخدم.';
+    impact = 'عطل حقيقي محتاج متابعة وإصلاح في الكود أو ملفات أندرويد.';
+  } else if (combined.includes('outofmemoryerror')) {
+    what = 'ذاكرة الموبايل (الرام) خلصت أثناء تشغيل الشاشة أو تحميل صور/صوتيات تقيلة.';
+    impact = 'عطل مهم — ممكن يقفل التطبيق فجأة على الأجهزة الضعيفة.';
+  } else if (
+    combined.includes('postgrestexception') ||
+    combined.includes('permission denied') ||
+    combined.includes('42501') ||
+    combined.includes('pgrst')
+  ) {
+    what = 'السيرفر رفض أو فشل في تنفيذ طلب قاعدة البيانات (صلاحيات/استعلام SQL).';
+    impact = 'عطل حقيقي في الباك إند أو الربط بين التطبيق وقاعدة البيانات ومحتاج فحص.';
+  } else if (combined.includes('formatexception')) {
+    what = 'التطبيق استلم بيانات بشكل مختلف عن المتوقع ومعرفش يقراها.';
+    impact = 'عطل حقيقي في قراءة البيانات ومحتاج مراجعة.';
+  } else if (
+    typeLower.includes('null') ||
+    typeLower.includes('typeerror') ||
+    typeLower.includes('nosuchmethoderror') ||
+    typeLower.includes('rangeerror') ||
+    typeLower.includes('stateerror') ||
+    params.layer === 'native_android'
+  ) {
+    what = `حصل كراش/خطأ برمجي فعلي من نوع (${params.errorType}) داخل الكود أو طبقة النظام.`;
+    impact = params.severity === 'fatal'
+      ? 'عطل قاتل حقيقي محتاج يتراجع ويتصلّح في أقرب تحديث.'
+      : 'عطل حقيقي محتاج متابعة وإصلاح.';
+  } else {
+    what = `حصل خطأ تقني من نوع (${params.errorType}) أثناء تشغيل (${params.source}).`;
+    impact = params.severity === 'fatal'
+      ? 'خطورة عالية — يُفضّل تنسخ البيانات اللي تحت وتبعتها للمساعد الذكي يفحصها.'
+      : 'محتاج متابعة لو بدأ يتكرر عند أكتر من مستخدم.';
+  }
+
+  return { where, what, impact };
+}
+
 function formatLayerLabel(raw: unknown): string {
   switch (String(raw ?? '')) {
     case 'flutter_ui':
@@ -181,8 +392,22 @@ export async function notifyErrorToTelegram(params: {
     stackLimit: 1300,
   });
 
+  const explanation = buildPlainArabicExplanation({
+    source,
+    layer,
+    severity,
+    errorType,
+    route,
+    message,
+    stackTrace,
+  });
+
   const text = [
     header,
+    '',
+    `🗣️ <b>بالبلدي إيه اللي حصل:</b> ${escapeHtml(explanation.what)}`,
+    `📍 <b>فين في البرنامج:</b> ${escapeHtml(explanation.where)}`,
+    `💡 <b>التأثير:</b> ${escapeHtml(explanation.impact)}`,
     '',
     `📌 <b>المصدر:</b> ${escapeHtml(source)} | ${escapeHtml(formatLayerLabel(layer))}`,
     `⚠️ <b>الخطورة:</b> ${escapeHtml(formatSeverityLabel(severity))}`,
@@ -192,7 +417,7 @@ export async function notifyErrorToTelegram(params: {
     lastSeen ? `🕒 <b>بتوقيت مصر:</b> ${escapeHtml(lastSeen)}` : '',
     '',
     '📋 <b>بيانات الخطأ (اضغط للنسخ وإرساله للمساعد الذكي):</b>',
-    `<pre><code>${escapeHtml(clipText(snippet, 2300))}</code></pre>`,
+    `<pre><code>${escapeHtml(clipText(snippet, 1950))}</code></pre>`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -351,9 +576,22 @@ export async function buildErrorDetailPayload(shortId: string): Promise<{
   const status = String(g.status ?? 'open');
   const firstSeen = formatCairoTimestamp(g.first_seen_at);
   const lastSeen = formatCairoTimestamp(g.last_seen_at);
+  const explanation = buildPlainArabicExplanation({
+    source: String(g.source ?? ''),
+    layer: String(g.layer ?? 'service'),
+    severity: String(g.severity ?? 'error'),
+    errorType: String(g.error_type ?? 'UnknownError'),
+    route: String(g.latest_route ?? ''),
+    message: String(g.sample_message ?? g.title ?? ''),
+    stackTrace: String(g.sample_stack ?? ''),
+  });
 
   const lines = [
     '🐞 <b>تفاصيل مجموعة الخطأ</b>',
+    '',
+    `🗣️ <b>بالبلدي إيه اللي حصل:</b> ${escapeHtml(explanation.what)}`,
+    `📍 <b>فين في البرنامج:</b> ${escapeHtml(explanation.where)}`,
+    `💡 <b>التأثير:</b> ${escapeHtml(explanation.impact)}`,
     '',
     `📌 <b>الحالة:</b> ${escapeHtml(formatStatusLabel(status))}`,
     `🧩 <b>الطبقة:</b> ${escapeHtml(formatLayerLabel(g.layer))}`,

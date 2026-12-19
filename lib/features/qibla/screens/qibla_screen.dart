@@ -8,6 +8,7 @@ import 'package:flutter_compass/flutter_compass.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import 'package:religious_tasks_app/core/navigation/app_route_tracker.dart';
 import 'package:religious_tasks_app/core/services/location_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
@@ -87,6 +88,15 @@ class _QiblaScreenState extends State<QiblaScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _refreshGpsLocation(userInitiated: false);
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    AppRouteTracker.instance.tagRoute(
+      ModalRoute.of(context),
+      AppRouteTracker.qiblaRoute,
+    );
   }
 
   @override

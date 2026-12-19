@@ -16,9 +16,18 @@ class DailyInspirationCard extends StatelessWidget {
     required this.isDark,
   });
 
+  static final RegExp _rangePattern = RegExp(r'(\d+)\s*[-–]\s*(\d+)');
+  static final RegExp _singleNumberPattern = RegExp(r'(\d+)');
+  static final RegExp _numberedMarkerPattern =
+      RegExp(r'۝\s*([0-9\u0660-\u0669]+)');
+  static final RegExp _bareMarkerPattern = RegExp(r'\s*۝\s*');
+  static final RegExp _trailingVersePattern =
+      RegExp(r'﴿\s*[0-9\u0660-\u0669]+\s*﴾\s*$');
+  static final RegExp _multiSpacePattern = RegExp(r'\s{2,}');
+
   List<int> _extractVerseNumbers(String source) {
     final normalized = QuranTextFormatter.toEnglishDigits(source);
-    final rangeMatch = RegExp(r'(\d+)\s*[-–]\s*(\d+)').firstMatch(normalized);
+    final rangeMatch = _rangePattern.firstMatch(normalized);
     if (rangeMatch != null) {
       final start = int.tryParse(rangeMatch.group(1)!);
       final end = int.tryParse(rangeMatch.group(2)!);
@@ -26,7 +35,7 @@ class DailyInspirationCard extends StatelessWidget {
         return [for (int v = start; v <= end; v++) v];
       }
     }
-    final singleMatch = RegExp(r'(\d+)').firstMatch(normalized);
+    final singleMatch = _singleNumberPattern.firstMatch(normalized);
     if (singleMatch != null) {
       final val = int.tryParse(singleMatch.group(1)!);
       if (val != null) return [val];
@@ -37,13 +46,13 @@ class DailyInspirationCard extends StatelessWidget {
   String _prepareQuranMarkedText(String rawText, String source) {
     String text = rawText.trim();
     text = text.replaceAllMapped(
-      RegExp(r'۝\s*([0-9\u0660-\u0669]+)'),
+      _numberedMarkerPattern,
       (m) => ' ﴿${QuranTextFormatter.toArabicDigits(m.group(1)!)}﴾',
     );
     final nums = _extractVerseNumbers(source);
     if (text.contains('۝')) {
       int idx = 0;
-      text = text.replaceAllMapped(RegExp(r'\s*۝\s*'), (_) {
+      text = text.replaceAllMapped(_bareMarkerPattern, (_) {
         if (idx < nums.length) {
           final numAr = QuranTextFormatter.toArabicDigits(nums[idx].toString());
           idx++;
@@ -52,12 +61,11 @@ class DailyInspirationCard extends StatelessWidget {
         return ' ۝ ';
       }).trim();
     }
-    if (nums.isNotEmpty &&
-        !RegExp(r'﴿\s*[0-9\u0660-\u0669]+\s*﴾\s*$').hasMatch(text)) {
+    if (nums.isNotEmpty && !_trailingVersePattern.hasMatch(text)) {
       final lastAr = QuranTextFormatter.toArabicDigits(nums.last.toString());
       text = '$text ﴿$lastAr﴾';
     }
-    return text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    return text.replaceAll(_multiSpacePattern, ' ').trim();
   }
 
   String _formatCopyPayload(bool isQuran, String rawText, String source) {

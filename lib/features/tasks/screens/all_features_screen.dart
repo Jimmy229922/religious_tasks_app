@@ -451,57 +451,53 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
               ),
             ),
           )
-        else
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final category = filteredCategories[index];
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildCategoryOrnamentHeader(category, isDark),
-                      const SizedBox(height: 10),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final int columns;
-                          if (constraints.maxWidth < 310) {
-                            columns = 2;
-                          } else if (constraints.maxWidth >= 680) {
-                            columns = 4;
-                          } else {
-                            columns = 3;
-                          }
-                          return GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: columns,
-                              childAspectRatio: columns == 2 ? 1.05 : 0.92,
-                              crossAxisSpacing: 9,
-                              mainAxisSpacing: 9,
-                            ),
-                            itemCount: category.features.length,
-                            itemBuilder: (context, fIndex) {
-                              return _buildFeatureCard(
-                                context,
-                                category.features[fIndex],
-                                isDark,
-                              );
-                            },
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 18),
-                    ],
-                  );
-                },
-                childCount: filteredCategories.length,
+        else ...[
+          const SliverToBoxAdapter(child: SizedBox(height: 14)),
+          for (final category in filteredCategories) ...[
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _buildCategoryOrnamentHeader(category, isDark),
+                ),
               ),
             ),
-          ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: Builder(
+                builder: (context) {
+                  final gridWidth = MediaQuery.sizeOf(context).width - 32;
+                  final int columns;
+                  if (gridWidth < 310) {
+                    columns = 2;
+                  } else if (gridWidth >= 680) {
+                    columns = 4;
+                  } else {
+                    columns = 3;
+                  }
+                  return SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      childAspectRatio: columns == 2 ? 1.05 : 0.92,
+                      crossAxisSpacing: 9,
+                      mainAxisSpacing: 9,
+                    ),
+                    itemCount: category.features.length,
+                    itemBuilder: (context, fIndex) {
+                      return _buildFeatureCard(
+                        context,
+                        category.features[fIndex],
+                        isDark,
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 18)),
+          ],
+        ],
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
     );
@@ -566,9 +562,11 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
       child: Stack(
         children: [
           Positioned.fill(
-            child: CustomPaint(
-              painter: _ServicesArchLatticePainter(
-                color: _gold.withValues(alpha: isDark ? 0.12 : 0.2),
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _ServicesArchLatticePainter(
+                  color: _gold.withValues(alpha: isDark ? 0.12 : 0.2),
+                ),
               ),
             ),
           ),
@@ -991,7 +989,31 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
 
 class _ServicesArchLatticePainter extends CustomPainter {
   final Color color;
+  static Size? _cachedSize;
+  static Path? _cachedPath;
+
   const _ServicesArchLatticePainter({required this.color});
+
+  static Path _getLatticePath(Size size) {
+    if (_cachedSize == size && _cachedPath != null) {
+      return _cachedPath!;
+    }
+    final path = Path();
+    const step = 28.0;
+    for (double x = 0; x <= size.width + step; x += step) {
+      for (double y = 0; y <= size.height + step; y += step) {
+        path
+          ..moveTo(x, y - 9)
+          ..lineTo(x + 9, y)
+          ..lineTo(x, y + 9)
+          ..lineTo(x - 9, y)
+          ..close();
+      }
+    }
+    _cachedSize = size;
+    _cachedPath = path;
+    return path;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -999,19 +1021,7 @@ class _ServicesArchLatticePainter extends CustomPainter {
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
-
-    const step = 28.0;
-    for (double x = 0; x <= size.width + step; x += step) {
-      for (double y = 0; y <= size.height + step; y += step) {
-        final path = Path()
-          ..moveTo(x, y - 9)
-          ..lineTo(x + 9, y)
-          ..lineTo(x, y + 9)
-          ..lineTo(x - 9, y)
-          ..close();
-        canvas.drawPath(path, paint);
-      }
-    }
+    canvas.drawPath(_getLatticePath(size), paint);
   }
 
   @override

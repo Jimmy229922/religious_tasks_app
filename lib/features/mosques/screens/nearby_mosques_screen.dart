@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:religious_tasks_app/core/navigation/app_route_tracker.dart';
 import 'package:religious_tasks_app/core/services/location_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
@@ -57,6 +58,15 @@ class _NearbyMosquesScreenState extends State<NearbyMosquesScreen> {
   void initState() {
     super.initState();
     _initLocationAndLoad();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    AppRouteTracker.instance.tagRoute(
+      ModalRoute.of(context),
+      AppRouteTracker.nearbyMosquesRoute,
+    );
   }
 
   @override
@@ -773,6 +783,7 @@ class _NearbyMosquesScreenState extends State<NearbyMosquesScreen> {
                       children: [
                         TileLayer(
                           urlTemplate: tileUrl,
+                          maxNativeZoom: 18,
                           userAgentPackageName: 'com.jimmy.religiousapp',
                           errorTileCallback: (_, __, ___) {},
                         ),

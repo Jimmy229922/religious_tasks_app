@@ -1,7 +1,7 @@
 name: religious_tasks_app
 description: A religious daily tasks tracking application.
 publish_to: 'none'
-version: 7.1.2+67
+version: 8.0.0+68
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -96,12 +96,41 @@ flutter:
     - assets/images/garden_icon_light.webp
     - assets/images/happiness_jar.webp
     - assets/images/happiness_jar_light.webp
+    - assets/images/onboarding/onboarding_1.webp
+    - assets/images/onboarding/onboarding_2.webp
+    - assets/images/onboarding/onboarding_3.webp
     - assets/images/garden/garden_bg_day.webp
     - assets/images/garden/garden_bg_night.webp
     - assets/images/garden/garden_bg_sunset.webp
     - assets/images/garden/garden_biome_celestial.webp
     - assets/images/garden/garden_biome_highland.webp
     - assets/images/garden/garden_biome_oasis.webp
+    - assets/images/garden/r20/bg_r20_coral_sunset.webp
+    - assets/images/garden/r20/bg_r20_moonlight_jade.webp
+    - assets/images/garden/r20/bg_r20_sapphire.webp
+    - assets/images/garden/r20/sprites/r20_arch.webp
+    - assets/images/garden/r20/sprites/r20_bridge.webp
+    - assets/images/garden/r20/sprites/r20_fanoos_amber_post.webp
+    - assets/images/garden/r20/sprites/r20_fanoos_crimson.webp
+    - assets/images/garden/r20/sprites/r20_fountain.webp
+    - assets/images/garden/r20/sprites/r20_lantern.webp
+    - assets/images/garden/r20/sprites/r20_moon_full.webp
+    - assets/images/garden/r20/sprites/r20_palace_grand.webp
+    - assets/images/garden/r20/sprites/r20_palace_imperial.webp
+    - assets/images/garden/r20/sprites/r20_palace_pavilion.webp
+    - assets/images/garden/r20/sprites/r20_palace_pearl.webp
+    - assets/images/garden/r20/sprites/r20_palm_1.webp
+    - assets/images/garden/r20/sprites/r20_palm_2.webp
+    - assets/images/garden/r20/sprites/r20_palm_3.webp
+    - assets/images/garden/r20/sprites/r20_rose_1.webp
+    - assets/images/garden/r20/sprites/r20_rose_2.webp
+    - assets/images/garden/r20/sprites/r20_rose_3.webp
+    - assets/images/garden/r20/sprites/r20_treasure_1.webp
+    - assets/images/garden/r20/sprites/r20_treasure_2.webp
+    - assets/images/garden/r20/sprites/r20_treasure_3.webp
+    - assets/images/garden/r20/sprites/r20_tree_1.webp
+    - assets/images/garden/r20/sprites/r20_tree_2.webp
+    - assets/images/garden/r20/sprites/r20_tree_3.webp
     - assets/images/garden/sprites/sprite_floral_arch.webp
     - assets/images/garden/sprites/sprite_golden_bridge.webp
     - assets/images/garden/sprites/sprite_lantern_pillar.webp

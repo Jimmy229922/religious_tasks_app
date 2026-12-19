@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../core/constants/app_constants.dart';
@@ -29,18 +28,21 @@ class _ReligiousAppState extends State<ReligiousApp>
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   bool _isShowingRemoteKickDialog = false;
   late final TextTheme _lightTextTheme =
-      GoogleFonts.cairoTextTheme(ThemeData.light().textTheme);
+      ThemeData.light().textTheme.apply(fontFamily: 'Cairo');
   late final TextTheme _darkTextTheme =
-      GoogleFonts.cairoTextTheme(ThemeData.dark().textTheme);
-  late final TextStyle _chipLabelStyle = GoogleFonts.cairo(
-    color: const Color(0xFF0F172A),
+      ThemeData.dark().textTheme.apply(fontFamily: 'Cairo');
+  static const TextStyle _chipLabelStyle = TextStyle(
+    fontFamily: 'Cairo',
+    color: Color(0xFF0F172A),
     fontWeight: FontWeight.w600,
   );
-  late final TextStyle _chipSecondaryLabelStyle = GoogleFonts.cairo(
+  static const TextStyle _chipSecondaryLabelStyle = TextStyle(
+    fontFamily: 'Cairo',
     color: Colors.white,
     fontWeight: FontWeight.bold,
   );
-  late final TextStyle _snackBarTextStyle = GoogleFonts.cairo(
+  static const TextStyle _snackBarTextStyle = TextStyle(
+    fontFamily: 'Cairo',
     color: Colors.white,
     fontWeight: FontWeight.w600,
   );
@@ -200,8 +202,8 @@ class _ReligiousAppState extends State<ReligiousApp>
           secondaryLabelStyle: _chipSecondaryLabelStyle,
           side: const BorderSide(color: Color(0xFFE2E8F0)),
         ),
-        snackBarTheme: SnackBarThemeData(
-          backgroundColor: const Color(0xFF0F172A),
+        snackBarTheme: const SnackBarThemeData(
+          backgroundColor: Color(0xFF0F172A),
           contentTextStyle: _snackBarTextStyle,
         ),
         appBarTheme: const AppBarTheme(

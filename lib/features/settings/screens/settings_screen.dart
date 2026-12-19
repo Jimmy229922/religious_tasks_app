@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:adhan/adhan.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' as intl;
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -23,6 +25,7 @@ import 'package:religious_tasks_app/features/community/services/referral_verific
 import 'package:religious_tasks_app/features/community/widgets/verification_referral_card.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/notifications/presentation/screens/notification_settings_screen.dart';
+import 'package:religious_tasks_app/features/onboarding/presentation/screens/welcome_intro_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/moazzen_audio_service.dart';
@@ -46,7 +49,8 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   Color get _emerald => context.primaryColor;
   Color get _emeraldDark => context.primaryDarkColor;
   static const Color _gold = Color(0xFFD4AF37);
@@ -80,6 +84,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _stopAdhanOnVolumeButton = false;
   bool _stopSalawatOnVolumeButton = false;
   bool _exactAlarmGranted = true;
+  bool _batteryUnrestrictedGranted = true;
+  bool _overlayGranted = true;
   bool _isPreviewPlaying = false;
   int _moazzenPreviewRequestSeq = 0;
 
@@ -110,11 +116,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     BackupService.linkedGoogleEmailNotifier.addListener(_onGlobalGoogleChanged);
     BackupService.backupRestoredTickNotifier
         .addListener(_onGlobalBackupRestored);
     _loadSettings();
     _startDhikrCountdownTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_refreshOptionalPermissionStatuses());
+    }
+  }
+
+  Future<void> _refreshOptionalPermissionStatuses() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final results = await Future.wait<bool>([
+        AppNotificationService().canScheduleExactAlarms(),
+        Permission.ignoreBatteryOptimizations.isGranted,
+        Permission.systemAlertWindow.isGranted,
+      ]);
+      if (!mounted) return;
+      if (results[0] != _exactAlarmGranted ||
+          results[1] != _batteryUnrestrictedGranted ||
+          results[2] != _overlayGranted) {
+        setState(() {
+          _exactAlarmGranted = results[0];
+          _batteryUnrestrictedGranted = results[1];
+          _overlayGranted = results[2];
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _requestOptionalPermission(Permission permission) async {
+    HapticFeedback.selectionClick();
+    try {
+      if (permission == Permission.ignoreBatteryOptimizations) {
+        final st = await permission.request();
+        if (!st.isGranted) {
+          await openAppSettings();
+        }
+      } else {
+        await permission.request();
+      }
+    } catch (_) {}
+    await _refreshOptionalPermissionStatuses();
   }
 
   void _onGlobalGoogleChanged() {
@@ -129,6 +179,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     BackupService.linkedGoogleEmailNotifier
         .removeListener(_onGlobalGoogleChanged);
     BackupService.backupRestoredTickNotifier
@@ -181,6 +232,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final autoSync = await BackupService.isAutoSyncEnabled();
     final exactAlarmGranted =
         await AppNotificationService().canScheduleExactAlarms();
+    final batteryGranted = Platform.isAndroid
+        ? await Permission.ignoreBatteryOptimizations.isGranted
+        : true;
+    final overlayGranted = Platform.isAndroid
+        ? await Permission.systemAlertWindow.isGranted
+        : true;
 
     if (!mounted) return;
 
@@ -205,6 +262,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _lastSyncTime = syncTime;
       _autoSyncEnabled = autoSync;
       _exactAlarmGranted = exactAlarmGranted;
+      _batteryUnrestrictedGranted = batteryGranted;
+      _overlayGranted = overlayGranted;
       _isLoading = false;
     });
     if (widget.highlightMoazzen) {
@@ -3424,6 +3483,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 height: 1,
                 color: isDark ? Colors.white10 : Colors.grey.shade200,
               ),
+              if (Platform.isAndroid) ...[
+                _buildOptionalPermissionTile(
+                  icon: Icons.alarm_on_rounded,
+                  title: 'المنبه الدقيق',
+                  subtitle: 'لضمان انطلاق الأذان في الثانية المحددة',
+                  granted: _exactAlarmGranted,
+                  isDark: isDark,
+                  onTap: () =>
+                      _requestOptionalPermission(Permission.scheduleExactAlarm),
+                ),
+                Divider(
+                  height: 1,
+                  color: isDark ? Colors.white10 : Colors.grey.shade200,
+                ),
+                _buildOptionalPermissionTile(
+                  icon: Icons.battery_saver_rounded,
+                  title: 'إلغاء قيود البطارية',
+                  subtitle: 'لمنع النظام من إيقاف الأذان والتذكيرات بالخلفية',
+                  granted: _batteryUnrestrictedGranted,
+                  isDark: isDark,
+                  onTap: () => _requestOptionalPermission(
+                    Permission.ignoreBatteryOptimizations,
+                  ),
+                ),
+                Divider(
+                  height: 1,
+                  color: isDark ? Colors.white10 : Colors.grey.shade200,
+                ),
+                _buildOptionalPermissionTile(
+                  icon: Icons.layers_rounded,
+                  title: 'الظهور فوق التطبيقات',
+                  subtitle: 'لإظهار الأيقونة العائمة للأذكار وشاشة الأذان',
+                  granted: _overlayGranted,
+                  isDark: isDark,
+                  onTap: () =>
+                      _requestOptionalPermission(Permission.systemAlertWindow),
+                ),
+                Divider(
+                  height: 1,
+                  color: isDark ? Colors.white10 : Colors.grey.shade200,
+                ),
+              ],
               ListTile(
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -3436,12 +3537,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: const Icon(Icons.verified_user_rounded,
                       color: Color(0xFFB45309)),
                 ),
-                title: Text(
-                  "مركز تشخيص الإشعارات والصلاحيات",
-                  style: GoogleFonts.cairo(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
+                title: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        "مركز تشخيص الإشعارات والصلاحيات",
+                        style: GoogleFonts.cairo(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    if (Platform.isAndroid &&
+                        (!_exactAlarmGranted ||
+                            !_batteryUnrestrictedGranted ||
+                            !_overlayGranted)) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              const Color(0xFFF59E0B).withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: const Color(0xFFF59E0B)
+                                .withValues(alpha: 0.65),
+                          ),
+                        ),
+                        child: Text(
+                          'مطلوب (${(!_exactAlarmGranted ? 1 : 0) + (!_batteryUnrestrictedGranted ? 1 : 0) + (!_overlayGranted ? 1 : 0)})',
+                          style: GoogleFonts.cairo(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.bold,
+                            color: const Color(0xFFF59E0B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 subtitle: Text(
                   "فحص أذونات النظام والبطارية واختبارات الإشعارات المفصلة",
@@ -3462,6 +3598,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildOptionalPermissionTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool granted,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    final badgeColor =
+        granted ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: Container(
+        padding: const EdgeInsets.all(9),
+        decoration: BoxDecoration(
+          color: badgeColor.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, size: 20, color: badgeColor),
+      ),
+      title: Text(
+        title,
+        style: GoogleFonts.cairo(fontSize: 13.5, fontWeight: FontWeight.bold),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: GoogleFonts.cairo(fontSize: 11),
+      ),
+      trailing: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+        decoration: BoxDecoration(
+          color: badgeColor.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: badgeColor.withValues(alpha: 0.65)),
+        ),
+        child: Text(
+          granted ? 'مفعّل ✓' : 'مطلوب',
+          style: GoogleFonts.cairo(
+            fontSize: 10.5,
+            fontWeight: FontWeight.bold,
+            color: badgeColor,
+          ),
+        ),
+      ),
+      onTap: granted ? null : onTap,
     );
   }
 
@@ -5686,9 +5870,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             final confirm = await showDialog<bool>(
                               context: context,
                               builder: (ctx) => AlertDialog(
-                                title: const Text("تأكيد إلغاء ربط الحساب"),
+                                title: const Text("تأكيد تسجيل الخروج"),
                                 content: Text(
-                                  "هل أنت متأكد من إلغاء ربط حساب Google ($_linkedGoogleEmail)؟\n\nتنبيه: لن تُحذف بياناتك المحلية، لكن ستتوقف المزامنة السحابية لهذا الحساب.",
+                                  "هل أنت متأكد من تسجيل الخروج من حساب ($_linkedGoogleEmail)؟\n\nسيتم نقلك لشاشة تسجيل الدخول لتتمكن من الدخول بحساب آخر. لن تُحذف بياناتك المحلية.",
                                 ),
                                 actions: [
                                   TextButton(
@@ -5700,7 +5884,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: Colors.red.shade600,
                                     ),
-                                    child: const Text("إلغاء الربط",
+                                    child: const Text("تسجيل الخروج",
                                         style: TextStyle(color: Colors.white)),
                                   ),
                                 ],
@@ -5708,26 +5892,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             );
 
                             if (confirm == true && mounted) {
+                              final themeProvider =
+                                  Provider.of<ThemeProvider>(
+                                context,
+                                listen: false,
+                              );
                               await BackupService.unlinkGoogleAccount();
                               ReferralVerificationService.instance
                                   .clearCachedProfile();
-                              await _loadSettings();
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content:
-                                          Text("تم إلغاء ربط الحساب بنجاح")),
-                                );
-                              }
+                              if (!mounted) return;
+                              Navigator.of(context).pushAndRemoveUntil(
+                                MaterialPageRoute(
+                                  builder: (_) => WelcomeIntroScreen(
+                                    themeProvider: themeProvider,
+                                    authOnly: true,
+                                  ),
+                                ),
+                                (route) => false,
+                              );
                             }
                           },
                           icon: Icon(
-                            Icons.no_accounts_rounded,
+                            Icons.logout_rounded,
                             size: 17,
                             color: Colors.red.shade400,
                           ),
                           label: Text(
-                            'إلغاء ربط الحساب',
+                            'تسجيل الخروج',
                             style: GoogleFonts.cairo(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,

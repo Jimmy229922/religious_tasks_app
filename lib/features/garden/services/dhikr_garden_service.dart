@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:adhan/adhan.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -92,6 +93,8 @@ class DhikrGardenService {
   Future<DhikrGardenProfile>? _inFlightSyncFuture;
   Future<DhikrGardenProfile>? _inFlightFetchFuture;
   Timer? _syncDebounce;
+  Timer? _persistDebounce;
+  bool _hasDeferredPersist = false;
   bool _initialized = false;
   StreamSubscription<AuthState>? _authSub;
 
@@ -130,6 +133,8 @@ class DhikrGardenService {
 
   Future<void> clearLocalGarden({bool resetLastAuthUid = false}) async {
     _syncDebounce?.cancel();
+    _persistDebounce?.cancel();
+    _hasDeferredPersist = false;
     for (final key in _pending.keys) {
       _pending[key] = 0;
     }
@@ -186,6 +191,7 @@ class DhikrGardenService {
   }
 
   void initLocal() {
+    DhikrGardenProfile.fridayWindowResolver = _computeFridayMaghribPair;
     bindAuthListener();
     if (_initialized || !StorageService.isInitialized) return;
     _initialized = true;
@@ -715,6 +721,45 @@ class DhikrGardenService {
     _scheduleSync();
   }
 
+  static (DateTime, DateTime) _computeFridayMaghribPair(DateTime now) {
+    final thursday = now.weekday == DateTime.thursday
+        ? DateTime(now.year, now.month, now.day)
+        : DateTime(now.year, now.month, now.day)
+            .subtract(const Duration(days: 1));
+    final friday = thursday.add(const Duration(days: 1));
+    final fallback = (
+      DateTime(thursday.year, thursday.month, thursday.day, 18),
+      DateTime(friday.year, friday.month, friday.day, 18),
+    );
+    if (!StorageService.isInitialized) return fallback;
+    try {
+      final prefs = StorageService.instance.prefs;
+      final lat = double.tryParse(prefs.getString('last_latitude') ?? '');
+      final lng = double.tryParse(prefs.getString('last_longitude') ?? '');
+      if (lat == null || lng == null) return fallback;
+      final savedMethod = prefs.getString('calculation_method');
+      final method = CalculationMethod.values.firstWhere(
+        (e) => e.name == savedMethod,
+        orElse: () => CalculationMethod.egyptian,
+      );
+      final params = method.getParameters();
+      final coords = Coordinates(lat, lng);
+      final thuTimes = PrayerTimes(
+        coords,
+        DateComponents.from(thursday),
+        params,
+      );
+      final friTimes = PrayerTimes(
+        coords,
+        DateComponents.from(friday),
+        params,
+      );
+      return (thuTimes.maghrib, friTimes.maghrib);
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   void recordSurahKahfCompleted() {
     initLocal();
     clearExpiredBanIfNeeded();
@@ -727,10 +772,11 @@ class DhikrGardenService {
 
     final todayKey = cur.effectiveTodayKey(_serverClockOffset);
     _pending['kahf'] = 1;
-    final base = cur.hasActiveKahfLight ? cur.kahfLightExpiresAt! : DateTime.now();
+    final fridayWindow =
+        DhikrGardenProfile.currentFridayKahfWindow(_effectiveNow);
     _commitProfile(
       cur.copyWith(
-        kahfLightExpiresAt: base.add(const Duration(days: 7)),
+        kahfLightExpiresAt: fridayWindow?.$2,
         kahfCompletionsCount: cur.kahfCompletionsCount + 1,
         lastKahfDate: todayKey,
         totalScore: cur.totalScore + 10,
@@ -779,6 +825,7 @@ class DhikrGardenService {
             weeklyPoints: cur.weeklyPoints + amount,
             lastWateredDate: DateTime.now(),
           ),
+          deferPersist: true,
         );
       case GardenDhikrType.tree:
         _pending['trees'] = (_pending['trees'] ?? 0) + amount;
@@ -789,6 +836,7 @@ class DhikrGardenService {
             weeklyPoints: cur.weeklyPoints + amount,
             lastWateredDate: DateTime.now(),
           ),
+          deferPersist: true,
         );
       case GardenDhikrType.salawat:
         _pending['salawat'] = (_pending['salawat'] ?? 0) + amount;
@@ -799,6 +847,7 @@ class DhikrGardenService {
             weeklyPoints: cur.weeklyPoints + amount,
             lastWateredDate: DateTime.now(),
           ),
+          deferPersist: true,
         );
       case GardenDhikrType.treasure:
         _pending['treasures'] = (_pending['treasures'] ?? 0) + amount;
@@ -809,6 +858,7 @@ class DhikrGardenService {
             weeklyPoints: cur.weeklyPoints + amount,
             lastWateredDate: DateTime.now(),
           ),
+          deferPersist: true,
         );
       case GardenDhikrType.ikhlas:
         _pending['ikhlas'] = (_pending['ikhlas'] ?? 0) + amount;
@@ -822,6 +872,7 @@ class DhikrGardenService {
             weeklyPoints: cur.weeklyPoints + (newPalacesBuilt * 15),
             lastWateredDate: DateTime.now(),
           ),
+          deferPersist: true,
         );
     }
 
@@ -848,7 +899,11 @@ class DhikrGardenService {
     } catch (_) {}
   }
 
-  void _commitProfile(DhikrGardenProfile profile, {bool persist = true}) {
+  void _commitProfile(
+    DhikrGardenProfile profile, {
+    bool persist = true,
+    bool deferPersist = false,
+  }) {
     bool baselinesChanged = false;
     final sortedKeys = _realmBaselines.keys.toList()..sort();
     for (final key in sortedKeys) {
@@ -868,6 +923,7 @@ class DhikrGardenService {
     var updated = profile.copyWith(
       realmBaselines: _copyBaselines(_realmBaselines),
     );
+    var orphanRemoved = false;
     int r = 1;
     while (r < DhikrGardenProfile.maxRealms && updated.isRealmComplete(r)) {
       final nextR = r + 1;
@@ -886,16 +942,41 @@ class DhikrGardenService {
       for (final k in orphanKeys) {
         _realmBaselines.remove(k);
       }
+      orphanRemoved = true;
+      baselinesChanged = true;
+    }
+
+    if (orphanRemoved) {
       updated = updated.copyWith(
         realmBaselines: _copyBaselines(_realmBaselines),
       );
-      baselinesChanged = true;
     }
 
     myGardenNotifier.value = updated;
     if (persist || baselinesChanged) {
-      _persistLocal();
+      if (deferPersist && !baselinesChanged) {
+        _schedulePersistLocal();
+      } else {
+        _persistDebounce?.cancel();
+        _hasDeferredPersist = false;
+        _persistLocal();
+      }
     }
+  }
+
+  void _schedulePersistLocal() {
+    _hasDeferredPersist = true;
+    _persistDebounce?.cancel();
+    _persistDebounce = Timer(const Duration(milliseconds: 1200), () {
+      flushLocalPersist();
+    });
+  }
+
+  void flushLocalPersist() {
+    _persistDebounce?.cancel();
+    if (!_hasDeferredPersist) return;
+    _hasDeferredPersist = false;
+    _persistLocal();
   }
 
   void _persistLocal() {
@@ -1096,9 +1177,8 @@ class DhikrGardenService {
       return serverProfile;
     }
 
-    final baseKahf = serverProfile.hasActiveKahfLight
-        ? serverProfile.kahfLightExpiresAt!
-        : DateTime.now();
+    final fridayWindow =
+        DhikrGardenProfile.currentFridayKahfWindow(_effectiveNow);
 
     return serverProfile.copyWith(
       palmsCount: serverProfile.palmsCount + pPalms,
@@ -1113,8 +1193,9 @@ class DhikrGardenService {
           serverProfile.morningEveningCompletions + addMorning + addEvening,
       nightLanternsCount: serverProfile.nightLanternsCount + addNight,
       kahfCompletionsCount: serverProfile.kahfCompletionsCount + addKahf,
-      kahfLightExpiresAt:
-          addKahf > 0 ? baseKahf.add(const Duration(days: 7)) : null,
+      kahfLightExpiresAt: (addKahf > 0 && fridayWindow != null)
+          ? fridayWindow.$2
+          : serverProfile.kahfLightExpiresAt,
       lastRawatibDate: addRawatib > 0 ? todayKey : serverProfile.lastRawatibDate,
       lastMorningDate: addMorning > 0 ? todayKey : serverProfile.lastMorningDate,
       lastEveningDate: addEvening > 0 ? todayKey : serverProfile.lastEveningDate,
@@ -1204,6 +1285,7 @@ class DhikrGardenService {
 
   Future<DhikrGardenProfile> syncWithCloud() async {
     initLocal();
+    flushLocalPersist();
     final inFlight = _inFlightSyncFuture;
     if (inFlight != null) {
       return inFlight;

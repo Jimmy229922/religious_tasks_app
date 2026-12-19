@@ -119,7 +119,12 @@ Future<bool> openAppInboxRouteTarget(
 
   if (destination != null) {
     unawaited(
-      rootNav.push(MaterialPageRoute(builder: (_) => destination)),
+      rootNav.push(
+        MaterialPageRoute(
+          settings: RouteSettings(name: '/$target'),
+          builder: (_) => destination,
+        ),
+      ),
     );
     return true;
   }
