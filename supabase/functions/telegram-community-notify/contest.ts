@@ -273,16 +273,17 @@ export async function buildContestOverviewPayload(): Promise<{
   inlineKeyboard: Array<Array<Record<string, string>>>;
 }> {
   const res = await supabaseRest(
-    'garden_contests?order=created_at.desc&limit=8&select=id,title,status,metric_type,starts_at,ends_at',
+    'garden_contests?order=created_at.desc&limit=15&select=id,title,status,metric_type,starts_at,ends_at',
   );
   const rows = res.ok ? ((await res.json()) as Array<Record<string, unknown>>) : [];
+  const hasCancelled = rows.some((r) => r.status === 'cancelled' || r.status === 'draft');
 
   const lines = [
     '🏆 <b>لوحة إدارة مسابقات بستان الذكر</b>',
     '',
     rows.length === 0
       ? 'لا توجد مسابقات حالياً — اختر قالباً جاهزاً أو أنشئ مسابقة مخصصة.'
-      : `إجمالي المسابقات الأخيرة: <b>${rows.length}</b>`,
+      : `إجمالي المسابقات المعروضة: <b>${rows.length}</b>`,
     '',
   ];
 
@@ -292,7 +293,10 @@ export async function buildContestOverviewPayload(): Promise<{
     const title = String(r.title ?? 'مسابقة');
     const st = STATUS_LABELS[String(r.status ?? '')] ?? String(r.status ?? '');
     lines.push(`• <b>${escapeHtml(title)}</b> — ${escapeHtml(st)}`);
-    keyboard.push([{ text: `📋 ${title.slice(0, 32)}`, callback_data: `cnt_view:${id}` }]);
+    keyboard.push([
+      { text: `📋 ${title.slice(0, 26)}`, callback_data: `cnt_view:${id}` },
+      { text: '🗑️', callback_data: `cnt_del:${shortHex(id)}` },
+    ]);
   }
 
   keyboard.push([
@@ -302,6 +306,11 @@ export async function buildContestOverviewPayload(): Promise<{
     { text: '✍️ إنشاء مسابقة مخصصة', callback_data: 'cnt_new:0' },
     { text: '👑 الألقاب الممنوحة', callback_data: 'cnt_awd:0' },
   ]);
+  if (hasCancelled) {
+    keyboard.push([
+      { text: '🧹 حذف كل المسابقات الملغاة/المسودات', callback_data: 'cnt_clr:0' },
+    ]);
+  }
   keyboard.push([
     { text: '🔄 تحديث القائمة', callback_data: 'cnt_list:0' },
   ]);
@@ -400,6 +409,11 @@ async function buildContestDetailPayload(contestId: string): Promise<{
       { text: '📣 بث دعوة المسابقة', callback_data: `cnt_bc:${contestId}` },
       { text: '🔔 تذكير للمستخدمين', callback_data: `cnt_rm:${contestId}` },
     ]);
+    if (status === 'active') {
+      keyboard.push([
+        { text: '⏰ تشغيل التذكير الذكي (آخر 24س/1س)', callback_data: `cnt_sr2:${shortHex(contestId)}` },
+      ]);
+    }
   }
   if (status === 'registration') {
     keyboard.push([
@@ -430,6 +444,10 @@ async function buildContestDetailPayload(contestId: string): Promise<{
     status !== 'rewarded' && status !== 'cancelled'
       ? { text: '❌ إلغاء المسابقة', callback_data: `cnt_cn:${contestId}` }
       : { text: '🔄 تحديث', callback_data: `cnt_view:${contestId}` },
+  ]);
+  keyboard.push([
+    { text: '🔄 تصفير نقاط الجميع', callback_data: `cnt_rst:${shortHex(contestId)}` },
+    { text: '🗑️ حذف المسابقة نهائياً', callback_data: `cnt_del:${shortHex(contestId)}` },
   ]);
   keyboard.push([{ text: '⬅️ رجوع لقائمة المسابقات', callback_data: 'cnt_list:0' }]);
 
@@ -495,6 +513,48 @@ export async function handleContestReply(params: {
   allowedChatId: string;
 }): Promise<Response> {
   const { text, replyText = '', botToken, allowedChatId } = params;
+
+  const scoreMatch = replyText.match(/#cnt_sc:([a-f0-9]{12,36}):([a-f0-9]{12,36})/i);
+  if (scoreMatch) {
+    const resolved = await resolveContestAndUser(scoreMatch[1], scoreMatch[2]);
+    if (!resolved) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ لم يتم العثور على المتسابق أو المسابقة.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const newScore = Number.parseInt(text.trim(), 10);
+    if (!Number.isFinite(newScore) || newScore < 0) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ أرسل رقماً صحيحاً موجباً (مثال: <code>50</code> أو <code>0</code>).',
+        parse_mode: 'HTML',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const res = await rpcCall('admin_set_contest_participant_score', {
+      p_contest_id: resolved.contestId,
+      p_user_id: resolved.userId,
+      p_net_score: newScore,
+    });
+    if (!res || res.ok !== true) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: `⚠️ تعذر تحديث النقاط: ${escapeHtml(String(res?.error ?? 'ERROR'))}`,
+        parse_mode: 'HTML',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const detail = await buildContestDetailPayload(resolved.contestId);
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: `✅ <b>تم تعديل نقاط المتسابق إلى +${newScore}!</b>\n\n${detail.text}`,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: detail.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }));
+  }
 
   const editMatch = replyText.match(/#(cnt_et|cnt_em|cnt_er|cnt_ed):([a-f0-9]{12,36})/i);
   if (editMatch) {
@@ -805,6 +865,17 @@ export async function handleContestCallback(params: {
     return new Response(JSON.stringify({ ok: true }));
   }
 
+  if (action === 'cnt_sr2') {
+    const res = await rpcCall('dispatch_garden_contest_reminders', {});
+    await answer(
+      res?.ok === true
+        ? `تم إرسال ${Number(res.sent_count ?? 0)} تذكير ذكي للمتسابقين ⏰`
+        : `تعذر الإرسال: ${String(res?.error ?? 'ERROR')}`,
+      true,
+    );
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
   if (action === 'cnt_bc' || action === 'cnt_rm') {
     const detail = await rpcCall('admin_get_garden_contest_detail', { p_contest_id: targetId });
     const c = (detail?.contest ?? {}) as Record<string, unknown>;
@@ -856,26 +927,190 @@ export async function handleContestCallback(params: {
     return new Response(JSON.stringify({ ok: true }));
   }
 
+  if (action === 'cnt_del') {
+    const contestId = await resolveContestByShort(targetId);
+    if (!contestId) {
+      await answer('المسابقة غير موجودة', true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const cRes = await supabaseRest(
+      `garden_contests?id=eq.${encodeURIComponent(contestId)}&select=title,status&limit=1`,
+    );
+    const cRows = cRes.ok ? ((await cRes.json()) as Array<Record<string, unknown>>) : [];
+    const title = String(cRows[0]?.title ?? 'المسابقة');
+    const s = shortHex(contestId);
+    await answer('تأكيد الحذف');
+    await renderEdit(
+      [
+        '⚠️ <b>تأكيد حذف المسابقة نهائياً</b>',
+        '',
+        `🏆 <b>${escapeHtml(title)}</b>`,
+        '',
+        'سيتم حذف المسابقة وجميع المتسابقين وسجل الفائزين المرتبط بها نهائياً ولا يمكن التراجع.',
+        'اختر نوع الحذف:',
+      ].join('\n'),
+      [
+        [{ text: '🗑️ تأكيد الحذف الكامل (مع الألقاب)', callback_data: `cnt_dc1:${s}` }],
+        [{ text: '🧹 حذف المسابقة وإبقاء الألقاب', callback_data: `cnt_dc2:${s}` }],
+        [{ text: '↩️ تراجع والرجوع', callback_data: `cnt_view:${contestId}` }],
+      ],
+    );
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
+  if (action === 'cnt_dc1' || action === 'cnt_dc2') {
+    const contestId = await resolveContestByShort(targetId);
+    if (!contestId) {
+      await answer('المسابقة غير موجودة أو حُذفت بالفعل', true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const deleteAwards = action === 'cnt_dc1';
+    const res = await rpcCall('admin_delete_garden_contest', {
+      p_contest_id: contestId,
+      p_delete_awards: deleteAwards,
+    });
+    if (!res || res.ok !== true) {
+      await answer(`تعذر الحذف: ${String(res?.error ?? 'ERROR')}`, true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    await answer('تم حذف المسابقة نهائياً 🗑️', true);
+    const panel = await buildContestOverviewPayload();
+    await renderEdit(
+      `✅ <b>تم حذف «${escapeHtml(String(res.deleted_title ?? ''))}»</b> (المتسابقون: ${Number(res.deleted_participants ?? 0)} | الألقاب: ${Number(res.deleted_awards ?? 0)})\n\n${panel.text}`,
+      panel.inlineKeyboard,
+    );
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
+  if (action === 'cnt_clr') {
+    await answer('تأكيد مسح الملغاة');
+    await renderEdit(
+      '🧹 <b>حذف كل المسابقات الملغاة والمسودات نهائياً؟</b>\nلن تتأثر أي مسابقة شغالة أو متوّجة.',
+      [
+        [{ text: '⚠️ نعم، امسح الملغاة والمسودات', callback_data: 'cnt_clc:0' }],
+        [{ text: '↩️ تراجع', callback_data: 'cnt_list:0' }],
+      ],
+    );
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
+  if (action === 'cnt_clc') {
+    const res = await rpcCall('admin_clear_cancelled_contests', {});
+    await answer(res?.ok === true ? `تم حذف ${Number(res.deleted_count ?? 0)} مسابقة 🧹` : 'فشل المسح', res?.ok !== true);
+    const panel = await buildContestOverviewPayload();
+    await renderEdit(panel.text, panel.inlineKeyboard);
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
+  if (action === 'cnt_rst') {
+    const contestId = await resolveContestByShort(targetId);
+    if (!contestId) {
+      await answer('المسابقة غير موجودة', true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    await answer('تأكيد تصفير النقاط');
+    await renderEdit(
+      '🔄 <b>تأكيد تصفير نقاط جميع المتسابقين؟</b>\nسيتم أخذ Snapshot جديد من القيمة الحالية لكل متسابق وتعود النقاط إلى 0.',
+      [
+        [{ text: '⚠️ نعم، صفّر نقاط الجميع', callback_data: `cnt_rsc:${shortHex(contestId)}` }],
+        [{ text: '↩️ تراجع', callback_data: `cnt_view:${contestId}` }],
+      ],
+    );
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
+  if (action === 'cnt_rsc') {
+    const contestId = await resolveContestByShort(targetId);
+    if (!contestId) {
+      await answer('المسابقة غير موجودة', true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const res = await rpcCall('admin_reset_contest_scores', { p_contest_id: contestId });
+    await answer(res?.ok === true ? `تم تصفير ${Number(res.reset_count ?? 0)} متسابق 🔄` : 'فشل التصفير', res?.ok !== true);
+    const detail = await buildContestDetailPayload(contestId);
+    await renderEdit(detail.text, detail.inlineKeyboard);
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
   if (action === 'cnt_ps') {
-    const detail = await rpcCall('admin_get_garden_contest_detail', { p_contest_id: targetId });
-    const participants = Array.isArray(detail?.participants)
-      ? (detail.participants as Array<Record<string, unknown>>)
+    const [rawContest, rawPage] = targetId.split(':');
+    const contestId = await resolveContestByShort(rawContest ?? targetId);
+    if (!contestId) {
+      await answer('المسابقة غير موجودة', true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const page = Math.max(0, Number.parseInt(rawPage ?? '0', 10) || 0);
+    const pageSize = 8;
+    const pRes = await supabaseRest(
+      `garden_contest_participants?contest_id=eq.${encodeURIComponent(contestId)}&order=net_score.desc,joined_at.asc&select=user_id,display_name,status,net_score`,
+    );
+    const participants = pRes.ok
+      ? ((await pRes.json()) as Array<Record<string, unknown>>)
       : [];
+    const totalPages = Math.max(1, Math.ceil(participants.length / pageSize));
+    const safePage = Math.min(page, totalPages - 1);
+    const slice = participants.slice(safePage * pageSize, (safePage + 1) * pageSize);
+    const cShort = shortHex(contestId);
     const keyboard: Array<Array<Record<string, string>>> = [];
-    for (const p of participants.slice(0, 12)) {
+    for (const p of slice) {
       const uid = String(p.user_id ?? '');
+      const uShort = shortHex(uid);
       const isDisq = p.status === 'disqualified';
       keyboard.push([
         {
-          text: `${isDisq ? '✅ إعادة' : '🚫 استبعاد'} ${String(p.display_name ?? '').slice(0, 16)} (+${Number(p.net_score ?? 0)})`,
-          callback_data: `${isDisq ? 'cnt_ap' : 'cnt_dq'}:${shortHex(targetId)}:${shortHex(uid)}`,
+          text: `${isDisq ? '✅' : '🚫'} ${String(p.display_name ?? '').slice(0, 14)} (+${Number(p.net_score ?? 0)})`,
+          callback_data: `${isDisq ? 'cnt_ap' : 'cnt_dq'}:${cShort}:${uShort}`,
         },
+        { text: '✏️', callback_data: `cnt_sc:${cShort}:${uShort}` },
+        { text: '🗑️', callback_data: `cnt_dp:${cShort}:${uShort}` },
         { text: '✉️', callback_data: `dm_user:${uid}` },
       ]);
     }
-    keyboard.push([{ text: '⬅️ رجوع للمسابقة', callback_data: `cnt_view:${targetId}` }]);
+    const nav: Array<Record<string, string>> = [];
+    if (safePage > 0) nav.push({ text: '⬅️ السابق', callback_data: `cnt_ps:${cShort}:${safePage - 1}` });
+    if (safePage < totalPages - 1) nav.push({ text: 'التالي ➡️', callback_data: `cnt_ps:${cShort}:${safePage + 1}` });
+    if (nav.length > 0) keyboard.push(nav);
+    keyboard.push([{ text: '🔄 تصفير نقاط الجميع', callback_data: `cnt_rst:${cShort}` }]);
+    keyboard.push([{ text: '⬅️ رجوع للمسابقة', callback_data: `cnt_view:${contestId}` }]);
     await answer('تم فتح المتسابقين');
-    await renderEdit('👥 <b>إدارة المتسابقين</b> (استبعاد أو إعادة أو مراسلة خاصة):', keyboard);
+    await renderEdit(
+      `👥 <b>إدارة المتسابقين (${participants.length}) — صفحة ${safePage + 1}/${totalPages}</b>\n🚫 استبعاد | ✅ إعادة | ✏️ تعديل نقاط | 🗑️ حذف نهائي | ✉️ رسالة`,
+      keyboard,
+    );
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
+  if (action === 'cnt_dp') {
+    const [cShort, uShort] = targetId.split(':');
+    const resolved = await resolveContestAndUser(cShort ?? '', uShort ?? '');
+    if (!resolved) {
+      await answer('تعذر العثور على المتسابق', true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const res = await rpcCall('admin_delete_contest_participant', {
+      p_contest_id: resolved.contestId,
+      p_user_id: resolved.userId,
+    });
+    await answer(res?.ok === true ? 'تم حذف المتسابق نهائياً 🗑️' : 'فشل الحذف', res?.ok !== true);
+    const detail = await buildContestDetailPayload(resolved.contestId);
+    await renderEdit(detail.text, detail.inlineKeyboard);
+    return new Response(JSON.stringify({ ok: true }));
+  }
+
+  if (action === 'cnt_sc') {
+    const [cShort, uShort] = targetId.split(':');
+    const resolved = await resolveContestAndUser(cShort ?? '', uShort ?? '');
+    if (!resolved) {
+      await answer('تعذر العثور على المتسابق', true);
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    await answer('أرسل النقاط الجديدة');
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: `✏️ <b>تعديل نقاط المتسابق</b> #cnt_sc:${shortHex(resolved.contestId)}:${shortHex(resolved.userId)}\nرد على هذه الرسالة برقم النقاط الصحيح الجديد (مثال: <code>50</code> أو <code>0</code>):`,
+      parse_mode: 'HTML',
+      reply_markup: { force_reply: true },
+    });
     return new Response(JSON.stringify({ ok: true }));
   }
 
@@ -971,7 +1206,7 @@ export async function handleContestCallback(params: {
         route: 'garden_contest',
       });
     }
-    await answer(`تم تتويج ${winners.length} فائزين وتوزيع الجوائز 🏆`, true);
+    await answer(`تم تتويج ${winners.length} فائزين وإصدار ${Number(res.certificates_count ?? 0)} شهادة مشاركة 🏆`, true);
     const detail = await buildContestDetailPayload(targetId);
     await renderEdit(detail.text, detail.inlineKeyboard);
     return new Response(JSON.stringify({ ok: true }));

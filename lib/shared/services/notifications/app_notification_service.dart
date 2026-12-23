@@ -1455,32 +1455,43 @@ class AppNotificationService {
     DateTimeComponents? matchDateTimeComponents,
     NotificationDetails? invalidSoundFallback,
   }) async {
-    try {
-      await _plugin.zonedSchedule(id, title, body, scheduledDate, details,
-          androidScheduleMode: androidScheduleMode,
-          matchDateTimeComponents: matchDateTimeComponents);
-    } catch (e) {
-      if (_isInvalidSoundError(e)) {
-        final fallbackDetails = invalidSoundFallback ??
-            (body == null
-                ? _buildDhikrNotificationDetails(useCustomSound: false)
-                : _buildDhikrNotificationDetails(
-                    phrase: body,
-                    useCustomSound: false,
-                  ));
+    var activeDetails = details;
+    var activeMode = androidScheduleMode;
+    var appliedSoundFallback = false;
+    var appliedModeFallback = false;
+
+    while (true) {
+      try {
         await _plugin.zonedSchedule(
-            id, title, body, scheduledDate, fallbackDetails,
-            androidScheduleMode: androidScheduleMode,
-            matchDateTimeComponents: matchDateTimeComponents);
+          id,
+          title,
+          body,
+          scheduledDate,
+          activeDetails,
+          androidScheduleMode: activeMode,
+          matchDateTimeComponents: matchDateTimeComponents,
+        );
         return;
+      } catch (e) {
+        if (_isInvalidSoundError(e) && !appliedSoundFallback) {
+          appliedSoundFallback = true;
+          activeDetails = invalidSoundFallback ??
+              (body == null
+                  ? _buildDhikrNotificationDetails(useCustomSound: false)
+                  : _buildDhikrNotificationDetails(
+                      phrase: body,
+                      useCustomSound: false,
+                    ));
+          continue;
+        }
+        if (activeMode == AndroidScheduleMode.exactAllowWhileIdle &&
+            !appliedModeFallback) {
+          appliedModeFallback = true;
+          activeMode = AndroidScheduleMode.inexactAllowWhileIdle;
+          continue;
+        }
+        rethrow;
       }
-      if (androidScheduleMode == AndroidScheduleMode.exactAllowWhileIdle) {
-        await _plugin.zonedSchedule(id, title, body, scheduledDate, details,
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            matchDateTimeComponents: matchDateTimeComponents);
-        return;
-      }
-      rethrow;
     }
   }
 

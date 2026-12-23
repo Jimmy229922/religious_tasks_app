@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:religious_tasks_app/core/services/app_navigation_config_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/calendar_explorer_dialog.dart';
 import 'package:religious_tasks_app/features/athkar/screens/custom_athkar_manager_screen.dart';
@@ -20,6 +21,7 @@ import 'package:religious_tasks_app/features/names_of_allah/screens/names_of_all
 import 'package:religious_tasks_app/features/qibla/screens/qibla_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/khatmah_screen.dart';
 import 'package:religious_tasks_app/features/quran/screens/quran_index_screen.dart';
+import 'package:religious_tasks_app/features/quranic_duas/screens/quranic_duas_screen.dart';
 import 'package:religious_tasks_app/features/radio/screens/radio_screen.dart';
 import 'package:religious_tasks_app/features/ruqyah/screens/ruqyah_screen.dart';
 import 'package:religious_tasks_app/features/settings/screens/settings_screen.dart';
@@ -83,7 +85,10 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
   int _selectedCategoryIndex = -1;
   final TextEditingController _searchController = TextEditingController();
 
-  List<FeatureCategory> _getCategories(BuildContext context) {
+  List<FeatureCategory> _getCategories(
+    BuildContext context, {
+    required bool showVideos,
+  }) {
     final coords = widget.vm.prayerTimes?.coordinates ??
         Coordinates(21.4225, 39.8262);
 
@@ -171,6 +176,17 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
         name: "الأذكار والأدعية 📿",
         icon: Icons.favorite_rounded,
         features: [
+          AppFeatureItem(
+            title: "أدعية من القرآن الكريم",
+            description: "مختارات موثّقة من أدعية القرآن الكريم بتقليب سهل ومفضلة ومشاركة",
+            icon: Icons.auto_stories_rounded,
+            color: const Color(0xFF047857),
+            badge: "جديد",
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const QuranicDuasScreen()),
+            ),
+          ),
           AppFeatureItem(
             title: "حصن المسلم",
             description: "أذكار الخروج والدخول، لبس الثوب، المرآة، المسجد، الطعام والشفاء",
@@ -278,19 +294,20 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
         name: "الأدوات والخدمات التفاعلية 🧭",
         icon: Icons.explore_rounded,
         features: [
-          AppFeatureItem(
-            title: "مرئيات دعوية",
-            description: "مقاطع وخواطر دعوية مختارة بروابطها الرسمية ومشاهدة مباشرة",
-            icon: Icons.ondemand_video_rounded,
-            color: const Color(0xFFD97706),
-            badge: "جديد",
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => const IslamicVideosScreen(),
+          if (showVideos)
+            AppFeatureItem(
+              title: "مرئيات دعوية",
+              description: "مقاطع وخواطر دعوية مختارة بروابطها الرسمية ومشاهدة مباشرة",
+              icon: Icons.ondemand_video_rounded,
+              color: const Color(0xFFD97706),
+              badge: "جديد",
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const IslamicVideosScreen(),
+                ),
               ),
             ),
-          ),
           AppFeatureItem(
             title: "المساجد القريبة",
             description: "خريطة تفاعلية لاكتشاف أقرب المساجد من موقعك والاتجاهات إليها",
@@ -369,10 +386,16 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final categories = _getCategories(context);
-    final totalServices =
-        categories.fold<int>(0, (sum, cat) => sum + cat.features.length);
+    return ValueListenableBuilder<AppNavigationConfig>(
+      valueListenable: AppNavigationConfigService.instance.configNotifier,
+      builder: (context, navConfig, _) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final categories = _getCategories(
+          context,
+          showVideos: navConfig.showVideos,
+        );
+        final totalServices =
+            categories.fold<int>(0, (sum, cat) => sum + cat.features.length);
 
     final scopedCategories = _selectedCategoryIndex >= 0 &&
             _selectedCategoryIndex < categories.length
@@ -479,7 +502,7 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
                   return SliverGrid.builder(
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: columns,
-                      childAspectRatio: columns == 2 ? 1.05 : 0.92,
+                      childAspectRatio: columns == 2 ? 0.98 : 0.82,
                       crossAxisSpacing: 9,
                       mainAxisSpacing: 9,
                     ),
@@ -524,6 +547,8 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
           child: SafeArea(child: content),
         ),
       ),
+    );
+      },
     );
   }
 
@@ -962,10 +987,11 @@ class _AllFeaturesScreenState extends State<AllFeaturesScreen> {
             const SizedBox(height: 4),
             Text(
               feature.title,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: GoogleFonts.cairo(
-                fontSize: 11.5,
+                fontSize: 11.0,
+                height: 1.18,
                 fontWeight: FontWeight.bold,
                 color: isDark ? Colors.white : const Color(0xFF0F172A),
               ),

@@ -63,13 +63,18 @@ class CommunityService {
   Stream<AuthState> get authStateChanges =>
       _client?.auth.onAuthStateChange ?? const Stream<AuthState>.empty();
 
-  Future<List<CommunityPost>> fetchApprovedFeed() async {
+  Future<List<CommunityPost>> fetchApprovedFeed({
+    int limit = 12,
+    int offset = 0,
+  }) async {
     final client = _client;
     if (client == null) return const [];
 
     final uid = client.auth.currentUser?.id;
     _syncLikedUserScope(uid);
     final nowIso = DateTime.now().toUtc().toIso8601String();
+    final safeLimit = limit.clamp(1, 50);
+    final safeOffset = offset < 0 ? 0 : offset;
 
     final rows = await client
         .from('community_posts')
@@ -81,7 +86,7 @@ class CommunityService {
         .order('is_pinned', ascending: false)
         .order('pinned_at', ascending: false)
         .order('approved_at', ascending: false)
-        .limit(100)
+        .range(safeOffset, safeOffset + safeLimit - 1)
         .timeout(const Duration(seconds: 12));
 
     final posts = await _buildHydratedPosts(

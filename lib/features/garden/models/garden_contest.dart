@@ -66,6 +66,38 @@ class LegendaryAward {
   }
 }
 
+class ContestCertificate {
+  final String id;
+  final String contestId;
+  final String contestTitle;
+  final int netScore;
+  final int rank;
+  final String badgeTitleAr;
+  final DateTime? awardedAt;
+
+  const ContestCertificate({
+    required this.id,
+    required this.contestId,
+    required this.contestTitle,
+    required this.netScore,
+    required this.rank,
+    required this.badgeTitleAr,
+    this.awardedAt,
+  });
+
+  factory ContestCertificate.fromMap(Map<String, dynamic> map) {
+    return ContestCertificate(
+      id: map['id']?.toString() ?? '',
+      contestId: map['contest_id']?.toString() ?? '',
+      contestTitle: map['contest_title']?.toString() ?? '',
+      netScore: (map['net_score'] as num?)?.toInt() ?? 0,
+      rank: (map['rank'] as num?)?.toInt() ?? 0,
+      badgeTitleAr: map['badge_title_ar']?.toString() ?? 'مشارك متميز',
+      awardedAt: DateTime.tryParse(map['awarded_at']?.toString() ?? ''),
+    );
+  }
+}
+
 class GardenContest {
   final String id;
   final String title;

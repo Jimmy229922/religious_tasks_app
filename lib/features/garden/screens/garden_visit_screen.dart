@@ -134,9 +134,13 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
               borderRadius: const BorderRadius.vertical(
                 top: Radius.circular(24),
               ),
-              border: Border(
-                top: BorderSide(color: _gold.withValues(alpha: 0.5), width: 1.4),
-              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _gold.withValues(alpha: 0.5),
+                  offset: const Offset(0, -1.4),
+                  blurRadius: 0,
+                ),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -237,141 +241,351 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
     }
   }
 
+  String _initialFor(String name) {
+    final clean = name.trim();
+    if (clean.isEmpty) return 'ذ';
+    return clean.characters.first;
+  }
+
   Widget _buildVipChampionBanner(LegendaryAward topAward, bool isDark) {
     final isOwnGarden =
         GardenContestService.instance.currentUserId == widget.ownerUserId;
+    final metal = topAward.primaryColor;
+    final shine = topAward.secondaryColor;
+    final deepBg = switch (topAward.frameStyle) {
+      'diamond' => const [Color(0xFF061B2B), Color(0xFF0A2E47), Color(0xFF051520)],
+      'bronze' => const [Color(0xFF1F0E05), Color(0xFF3A1A08), Color(0xFF190B04)],
+      _ => const [Color(0xFF171206), Color(0xFF2B2009), Color(0xFF110D04)],
+    };
+
     return RepaintBoundary(
       child: Container(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(2.2),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(22),
           gradient: LinearGradient(
             begin: Alignment.topRight,
             end: Alignment.bottomLeft,
-            colors: topAward.gradientColors,
-          ),
-          border: Border.all(
-            color: topAward.secondaryColor.withValues(alpha: 0.8),
-            width: 1.4,
+            colors: [shine, metal, shine.withValues(alpha: 0.72), metal],
           ),
           boxShadow: [
             BoxShadow(
-              color: topAward.primaryColor.withValues(alpha: 0.30),
-              blurRadius: 16,
-              offset: const Offset(0, 5),
+              color: metal.withValues(alpha: isDark ? 0.36 : 0.24),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
             ),
           ],
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        child: CustomPaint(
+          foregroundPainter: _VipCornerOrnamentsPainter(
+            color: shine.withValues(alpha: 0.85),
+            cornerRadius: 20,
+            ornamentSize: 16,
+          ),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: deepBg,
+              ),
+              border: Border.all(
+                color: metal.withValues(alpha: 0.45),
+                width: 0.9,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  topAward.rankMedal,
-                  style: const TextStyle(fontSize: 28),
+                Row(
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            shine.withValues(alpha: 0.38),
+                            metal.withValues(alpha: 0.14),
+                          ],
+                        ),
+                        border: Border.all(color: shine, width: 1.6),
+                        boxShadow: [
+                          BoxShadow(
+                            color: metal.withValues(alpha: 0.42),
+                            blurRadius: 12,
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        topAward.rankMedal,
+                        style: const TextStyle(fontSize: 27),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: metal.withValues(alpha: 0.24),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: shine.withValues(alpha: 0.65),
+                                    width: 0.8,
+                                  ),
+                                ),
+                                child: Text(
+                                  '👑 ${topAward.rankLabelAr} • VIP',
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: shine,
+                                  ),
+                                ),
+                              ),
+                              if (topAward.badgeDaysAwarded > 0) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${QuranTextFormatter.toArabicDigits(topAward.badgeDaysAwarded.toString())} يوم توثيق',
+                                  style: GoogleFonts.cairo(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white70,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '«${topAward.titleAr}»',
+                            style: GoogleFonts.arefRuqaa(
+                              fontSize: 21,
+                              fontWeight: FontWeight.bold,
+                              color: shine,
+                              height: 1.15,
+                            ),
+                          ),
+                          if (topAward.contestTitle.trim().isNotEmpty)
+                            Text(
+                              topAward.contestTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.cairo(
+                                fontSize: 10.5,
+                                color: Colors.white70,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'بطل مسابقات بستان الذكر 👑',
-                        style: GoogleFonts.cairo(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white70,
-                        ),
+                if (_awards.length > 1) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    height: 1,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.transparent,
+                          metal.withValues(alpha: 0.55),
+                          Colors.transparent,
+                        ],
                       ),
-                      Text(
-                        '«${topAward.titleAr}»',
-                        style: GoogleFonts.cairo(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _awards.map((award) {
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: isOwnGarden
+                            ? () async {
+                                final ok = await GardenContestService.instance
+                                    .setFeaturedAward(award.id);
+                                if (ok && mounted) {
+                                  setState(() {
+                                    _awards = _awards
+                                        .map((a) => LegendaryAward(
+                                              id: a.id,
+                                              titleAr: a.titleAr,
+                                              rank: a.rank,
+                                              frameStyle: a.frameStyle,
+                                              contestTitle: a.contestTitle,
+                                              badgeDaysAwarded:
+                                                  a.badgeDaysAwarded,
+                                              isFeatured: a.id == award.id,
+                                              awardedAt: a.awardedAt,
+                                            ))
+                                        .toList(growable: false)
+                                      ..sort((a, b) =>
+                                          (b.isFeatured ? 1 : 0) -
+                                          (a.isFeatured ? 1 : 0));
+                                  });
+                                }
+                              }
+                            : null,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: award.isFeatured
+                                ? award.primaryColor.withValues(alpha: 0.28)
+                                : Colors.black.withValues(alpha: 0.28),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: award.isFeatured
+                                  ? award.secondaryColor
+                                  : Colors.white24,
+                            ),
+                          ),
+                          child: Text(
+                            '${award.rankMedal} ${award.titleAr}',
+                            style: GoogleFonts.cairo(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: award.isFeatured
+                                  ? award.secondaryColor
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  if (isOwnGarden)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'اضغط على أي لقب لإظهاره كاللقب البارز بجانب اسمك في خواطر الخير.',
+                        style: GoogleFonts.cairo(
+                          fontSize: 9.5,
+                          color: Colors.white60,
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVipFramedGarden({
+    required Widget child,
+    required LegendaryAward? topAward,
+    required bool isDark,
+  }) {
+    if (topAward == null) return child;
+    final metal = topAward.primaryColor;
+    final shine = topAward.secondaryColor;
+    final frameBg = switch (topAward.frameStyle) {
+      'diamond' => const Color(0xFF061A29),
+      'bronze' => const Color(0xFF1E0D05),
+      _ => const Color(0xFF161105),
+    };
+
+    return RepaintBoundary(
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.topCenter,
+        children: [
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: [
+                  shine,
+                  metal,
+                  shine.withValues(alpha: 0.65),
+                  metal,
+                  shine,
+                ],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: metal.withValues(alpha: isDark ? 0.42 : 0.28),
+                  blurRadius: 20,
+                  spreadRadius: 1,
+                  offset: const Offset(0, 6),
                 ),
               ],
             ),
-            if (_awards.length > 1) ...[
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: _awards.map((award) {
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: isOwnGarden
-                        ? () async {
-                            final ok = await GardenContestService.instance
-                                .setFeaturedAward(award.id);
-                            if (ok && mounted) {
-                              setState(() {
-                                _awards = _awards
-                                    .map((a) => LegendaryAward(
-                                          id: a.id,
-                                          titleAr: a.titleAr,
-                                          rank: a.rank,
-                                          frameStyle: a.frameStyle,
-                                          contestTitle: a.contestTitle,
-                                          badgeDaysAwarded: a.badgeDaysAwarded,
-                                          isFeatured: a.id == award.id,
-                                          awardedAt: a.awardedAt,
-                                        ))
-                                    .toList(growable: false)
-                                  ..sort((a, b) =>
-                                      (b.isFeatured ? 1 : 0) -
-                                      (a.isFeatured ? 1 : 0));
-                              });
-                            }
-                          }
-                        : null,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: award.isFeatured
-                            ? Colors.white.withValues(alpha: 0.28)
-                            : Colors.black.withValues(alpha: 0.22),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: award.isFeatured
-                              ? Colors.white
-                              : Colors.white30,
-                        ),
-                      ),
-                      child: Text(
-                        '${award.rankMedal} ${award.titleAr}',
-                        style: GoogleFonts.cairo(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
+            child: CustomPaint(
+              foregroundPainter: _VipCornerOrnamentsPainter(
+                color: shine,
+                cornerRadius: 21,
+                ornamentSize: 22,
               ),
-              if (isOwnGarden)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    'اضغط على أي لقب لإظهاره كاللقب البارز بجانب اسمك في خواطر الخير.',
-                    style: GoogleFonts.cairo(
-                      fontSize: 9.5,
-                      color: Colors.white70,
-                    ),
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: frameBg,
+                  borderRadius: BorderRadius.circular(21),
+                  border: Border.all(
+                    color: metal.withValues(alpha: 0.55),
+                    width: 1.0,
                   ),
                 ),
-            ],
-          ],
-        ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(17),
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3.5),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  frameBg,
+                  metal.withValues(alpha: 0.90),
+                  frameBg,
+                ],
+              ),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: shine, width: 1.2),
+              boxShadow: [
+                BoxShadow(
+                  color: metal.withValues(alpha: 0.45),
+                  blurRadius: 10,
+                ),
+              ],
+            ),
+            child: Text(
+              '👑 ${topAward.rankLabelAr} • بستان البطل',
+              style: GoogleFonts.cairo(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -397,14 +611,20 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
             style: GoogleFonts.arefRuqaa(
               fontSize: 22,
               fontWeight: FontWeight.bold,
-              color: Colors.white,
+              color: topAward != null ? topAward.secondaryColor : Colors.white,
             ),
           ),
           flexibleSpace: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
                 colors: topAward != null
-                    ? topAward.gradientColors
+                    ? switch (topAward.frameStyle) {
+                        'diamond' => const [Color(0xFF041422), Color(0xFF0A314D)],
+                        'bronze' => const [Color(0xFF1A0C04), Color(0xFF3F1D0A)],
+                        _ => const [Color(0xFF120E04), Color(0xFF2E2209)],
+                      }
                     : (isDark
                         ? const [Color(0xFF061512), Color(0xFF0A2E26)]
                         : [context.primaryDarkColor, accent]),
@@ -412,7 +632,51 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
             ),
           ),
         ),
-        body: _isLoading
+        body: Container(
+          decoration: topAward == null
+              ? null
+              : BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: isDark
+                        ? switch (topAward.frameStyle) {
+                            'diamond' => const [
+                                Color(0xFF061B2B),
+                                Color(0xFF040F17),
+                                Color(0xFF040A10),
+                              ],
+                            'bronze' => const [
+                                Color(0xFF211007),
+                                Color(0xFF120A05),
+                                Color(0xFF0A0604),
+                              ],
+                            _ => const [
+                                Color(0xFF1C1607),
+                                Color(0xFF0D1411),
+                                Color(0xFF070C0A),
+                              ],
+                          }
+                        : switch (topAward.frameStyle) {
+                            'diamond' => const [
+                                Color(0xFFE0F2FE),
+                                Color(0xFFF0F9FF),
+                                Color(0xFFF8FAFC),
+                              ],
+                            'bronze' => const [
+                                Color(0xFFFFEDD5),
+                                Color(0xFFFFF7ED),
+                                Color(0xFFFAF8F5),
+                              ],
+                            _ => const [
+                                Color(0xFFFEF3C7),
+                                Color(0xFFFFFBEB),
+                                Color(0xFFF9FBF9),
+                              ],
+                          },
+                  ),
+                ),
+          child: _isLoading
             ? const Center(child: CircularProgressIndicator())
             : (_error != null || garden == null)
                 ? Center(
@@ -448,6 +712,37 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                       ],
                       Row(
                         children: [
+                          if (topAward != null) ...[
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: RadialGradient(
+                                  colors: [
+                                    topAward.secondaryColor.withValues(alpha: 0.35),
+                                    topAward.primaryColor.withValues(alpha: 0.16),
+                                  ],
+                                ),
+                                border: Border.all(
+                                  color: topAward.primaryColor,
+                                  width: 2.0,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                _initialFor(garden.displayName),
+                                style: GoogleFonts.cairo(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w900,
+                                  color: isDark
+                                      ? topAward.secondaryColor
+                                      : topAward.primaryColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
                           Expanded(
                             child: Row(
                               children: [
@@ -457,6 +752,9 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                                     style: GoogleFonts.cairo(
                                       fontSize: 16,
                                       fontWeight: FontWeight.bold,
+                                      color: topAward != null && isDark
+                                          ? topAward.secondaryColor
+                                          : null,
                                     ),
                                   ),
                                 ),
@@ -476,15 +774,26 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                               vertical: 4,
                             ),
                             decoration: BoxDecoration(
-                              color: _gold.withValues(alpha: 0.16),
+                              color: (topAward?.primaryColor ?? _gold)
+                                  .withValues(alpha: 0.16),
                               borderRadius: BorderRadius.circular(12),
+                              border: topAward != null
+                                  ? Border.all(
+                                      color: topAward.primaryColor
+                                          .withValues(alpha: 0.55),
+                                    )
+                                  : null,
                             ),
                             child: Text(
                               garden.realmRankTitle,
                               style: GoogleFonts.cairo(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.bold,
-                                color: isDark ? _goldLight : accent,
+                                color: topAward != null
+                                    ? (isDark
+                                        ? topAward.secondaryColor
+                                        : topAward.primaryColor)
+                                    : (isDark ? _goldLight : accent),
                               ),
                             ),
                           ),
@@ -563,7 +872,7 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                                 ),
                               ),
                             ),
-                          if (garden.recentBlessings.isNotEmpty)
+                          if (garden.blessingsCount >= _selectedRealm)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 7,
@@ -579,7 +888,7 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                                 ),
                               ),
                               child: Text(
-                                '💧 غيث ${QuranTextFormatter.toArabicDigits(garden.recentBlessings.length.toString())}',
+                                '💧 غيث ${QuranTextFormatter.toArabicDigits((garden.blessingsCount - _selectedRealm + 1).toString())}',
                                 style: GoogleFonts.cairo(
                                   fontSize: 10,
                                   fontWeight: FontWeight.bold,
@@ -592,39 +901,43 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                         ],
                       ),
                       const SizedBox(height: 6),
-                      SizedBox(
-                        height: 230,
-                        child: PageView.builder(
-                          controller: _realmPageController,
-                          allowImplicitScrolling: true,
-                          itemCount: garden.unlockedRealmsCount,
-                          physics: garden.unlockedRealmsCount > 1
-                              ? const BouncingScrollPhysics()
-                              : const NeverScrollableScrollPhysics(),
-                          onPageChanged: (pageIndex) {
-                            final nextRealm = pageIndex + 1;
-                            if (_selectedRealm != nextRealm) {
-                              HapticFeedback.selectionClick();
-                              setState(() => _selectedRealm = nextRealm);
-                              unawaited(
-                                GardenThemePackService.instance
-                                    .ensureRealmDownloaded(nextRealm),
+                      _buildVipFramedGarden(
+                        topAward: topAward,
+                        isDark: isDark,
+                        child: SizedBox(
+                          height: 230,
+                          child: PageView.builder(
+                            controller: _realmPageController,
+                            allowImplicitScrolling: true,
+                            itemCount: garden.unlockedRealmsCount,
+                            physics: garden.unlockedRealmsCount > 1
+                                ? const BouncingScrollPhysics()
+                                : const NeverScrollableScrollPhysics(),
+                            onPageChanged: (pageIndex) {
+                              final nextRealm = pageIndex + 1;
+                              if (_selectedRealm != nextRealm) {
+                                HapticFeedback.selectionClick();
+                                setState(() => _selectedRealm = nextRealm);
+                                unawaited(
+                                  GardenThemePackService.instance
+                                      .ensureRealmDownloaded(nextRealm),
+                                );
+                              }
+                            },
+                            itemBuilder: (context, index) {
+                              final realmNumber = index + 1;
+                              return RepaintBoundary(
+                                key: ValueKey<String>(
+                                  'visit_realm_page_$realmNumber',
+                                ),
+                                child: GardenSceneCanvas(
+                                  profile: garden,
+                                  height: 230,
+                                  realmNumber: realmNumber,
+                                ),
                               );
-                            }
-                          },
-                          itemBuilder: (context, index) {
-                            final realmNumber = index + 1;
-                            return RepaintBoundary(
-                              key: ValueKey<String>(
-                                'visit_realm_page_$realmNumber',
-                              ),
-                              child: GardenSceneCanvas(
-                                profile: garden,
-                                height: 230,
-                                realmNumber: realmNumber,
-                              ),
-                            );
-                          },
+                            },
+                          ),
                         ),
                       ),
                       if (garden.unlockedRealmsCount > 1) ...[
@@ -714,8 +1027,13 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                           ),
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _gold,
-                          foregroundColor: const Color(0xFF1E1B0C),
+                          backgroundColor: topAward?.primaryColor ?? _gold,
+                          foregroundColor: topAward?.frameStyle == 'diamond'
+                              ? Colors.white
+                              : const Color(0xFF1E1B0C),
+                          elevation: topAward != null ? 6 : 2,
+                          shadowColor: (topAward?.primaryColor ?? _gold)
+                              .withValues(alpha: 0.45),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -731,12 +1049,12 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                         mainAxisSpacing: 8,
                         childAspectRatio: 1.28,
                         children: [
-                          _statTile('🌴 النخيل', garden.palmsCount, isDark),
-                          _statTile('🌳 الأشجار', garden.treesCount, isDark),
-                          _statTile('🌸 الورود', garden.salawatRosesCount, isDark),
-                          _statTile('💎 الكنوز', garden.treasuresCount, isDark),
-                          _statTile('🏰 القصور', garden.palacesCount, isDark),
-                          _statTile('🤲 المباركات', garden.blessingsCount, isDark),
+                          _statTile('🌴 النخيل', garden.palmsCount, isDark, topAward),
+                          _statTile('🌳 الأشجار', garden.treesCount, isDark, topAward),
+                          _statTile('🌸 الورود', garden.salawatRosesCount, isDark, topAward),
+                          _statTile('💎 الكنوز', garden.treasuresCount, isDark, topAward),
+                          _statTile('🏰 القصور', garden.palacesCount, isDark, topAward),
+                          _statTile('🤲 المباركات', garden.blessingsCount, isDark, topAward),
                         ],
                       ),
                       if (garden.recentBlessings.isNotEmpty) ...[
@@ -786,17 +1104,52 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                       ],
                     ],
                   ),
+        ),
       ),
     );
   }
 
-  Widget _statTile(String label, int val, bool isDark) {
+  Widget _statTile(
+    String label,
+    int val,
+    bool isDark, [
+    LegendaryAward? topAward,
+  ]) {
+    final metal = topAward?.primaryColor ?? _gold;
+    final shine = topAward?.secondaryColor ?? _goldLight;
+    final isVip = topAward != null;
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        gradient: LinearGradient(colors: context.appCardGradient),
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: isVip
+              ? (isDark
+                  ? [
+                      metal.withValues(alpha: 0.18),
+                      const Color(0xFF0A1412),
+                    ]
+                  : [
+                      Colors.white,
+                      metal.withValues(alpha: 0.10),
+                    ])
+              : context.appCardGradient,
+        ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _gold.withValues(alpha: 0.32)),
+        border: Border.all(
+          color: metal.withValues(alpha: isVip ? 0.62 : 0.32),
+          width: isVip ? 1.2 : 1.0,
+        ),
+        boxShadow: isVip
+            ? [
+                BoxShadow(
+                  color: metal.withValues(alpha: isDark ? 0.18 : 0.10),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ]
+            : null,
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -812,12 +1165,64 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
             QuranTextFormatter.toArabicDigits(val.toString()),
             style: GoogleFonts.cairo(
               fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: isDark ? _goldLight : context.primaryColor,
+              fontWeight: FontWeight.w800,
+              color: isDark ? shine : (isVip ? metal : context.primaryColor),
             ),
           ),
         ],
       ),
     );
+  }
+}
+
+class _VipCornerOrnamentsPainter extends CustomPainter {
+  final Color color;
+  final double cornerRadius;
+  final double ornamentSize;
+
+  const _VipCornerOrnamentsPainter({
+    required this.color,
+    required this.cornerRadius,
+    required this.ornamentSize,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final dotPaint = Paint()..color = color;
+    const inset = 6.0;
+    final len = ornamentSize;
+
+    void drawCorner(Offset origin, double dx, double dy) {
+      final path = Path()
+        ..moveTo(origin.dx + dx * len, origin.dy)
+        ..lineTo(origin.dx + dx * 4, origin.dy)
+        ..quadraticBezierTo(origin.dx, origin.dy, origin.dx, origin.dy + dy * 4)
+        ..lineTo(origin.dx, origin.dy + dy * len);
+      canvas.drawPath(path, paint);
+      canvas.drawCircle(
+        Offset(origin.dx + dx * 4.5, origin.dy + dy * 4.5),
+        2.0,
+        dotPaint,
+      );
+    }
+
+    drawCorner(const Offset(inset, inset), 1, 1);
+    drawCorner(Offset(size.width - inset, inset), -1, 1);
+    drawCorner(Offset(inset, size.height - inset), 1, -1);
+    drawCorner(Offset(size.width - inset, size.height - inset), -1, -1);
+  }
+
+  @override
+  bool shouldRepaint(covariant _VipCornerOrnamentsPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.cornerRadius != cornerRadius ||
+        oldDelegate.ornamentSize != ornamentSize;
   }
 }

@@ -604,9 +604,13 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
             decoration: BoxDecoration(
               color: isDark ? const Color(0xFF0C1E18) : Colors.white,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              border: Border(
-                top: BorderSide(color: _gold.withValues(alpha: 0.5), width: 1.4),
-              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _gold.withValues(alpha: 0.5),
+                  offset: const Offset(0, -1.4),
+                  blurRadius: 0,
+                ),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -753,9 +757,13 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
               color: isDark ? const Color(0xFF0C1E18) : Colors.white,
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(24)),
-              border: Border(
-                top: BorderSide(color: _gold.withValues(alpha: 0.55), width: 1.4),
-              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _gold.withValues(alpha: 0.55),
+                  offset: const Offset(0, -1.4),
+                  blurRadius: 0,
+                ),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -903,7 +911,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
   }
 
   Future<void> _showBlessingsSheet(DhikrGardenProfile profile) async {
-    if (profile.recentBlessings.isEmpty) return;
+    if (profile.recentBlessings.isEmpty && profile.blessingsCount <= 0) return;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -916,23 +924,33 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
             decoration: BoxDecoration(
               color: isDark ? const Color(0xFF0C1E18) : Colors.white,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              border: Border(
-                top: BorderSide(color: _gold.withValues(alpha: 0.5), width: 1.4),
-              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _gold.withValues(alpha: 0.5),
+                  offset: const Offset(0, -1.4),
+                  blurRadius: 0,
+                ),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  '💧 غيث دعاء إخوتك لبستانك',
+                  '💧 غيث دعاء إخوتك لبستانك (${_arDigits(profile.blessingsCount)})',
                   style: GoogleFonts.cairo(
                     fontSize: 15.5,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 10),
-                ...profile.recentBlessings.take(5).map((b) {
+                if (profile.recentBlessings.isEmpty)
+                  Text(
+                    'وصلت لبستانك ${_arDigits(profile.blessingsCount)} من الدعوات الطيبة المباركة 🤍',
+                    style: GoogleFonts.cairo(fontSize: 12.5),
+                  )
+                else
+                  ...profile.recentBlessings.take(5).map((b) {
                   final preset = GardenDuaPreset.byKey(b.duaKey);
                   return Container(
                     margin: const EdgeInsets.only(bottom: 8),
@@ -989,9 +1007,13 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
             decoration: BoxDecoration(
               color: isDark ? const Color(0xFF0C1E18) : Colors.white,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              border: Border(
-                top: BorderSide(color: _gold.withValues(alpha: 0.5), width: 1.4),
-              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _gold.withValues(alpha: 0.5),
+                  offset: const Offset(0, -1.4),
+                  blurRadius: 0,
+                ),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1263,9 +1285,13 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
               color: isDark ? const Color(0xFF0C1E18) : Colors.white,
               borderRadius:
                   const BorderRadius.vertical(top: Radius.circular(24)),
-              border: Border(
-                top: BorderSide(color: _gold.withValues(alpha: 0.5), width: 1.4),
-              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _gold.withValues(alpha: 0.5),
+                  offset: const Offset(0, -1.4),
+                  blurRadius: 0,
+                ),
+              ],
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1586,7 +1612,9 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                               joined
                                   ? (contest.isActive
                                       ? 'مشارك ✅ • نقاطك: +${_arDigits(overview!.myEntry!.netScore)} • اضغط للترتيب'
-                                      : 'تم تسجيلك ✅ • بانتظار بداية المسابقة')
+                                      : (contest.isEnded
+                                          ? 'انتهت المسابقة • جاري مراجعة النتائج وتتويج الأبطال'
+                                          : 'تم تسجيلك ✅ • بانتظار بداية المسابقة'))
                                   : '${contest.statusLabelAr} • اضغط للتسجيل والفوز بألقاب فريدة',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1667,7 +1695,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                         ),
                       ),
                     ),
-                  if (profile.recentBlessings.isNotEmpty)
+                  if (profile.blessingsCount >= activeRealm)
                     InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: () => _showBlessingsSheet(profile),
@@ -1684,7 +1712,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                           ),
                         ),
                         child: Text(
-                          '💧 غيث ${_arDigits(profile.recentBlessings.length)}',
+                          '💧 غيث ${_arDigits(profile.blessingsCount - activeRealm + 1)}',
                           style: GoogleFonts.cairo(
                             fontSize: 10,
                             fontWeight: FontWeight.bold,
@@ -2470,10 +2498,10 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
   ) {
     const boards = [
       ('all_time', 'السبّاقون دائماً 👑'),
+      ('recent', 'الأحدث ✨'),
       ('weekly', 'فرسان الأسبوع 🏆'),
       ('overall', 'الأعلى غرساً 🌴'),
       ('palaces', 'أهل القصور 🏰'),
-      ('recent', 'الأحدث ✨'),
     ];
 
     return Column(

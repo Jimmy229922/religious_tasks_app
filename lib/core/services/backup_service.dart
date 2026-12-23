@@ -690,6 +690,14 @@ class BackupService {
       );
       return user.email;
     } catch (e, stack) {
+      if (e is PlatformException) {
+        final msg = e.message ?? '';
+        if (e.code == 'sign_in_canceled' ||
+            msg.contains('ApiException: 16') ||
+            msg.contains('ApiException: 12501')) {
+          return null;
+        }
+      }
       debugPrint('Google/Supabase authentication failed: $e');
       AppErrorReporter.instance.reportSilent(
         e,

@@ -2558,8 +2558,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
                   if (effectiveProfile.hasActiveKahfLight ||
                       (effectiveProfile.palacesCount == 0 &&
                           effectiveProfile.ikhlasRemainder > 0) ||
-                      effectiveProfile.recentBlessings.isNotEmpty ||
-                      effectiveProfile.blessingsCount > 0 ||
+                      effectiveProfile.blessingsCount >= widget.realmNumber ||
                       effectiveProfile.riverTier >= 2 ||
                       _burstController.isAnimating)
                     RepaintBoundary(
@@ -2580,6 +2579,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
                               burstT: _burstController.value,
                               lastPlantedType: widget.lastPlantedType,
                               biomeIdx: biomeIdx,
+                              realmNumber: widget.realmNumber,
                               palaceCenterX: activePalaceX,
                               riverCenterX: activeRiverX,
                               burstCenterNormalized: latestBurstCenter,
@@ -3203,6 +3203,7 @@ class _GardenAtmospherePainter extends CustomPainter {
   final double burstT;
   final GardenDhikrType? lastPlantedType;
   final int biomeIdx;
+  final int realmNumber;
   final double palaceCenterX;
   final double riverCenterX;
   final Offset? burstCenterNormalized;
@@ -3226,6 +3227,7 @@ class _GardenAtmospherePainter extends CustomPainter {
     required this.burstT,
     required this.lastPlantedType,
     required this.biomeIdx,
+    required this.realmNumber,
     required this.palaceCenterX,
     required this.riverCenterX,
     this.burstCenterNormalized,
@@ -3309,24 +3311,27 @@ class _GardenAtmospherePainter extends CustomPainter {
       canvas.drawCircle(center, 34, _haloPaint);
     }
 
-    if (profile.recentBlessings.isNotEmpty || profile.blessingsCount > 0) {
-      final int ghaithLevel = math.max(
-        profile.recentBlessings.length,
-        profile.blessingsCount,
-      );
-      final int dropCount = (10 + (ghaithLevel * 3)).clamp(10, 42);
+    final int realmGhaith = profile.blessingsCount >= realmNumber
+        ? (profile.blessingsCount - realmNumber + 1)
+        : 0;
+    if (realmGhaith > 0) {
+      final int dropCount = (8 + (realmGhaith * 4)).clamp(12, 48);
       final double rainAlpha =
-          (0.34 + (ghaithLevel.clamp(1, 10) * 0.024)).clamp(0.34, 0.58);
+          (0.28 + (realmGhaith.clamp(1, 10) * 0.032)).clamp(0.31, 0.60);
       _rainPaint
         ..color = const Color(0xFF67E8F9).withValues(alpha: rainAlpha)
-        ..strokeWidth = ghaithLevel >= 5 ? 1.6 : 1.4;
+        ..strokeWidth = realmGhaith >= 5
+            ? 1.8
+            : (realmGhaith >= 3 ? 1.55 : 1.3);
       for (int i = 0; i < dropCount; i++) {
         final double phaseOffset = (i / dropCount) + ((i * 7) % 13) * 0.031;
         final double progress = (waterT + phaseOffset) % 1.0;
         final rx =
             size.width * (0.05 + ((i * 23) % 90) / 100.0) - progress * 10;
         final ry = -12.0 + progress * (size.height * 0.96 + 12.0);
-        final double streak = ghaithLevel >= 5 ? 10.5 : 8.5;
+        final double streak = realmGhaith >= 5
+            ? 11.5
+            : (realmGhaith >= 3 ? 10.0 : 8.5);
         canvas.drawLine(
           Offset(rx, ry),
           Offset(rx - 2.6, ry + streak),
@@ -3387,6 +3392,7 @@ class _GardenAtmospherePainter extends CustomPainter {
         oldDelegate.isNight != isNight ||
         oldDelegate.lastPlantedType != lastPlantedType ||
         oldDelegate.biomeIdx != biomeIdx ||
+        oldDelegate.realmNumber != realmNumber ||
         oldDelegate.palaceCenterX != palaceCenterX ||
         oldDelegate.riverCenterX != riverCenterX ||
         oldDelegate.burstCenterNormalized != burstCenterNormalized ||

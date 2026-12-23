@@ -73,22 +73,26 @@ class CommunityPostCard extends StatelessWidget {
         ? (isDark
             ? [
                 Color.alphaBlend(
-                  award.primaryColor.withValues(alpha: 0.06),
+                  award.primaryColor.withValues(alpha: 0.11),
                   context.appCardGradient.first,
                 ),
-                context.appCardGradient.last,
+                Color.alphaBlend(
+                  award.primaryColor.withValues(alpha: 0.03),
+                  context.appCardGradient.last,
+                ),
               ]
             : [
                 Color.alphaBlend(
-                  award.primaryColor.withValues(alpha: 0.05),
+                  award.primaryColor.withValues(alpha: 0.08),
                   Colors.white,
                 ),
                 Colors.white,
               ])
         : context.appCardGradient;
 
-    return Container(
-      margin: EdgeInsets.only(bottom: isPinned ? 10 : 12),
+    final cardRadius = isPinned ? 16.0 : 20.0;
+    final cardContent = Container(
+      margin: hasAward ? EdgeInsets.zero : EdgeInsets.only(bottom: isPinned ? 10 : 12),
       padding: isPinned
           ? const EdgeInsets.fromLTRB(13, 10, 13, 8)
           : const EdgeInsets.fromLTRB(16, 14, 16, 12),
@@ -98,64 +102,104 @@ class CommunityPostCard extends StatelessWidget {
           begin: Alignment.topRight,
           end: Alignment.bottomLeft,
         ),
-        borderRadius: BorderRadius.circular(isPinned ? 16 : 20),
+        borderRadius: BorderRadius.circular(hasAward ? cardRadius - 2 : cardRadius),
         border: Border.all(
           color: hasAward
-              ? frameColor.withValues(alpha: isDark ? 0.65 : 0.72)
+              ? frameColor.withValues(alpha: isDark ? 0.45 : 0.50)
               : (isPinned
                   ? _gold.withValues(alpha: isDark ? 0.72 : 0.85)
                   : _gold.withValues(alpha: isDark ? 0.35 : 0.48)),
-          width: frameWidth,
+          width: hasAward ? 0.85 : frameWidth,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: (hasAward ? frameColor : (isPinned ? _gold : (isDark ? Colors.black : _gold)))
-                .withValues(
-                  alpha: hasAward
-                      ? (isDark ? 0.14 : 0.10)
-                      : (isPinned
-                          ? (isDark ? 0.16 : 0.14)
-                          : (isDark ? 0.25 : 0.08)),
+        boxShadow: hasAward
+            ? null
+            : [
+                BoxShadow(
+                  color: (isPinned ? _gold : (isDark ? Colors.black : _gold))
+                      .withValues(
+                        alpha: isPinned
+                            ? (isDark ? 0.16 : 0.14)
+                            : (isDark ? 0.25 : 0.08),
+                      ),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
                 ),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Container(
-                width: isPinned ? 32 : 40,
-                height: isPinned ? 32 : 40,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: isDark
-                        ? const [Color(0xFF0E2B22), Color(0xFF081A15)]
-                        : [accent, context.primaryDarkColor],
-                    begin: Alignment.topRight,
-                    end: Alignment.bottomLeft,
-                  ),
-                  border: Border.all(
-                    color: hasAward
-                        ? award.primaryColor.withValues(alpha: 0.88)
-                        : _gold.withValues(alpha: 0.75),
-                    width: hasAward ? 1.6 : (isPinned ? 1.1 : 1.3),
-                  ),
-                ),
-                child: Center(
-                  child: Text(
-                    initial,
-                    style: GoogleFonts.cairo(
-                      color: isDark ? _goldLight : Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: isPinned ? 13.5 : 16,
+              Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.topCenter,
+                children: [
+                  Container(
+                    width: isPinned ? 32 : 40,
+                    height: isPinned ? 32 : 40,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        colors: hasAward
+                            ? (isDark
+                                ? [
+                                    Color.alphaBlend(
+                                      award.primaryColor.withValues(alpha: 0.28),
+                                      const Color(0xFF0E2B22),
+                                    ),
+                                    const Color(0xFF081A15),
+                                  ]
+                                : [
+                                    Color.alphaBlend(
+                                      award.primaryColor.withValues(alpha: 0.22),
+                                      accent,
+                                    ),
+                                    context.primaryDarkColor,
+                                  ])
+                            : (isDark
+                                ? const [Color(0xFF0E2B22), Color(0xFF081A15)]
+                                : [accent, context.primaryDarkColor]),
+                        begin: Alignment.topRight,
+                        end: Alignment.bottomLeft,
+                      ),
+                      border: Border.all(
+                        color: hasAward
+                            ? award.secondaryColor
+                            : _gold.withValues(alpha: 0.75),
+                        width: hasAward ? 1.85 : (isPinned ? 1.1 : 1.3),
+                      ),
+                      boxShadow: hasAward
+                          ? [
+                              BoxShadow(
+                                color: award.primaryColor.withValues(alpha: 0.36),
+                                blurRadius: 8,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Center(
+                      child: Text(
+                        initial,
+                        style: GoogleFonts.cairo(
+                          color: hasAward && isDark
+                              ? award.secondaryColor
+                              : (isDark ? _goldLight : Colors.white),
+                          fontWeight: FontWeight.bold,
+                          fontSize: isPinned ? 13.5 : 16,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  if (hasAward && award.rank == 1)
+                    const Positioned(
+                      top: -9,
+                      child: Text(
+                        '👑',
+                        style: TextStyle(fontSize: 13, height: 1.0),
+                      ),
+                    ),
+                ],
               ),
               SizedBox(width: isPinned ? 8 : 10),
               Expanded(
@@ -172,7 +216,9 @@ class CommunityPostCard extends StatelessWidget {
                             style: GoogleFonts.cairo(
                               fontSize: isPinned ? 13 : 14,
                               fontWeight: FontWeight.bold,
-                              color: textPrimary,
+                              color: hasAward && award.rank == 1 && isDark
+                                  ? award.secondaryColor
+                                  : textPrimary,
                             ),
                           ),
                         ),
@@ -295,25 +341,31 @@ class CommunityPostCard extends StatelessWidget {
               if (hasAward)
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
+                    horizontal: 9,
                     vertical: 2.5,
                   ),
                   decoration: BoxDecoration(
-                    color: award.primaryColor
-                        .withValues(alpha: isDark ? 0.14 : 0.10),
+                    gradient: LinearGradient(
+                      colors: [
+                        award.primaryColor
+                            .withValues(alpha: isDark ? 0.28 : 0.16),
+                        award.primaryColor
+                            .withValues(alpha: isDark ? 0.12 : 0.08),
+                      ],
+                    ),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: award.primaryColor
-                          .withValues(alpha: isDark ? 0.55 : 0.62),
-                      width: 0.85,
+                      color: award.secondaryColor
+                          .withValues(alpha: isDark ? 0.78 : 0.70),
+                      width: 1.0,
                     ),
                   ),
                   child: Text(
-                    '${award.rankMedal} ${award.titleAr}',
+                    '${award.rankMedal} «${award.titleAr}»',
                     softWrap: true,
                     style: GoogleFonts.cairo(
                       fontSize: isPinned ? 9.5 : 10.2,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                       color: isDark
                           ? award.secondaryColor
                           : (award.rank == 2
@@ -574,6 +626,40 @@ class CommunityPostCard extends StatelessWidget {
         ],
       ),
     );
+
+    if (!hasAward) return cardContent;
+
+    return Container(
+      margin: EdgeInsets.only(bottom: isPinned ? 10 : 12),
+      padding: EdgeInsets.all(frameWidth),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(cardRadius),
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [
+            award.secondaryColor,
+            award.primaryColor,
+            award.secondaryColor.withValues(alpha: 0.72),
+            award.primaryColor,
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: award.primaryColor.withValues(alpha: isDark ? 0.28 : 0.18),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: CustomPaint(
+        foregroundPainter: _CommunityAwardCornerPainter(
+          color: award.secondaryColor.withValues(alpha: 0.90),
+          ornamentSize: isPinned ? 11 : 14,
+        ),
+        child: cardContent,
+      ),
+    );
   }
 
   Widget _buildPinnedBadge(bool isDark) {
@@ -752,5 +838,54 @@ class CommunityPostCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _CommunityAwardCornerPainter extends CustomPainter {
+  final Color color;
+  final double ornamentSize;
+
+  const _CommunityAwardCornerPainter({
+    required this.color,
+    required this.ornamentSize,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final dotPaint = Paint()..color = color;
+    const inset = 5.0;
+    final len = ornamentSize;
+
+    void drawCorner(Offset origin, double dx, double dy) {
+      final path = Path()
+        ..moveTo(origin.dx + dx * len, origin.dy)
+        ..lineTo(origin.dx + dx * 3.5, origin.dy)
+        ..quadraticBezierTo(origin.dx, origin.dy, origin.dx, origin.dy + dy * 3.5)
+        ..lineTo(origin.dx, origin.dy + dy * len);
+      canvas.drawPath(path, paint);
+      canvas.drawCircle(
+        Offset(origin.dx + dx * 3.8, origin.dy + dy * 3.8),
+        1.5,
+        dotPaint,
+      );
+    }
+
+    drawCorner(const Offset(inset, inset), 1, 1);
+    drawCorner(Offset(size.width - inset, inset), -1, 1);
+    drawCorner(Offset(inset, size.height - inset), 1, -1);
+    drawCorner(Offset(size.width - inset, size.height - inset), -1, -1);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CommunityAwardCornerPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.ornamentSize != ornamentSize;
   }
 }

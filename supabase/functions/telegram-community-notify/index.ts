@@ -755,7 +755,7 @@ async function handleTelegramMessage(
 
   if (
     replyText.includes('#cnt_new') ||
-    /#cnt_(et|em|er|ed):/i.test(replyText)
+    /#cnt_(et|em|er|ed|sc):/i.test(replyText)
   ) {
     return handleContestReply({
       text,

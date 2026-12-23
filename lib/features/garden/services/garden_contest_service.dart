@@ -200,6 +200,26 @@ class GardenContestService {
     return const <LegendaryAward>[];
   }
 
+  Future<List<ContestCertificate>> fetchMyCertificates() async {
+    final client = _client;
+    if (client == null || !isSignedIn) {
+      return const <ContestCertificate>[];
+    }
+    try {
+      final res = await client
+          .rpc('get_my_contest_certificates')
+          .timeout(const Duration(seconds: 10));
+      if (res is List) {
+        return res
+            .whereType<Map>()
+            .map((e) =>
+                ContestCertificate.fromMap(Map<String, dynamic>.from(e)))
+            .toList(growable: false);
+      }
+    } catch (_) {}
+    return const <ContestCertificate>[];
+  }
+
   Future<bool> setFeaturedAward(String awardId) async {
     final client = _client;
     if (client == null || !isSignedIn) return false;

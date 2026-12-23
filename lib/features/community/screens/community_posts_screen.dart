@@ -1,4 +1,8 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
@@ -79,6 +83,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
 
   @override
   void dispose() {
+    _feedScrollController.removeListener(_onFeedScroll);
     _feedScrollController.dispose();
     super.dispose();
   }
@@ -86,6 +91,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
   @override
   void initState() {
     super.initState();
+    _feedScrollController.addListener(_onFeedScroll);
     if (!widget.embedded) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -94,6 +100,19 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
               .markFeedAsSeen();
         } catch (_) {}
       });
+    }
+  }
+
+  void _onFeedScroll() {
+    if (_selectedSegment != 0 || !_feedScrollController.hasClients) return;
+    final pos = _feedScrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 280) {
+      try {
+        final vm = Provider.of<CommunityViewModel>(context, listen: false);
+        if (vm.hasMoreFeed && !vm.isLoadingMoreFeed && !vm.isLoadingFeed) {
+          vm.loadMoreFeed();
+        }
+      } catch (_) {}
     }
   }
 
@@ -113,7 +132,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
         controller: _feedScrollController,
         physics: kAppPullToRefreshPhysics,
         slivers: [
-          SliverFloatingHeader(
+          _SafeSliverFloatingHeader(
             snapMode: FloatingHeaderSnapMode.overlay,
             animationStyle: const AnimationStyle(
               duration: Duration(milliseconds: 220),
@@ -204,24 +223,83 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate(
                         (context, index) {
+                          if (index >= posts.length) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              child: Center(
+                                child: vm.isLoadingMoreFeed
+                                    ? Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.2,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Text(
+                                            'جاري تحميل المزيد من الخواطر...',
+                                            style: GoogleFonts.cairo(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: isDark
+                                                  ? Colors.white70
+                                                  : Colors.black54,
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    : OutlinedButton.icon(
+                                        onPressed: vm.loadMoreFeed,
+                                        icon: const Icon(
+                                          Icons.expand_more_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          'تحميل المزيد من الخواطر',
+                                          style: GoogleFonts.cairo(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor:
+                                              isDark ? _goldLight : accent,
+                                          side: BorderSide(
+                                            color:
+                                                _gold.withValues(alpha: 0.55),
+                                          ),
+                                        ),
+                                      ),
+                              ),
+                            );
+                          }
                           final post = posts[index];
-                          return CommunityPostCard(
+                          return RepaintBoundary(
                             key: ValueKey<String>(post.id),
-                            post: post,
-                            showStatusBadge: _selectedSegment == 1,
-                            showMostLikedBadge:
-                                mostLikedId != null && post.id == mostLikedId,
-                            isLiking: vm.isLiking(post.id),
-                            onToggleLike: () => _handleToggleLike(vm, post),
-                            onDelete: post.isMine
-                                ? () => _confirmDeletePost(vm, post)
-                                : null,
-                            onReport: !post.isMine
-                                ? () => _showReportDialog(vm, post)
-                                : null,
+                            child: CommunityPostCard(
+                              post: post,
+                              showStatusBadge: _selectedSegment == 1,
+                              showMostLikedBadge:
+                                  mostLikedId != null && post.id == mostLikedId,
+                              isLiking: vm.isLiking(post.id),
+                              onToggleLike: () => _handleToggleLike(vm, post),
+                              onDelete: post.isMine
+                                  ? () => _confirmDeletePost(vm, post)
+                                  : null,
+                              onReport: !post.isMine
+                                  ? () => _showReportDialog(vm, post)
+                                  : null,
+                            ),
                           );
                         },
-                        childCount: posts.length,
+                        childCount: posts.length +
+                            (_selectedSegment == 0 &&
+                                    (vm.hasMoreFeed || vm.isLoadingMoreFeed)
+                                ? 1
+                                : 0),
                       ),
                     ),
                   ),
@@ -1917,5 +1995,282 @@ class _EditDisplayNameDialogState extends State<_EditDisplayNameDialog> {
       );
     }
     return dialog;
+  }
+}
+
+class _SafeSliverFloatingHeader extends StatefulWidget {
+  const _SafeSliverFloatingHeader({
+    this.animationStyle,
+    this.snapMode,
+    required this.child,
+  });
+
+  final AnimationStyle? animationStyle;
+  final FloatingHeaderSnapMode? snapMode;
+  final Widget child;
+
+  @override
+  State<_SafeSliverFloatingHeader> createState() =>
+      _SafeSliverFloatingHeaderState();
+}
+
+class _SafeSliverFloatingHeaderState extends State<_SafeSliverFloatingHeader>
+    with TickerProviderStateMixin {
+  @override
+  Widget build(BuildContext context) {
+    return _SafeSliverFloatingHeaderRenderWidget(
+      vsync: this,
+      animationStyle: widget.animationStyle,
+      snapMode: widget.snapMode,
+      child: _SafeSnapTrigger(widget.child),
+    );
+  }
+}
+
+class _SafeSnapTrigger extends StatefulWidget {
+  const _SafeSnapTrigger(this.child);
+
+  final Widget child;
+
+  @override
+  State<_SafeSnapTrigger> createState() => _SafeSnapTriggerState();
+}
+
+class _SafeSnapTriggerState extends State<_SafeSnapTrigger> {
+  ScrollPosition? position;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (position != null) {
+      position!.isScrollingNotifier.removeListener(isScrollingListener);
+    }
+    position = Scrollable.maybeOf(context)?.position;
+    if (position != null) {
+      position!.isScrollingNotifier.addListener(isScrollingListener);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (position != null) {
+      position!.isScrollingNotifier.removeListener(isScrollingListener);
+    }
+    super.dispose();
+  }
+
+  void isScrollingListener() {
+    final pos = position;
+    if (pos == null) return;
+    final renderer =
+        context.findAncestorRenderObjectOfType<_RenderSafeSliverFloatingHeader>();
+    renderer?.isScrollingUpdate(pos);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _SafeSliverFloatingHeaderRenderWidget
+    extends SingleChildRenderObjectWidget {
+  const _SafeSliverFloatingHeaderRenderWidget({
+    this.vsync,
+    this.animationStyle,
+    this.snapMode,
+    super.child,
+  });
+
+  final TickerProvider? vsync;
+  final AnimationStyle? animationStyle;
+  final FloatingHeaderSnapMode? snapMode;
+
+  @override
+  _RenderSafeSliverFloatingHeader createRenderObject(BuildContext context) {
+    return _RenderSafeSliverFloatingHeader(
+      vsync: vsync,
+      animationStyle: animationStyle,
+      snapMode: snapMode,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSafeSliverFloatingHeader renderObject,
+  ) {
+    renderObject
+      ..vsync = vsync
+      ..animationStyle = animationStyle
+      ..snapMode = snapMode;
+  }
+}
+
+class _RenderSafeSliverFloatingHeader extends RenderSliverSingleBoxAdapter {
+  _RenderSafeSliverFloatingHeader({
+    TickerProvider? vsync,
+    this.animationStyle,
+    this.snapMode,
+  }) : _vsync = vsync;
+
+  late Animation<double> snapAnimation;
+  AnimationController? snapController;
+  double? lastScrollOffset;
+  double effectiveScrollOffset = 0.0;
+
+  TickerProvider? get vsync => _vsync;
+  TickerProvider? _vsync;
+  set vsync(TickerProvider? value) {
+    if (value == _vsync) return;
+    _vsync = value;
+    if (value == null) {
+      snapController?.dispose();
+      snapController = null;
+    } else {
+      snapController?.resync(value);
+    }
+  }
+
+  AnimationStyle? animationStyle;
+  FloatingHeaderSnapMode? snapMode;
+
+  void isScrollingUpdate(ScrollPosition position) {
+    if (lastScrollOffset == null || _vsync == null) return;
+    if (position.isScrollingNotifier.value) {
+      snapController?.stop();
+    } else {
+      final direction = position.userScrollDirection;
+      final headerIsPartiallyVisible = switch (direction) {
+        ScrollDirection.forward when effectiveScrollOffset <= 0 => false,
+        ScrollDirection.reverse when effectiveScrollOffset >= childExtent =>
+          false,
+        _ => true,
+      };
+      if (headerIsPartiallyVisible) {
+        snapController ??= AnimationController(vsync: _vsync!)
+          ..addListener(() {
+            if (effectiveScrollOffset != snapAnimation.value) {
+              effectiveScrollOffset = snapAnimation.value;
+              markNeedsLayout();
+            }
+          });
+        snapController!.duration = switch (direction) {
+          ScrollDirection.forward =>
+            animationStyle?.duration ?? const Duration(milliseconds: 300),
+          _ => animationStyle?.reverseDuration ??
+              const Duration(milliseconds: 300),
+        };
+        snapAnimation = snapController!.drive(
+          Tween<double>(
+            begin: effectiveScrollOffset,
+            end: switch (direction) {
+              ScrollDirection.forward => 0,
+              _ => childExtent,
+            },
+          ).chain(
+            CurveTween(
+              curve: switch (direction) {
+                ScrollDirection.forward =>
+                  animationStyle?.curve ?? Curves.easeInOut,
+                _ => animationStyle?.reverseCurve ?? Curves.easeInOut,
+              },
+            ),
+          ),
+        );
+        snapController!.forward(from: 0.0);
+      }
+    }
+  }
+
+  double get childExtent {
+    if (child == null || !child!.hasSize) return 0.0;
+    return switch (constraints.axis) {
+      Axis.vertical => child!.size.height,
+      Axis.horizontal => child!.size.width,
+    };
+  }
+
+  @override
+  void detach() {
+    snapController?.dispose();
+    snapController = null;
+    super.detach();
+  }
+
+  bool get floatingHeaderNeedsToBeUpdated {
+    return lastScrollOffset != null &&
+        (constraints.scrollOffset < lastScrollOffset! ||
+            effectiveScrollOffset < childExtent);
+  }
+
+  @override
+  void performLayout() {
+    if (!floatingHeaderNeedsToBeUpdated) {
+      effectiveScrollOffset = constraints.scrollOffset;
+    } else {
+      double delta = lastScrollOffset! - constraints.scrollOffset;
+      if (constraints.userScrollDirection == ScrollDirection.forward) {
+        if (effectiveScrollOffset > childExtent) {
+          effectiveScrollOffset = childExtent;
+        }
+      } else {
+        delta = clampDouble(delta, -double.infinity, 0);
+      }
+      effectiveScrollOffset = clampDouble(
+        effectiveScrollOffset - delta,
+        0.0,
+        constraints.scrollOffset,
+      );
+    }
+
+    child?.layout(constraints.asBoxConstraints(), parentUsesSize: true);
+    final paintExtent = childExtent - effectiveScrollOffset;
+    final layoutExtent = switch (snapMode ?? FloatingHeaderSnapMode.overlay) {
+      FloatingHeaderSnapMode.overlay => childExtent - constraints.scrollOffset,
+      FloatingHeaderSnapMode.scroll => paintExtent,
+    };
+    geometry = SliverGeometry(
+      paintOrigin: math.min(constraints.overlap, 0.0),
+      scrollExtent: childExtent,
+      paintExtent:
+          clampDouble(paintExtent, 0.0, constraints.remainingPaintExtent),
+      layoutExtent:
+          clampDouble(layoutExtent, 0.0, constraints.remainingPaintExtent),
+      maxPaintExtent: childExtent,
+      hasVisualOverflow: true,
+    );
+
+    lastScrollOffset = constraints.scrollOffset;
+  }
+
+  @override
+  double childMainAxisPosition(covariant RenderObject child) {
+    return geometry == null ? 0 : math.min(0, geometry!.paintExtent - childExtent);
+  }
+
+  @override
+  void applyPaintTransform(RenderObject child, Matrix4 transform) {
+    applyPaintTransformForBoxChild(child as RenderBox, transform);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child != null && geometry!.visible) {
+      offset += switch (applyGrowthDirectionToAxisDirection(
+        constraints.axisDirection,
+        constraints.growthDirection,
+      )) {
+        AxisDirection.up => Offset(
+            0.0,
+            geometry!.paintExtent - childMainAxisPosition(child!) - childExtent,
+          ),
+        AxisDirection.left => Offset(
+            geometry!.paintExtent - childMainAxisPosition(child!) - childExtent,
+            0.0,
+          ),
+        AxisDirection.right => Offset(childMainAxisPosition(child!), 0.0),
+        AxisDirection.down => Offset(0.0, childMainAxisPosition(child!)),
+      };
+      context.paintChild(child!, offset);
+    }
   }
 }

@@ -89,6 +89,7 @@ class AppErrorReporter {
         lowerMsg.contains('connection reset by peer') ||
         lowerMsg.contains('connection closed before full header') ||
         lowerMsg.contains('connection closed while receiving data') ||
+        lowerMsg.contains('connection terminated during handshake') ||
         lowerMsg.contains('software caused connection abort') ||
         lowerMsg.contains('broken pipe') ||
         lowerMsg.contains('errno = 7') ||

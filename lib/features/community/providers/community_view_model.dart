@@ -15,6 +15,7 @@ import '../services/referral_verification_service.dart';
 class CommunityViewModel extends ChangeNotifier {
   static const String _seenPostIdsKey = 'community_seen_post_ids_v1';
   static const int _maxStoredSeenIds = 250;
+  static const int _feedPageSize = 12;
 
   final CommunityService _service = CommunityService();
 
@@ -24,6 +25,9 @@ class CommunityViewModel extends ChangeNotifier {
   CommunityImpact? _myImpact;
   CommunityPostCategory? _selectedCategory;
   bool _isLoadingFeed = false;
+  bool _isLoadingMoreFeed = false;
+  bool _hasMoreFeed = true;
+  int _feedOffset = 0;
   bool _isLoadingMyPosts = false;
   bool _isLoadingImpact = false;
   bool _isSubmitting = false;
@@ -88,6 +92,8 @@ class CommunityViewModel extends ChangeNotifier {
   }
   CommunityQuota? get quota => _quota;
   bool get isLoadingFeed => _isLoadingFeed;
+  bool get isLoadingMoreFeed => _isLoadingMoreFeed;
+  bool get hasMoreFeed => _hasMoreFeed;
   bool get isLoadingMyPosts => _isLoadingMyPosts;
   bool get isSubmitting => _isSubmitting;
   bool get isLinkingAccount => _isLinkingAccount;
@@ -422,7 +428,13 @@ class CommunityViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _feedPosts = await _service.fetchApprovedFeed();
+      final fetched = await _service.fetchApprovedFeed(
+        limit: _feedPageSize,
+        offset: 0,
+      );
+      _feedPosts = fetched;
+      _feedOffset = fetched.length;
+      _hasMoreFeed = fetched.length >= _feedPageSize;
       _invalidateFilteredFeedCache();
       _lastFeedFetchAt = DateTime.now();
       if (_isTabVisible) {
@@ -433,6 +445,46 @@ class CommunityViewModel extends ChangeNotifier {
       _errorMessage = 'تعذر تحميل المنشورات الآن، اسحب للتحديث.';
     } finally {
       _isLoadingFeed = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadMoreFeed() async {
+    if (_isDisposed ||
+        !_service.isReady ||
+        _isLoadingFeed ||
+        _isLoadingMoreFeed ||
+        !_hasMoreFeed) {
+      return;
+    }
+    _isLoadingMoreFeed = true;
+    notifyListeners();
+
+    try {
+      final fetched = await _service.fetchApprovedFeed(
+        limit: _feedPageSize,
+        offset: _feedOffset,
+      );
+      _feedOffset += fetched.length;
+      if (fetched.length < _feedPageSize) {
+        _hasMoreFeed = false;
+      }
+      if (fetched.isNotEmpty) {
+        final existingIds = _feedPosts.map((p) => p.id).toSet();
+        final fresh = fetched.where((p) => !existingIds.contains(p.id));
+        _feedPosts = CommunityService.sortApprovedFeed([
+          ..._feedPosts,
+          ...fresh,
+        ]);
+        _invalidateFilteredFeedCache();
+        if (_isTabVisible) {
+          _markCurrentFeedSeenInternal();
+        }
+      }
+    } catch (e) {
+      debugPrint('Community feed loadMore error: $e');
+    } finally {
+      _isLoadingMoreFeed = false;
       notifyListeners();
     }
   }
