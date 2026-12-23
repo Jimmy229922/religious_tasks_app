@@ -26,6 +26,7 @@ import 'package:religious_tasks_app/shared/services/seasonal/seasonal_campaign_s
 import 'package:religious_tasks_app/shared/widgets/app_refresh_indicator.dart';
 import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
 import 'package:religious_tasks_app/shared/widgets/seasonal_campaign_dialog.dart';
+import 'package:religious_tasks_app/shared/widgets/support_announcement_dialog.dart';
 import '../models/task_item.dart';
 import '../providers/tasks_view_model.dart';
 import '../widgets/daily_inspiration_card.dart';
@@ -45,6 +46,7 @@ import '../../notifications_center/widgets/community_edit_request_sheet.dart';
 import '../../notifications_center/widgets/notifications_inbox_sheet.dart';
 import '../../community/screens/community_posts_screen.dart';
 import '../../garden/screens/dhikr_garden_screen.dart';
+import '../../garden/services/dhikr_garden_service.dart';
 import '../../garden/services/garden_ambient_sound_service.dart';
 import '../../happiness_jar/screens/happiness_jar_screen.dart';
 import '../../athkar/screens/full_athkar_audio_screen.dart';
@@ -107,6 +109,16 @@ class _TasksScreenState extends State<TasksScreen>
         if (target != null && mounted) {
           _handleWidgetLaunchTarget(target);
         }
+      } else if (call.method == 'gardenOverlayStateChanged') {
+        DhikrGardenService.instance
+            .setOverlayActiveFromNative(call.arguments == true);
+      } else if (call.method == 'gardenOverlayTapped') {
+        unawaited(
+          DhikrGardenService.instance.consumeOverlayDeltas(
+            immediateSync: false,
+            syncBackToOverlay: false,
+          ),
+        );
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -308,6 +320,8 @@ class _TasksScreenState extends State<TasksScreen>
     if (!mounted) return;
     await _checkAndShowAppUpdateNotice();
     if (!mounted) return;
+    await _checkAndShowSupportAnnouncement();
+    if (!mounted) return;
     await _checkAndShowSeasonalCampaign();
   }
 
@@ -383,6 +397,14 @@ class _TasksScreenState extends State<TasksScreen>
         updateInfo: updateInfo,
         prefs: prefs,
       );
+    } catch (_) {}
+  }
+
+  Future<void> _checkAndShowSupportAnnouncement() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      await showSupportAnnouncementDialog(context, prefs: prefs);
     } catch (_) {}
   }
 
@@ -631,6 +653,8 @@ class _TasksScreenState extends State<TasksScreen>
           ),
         ),
       );
+    } else if (target == 'dhikr_garden') {
+      _switchToTab(4);
     } else if (target == 'prayer' || target == 'verse') {
       if (_currentTabIndexNotifier.value != 0 && _tabPageController.hasClients) {
         _tabPageController.jumpToPage(0);
@@ -720,6 +744,8 @@ class _TasksScreenState extends State<TasksScreen>
       SystemNavigator.setFrameworkHandlesBack(true);
       Provider.of<TasksViewModel>(context, listen: false)
           .syncWidgetTasbeehDelta();
+      unawaited(DhikrGardenService.instance.consumeOverlayDeltas());
+      unawaited(DhikrGardenService.instance.refreshOverlayActiveState());
       unawaited(AppNavigationConfigService.instance.refreshFromCloud());
       try {
         Provider.of<CommunityViewModel>(context, listen: false)

@@ -63,6 +63,29 @@ class CommunityPostCard extends StatelessWidget {
         : 'م';
     final displayTime = post.approvedAt ?? post.createdAt;
     final isPinned = post.isPinned;
+    final award = post.authorAward;
+    final bool hasAward = award != null;
+    final Color frameColor = hasAward ? award.primaryColor : _gold;
+    final double frameWidth = hasAward
+        ? (award.rank == 1 ? 1.45 : (award.rank == 2 ? 1.35 : 1.3))
+        : (isPinned ? 1.4 : 1.15);
+    final List<Color> cardGradient = hasAward
+        ? (isDark
+            ? [
+                Color.alphaBlend(
+                  award.primaryColor.withValues(alpha: 0.06),
+                  context.appCardGradient.first,
+                ),
+                context.appCardGradient.last,
+              ]
+            : [
+                Color.alphaBlend(
+                  award.primaryColor.withValues(alpha: 0.05),
+                  Colors.white,
+                ),
+                Colors.white,
+              ])
+        : context.appCardGradient;
 
     return Container(
       margin: EdgeInsets.only(bottom: isPinned ? 10 : 12),
@@ -71,26 +94,30 @@ class CommunityPostCard extends StatelessWidget {
           : const EdgeInsets.fromLTRB(16, 14, 16, 12),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: context.appCardGradient,
+          colors: cardGradient,
           begin: Alignment.topRight,
           end: Alignment.bottomLeft,
         ),
         borderRadius: BorderRadius.circular(isPinned ? 16 : 20),
         border: Border.all(
-          color: isPinned
-              ? _gold.withValues(alpha: isDark ? 0.72 : 0.85)
-              : _gold.withValues(alpha: isDark ? 0.35 : 0.48),
-          width: isPinned ? 1.4 : 1.15,
+          color: hasAward
+              ? frameColor.withValues(alpha: isDark ? 0.65 : 0.72)
+              : (isPinned
+                  ? _gold.withValues(alpha: isDark ? 0.72 : 0.85)
+                  : _gold.withValues(alpha: isDark ? 0.35 : 0.48)),
+          width: frameWidth,
         ),
         boxShadow: [
           BoxShadow(
-            color: (isPinned ? _gold : (isDark ? Colors.black : _gold))
+            color: (hasAward ? frameColor : (isPinned ? _gold : (isDark ? Colors.black : _gold)))
                 .withValues(
-                  alpha: isPinned
-                      ? (isDark ? 0.16 : 0.14)
-                      : (isDark ? 0.25 : 0.08),
+                  alpha: hasAward
+                      ? (isDark ? 0.14 : 0.10)
+                      : (isPinned
+                          ? (isDark ? 0.16 : 0.14)
+                          : (isDark ? 0.25 : 0.08)),
                 ),
-            blurRadius: isPinned ? 12 : 12,
+            blurRadius: 12,
             offset: const Offset(0, 4),
           ),
         ],
@@ -113,8 +140,10 @@ class CommunityPostCard extends StatelessWidget {
                     end: Alignment.bottomLeft,
                   ),
                   border: Border.all(
-                    color: _gold.withValues(alpha: 0.75),
-                    width: isPinned ? 1.1 : 1.3,
+                    color: hasAward
+                        ? award.primaryColor.withValues(alpha: 0.88)
+                        : _gold.withValues(alpha: 0.75),
+                    width: hasAward ? 1.6 : (isPinned ? 1.1 : 1.3),
                   ),
                 ),
                 child: Center(
@@ -263,6 +292,36 @@ class CommunityPostCard extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _buildCategoryBadge(isDark),
+              if (hasAward)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: award.primaryColor
+                        .withValues(alpha: isDark ? 0.14 : 0.10),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: award.primaryColor
+                          .withValues(alpha: isDark ? 0.55 : 0.62),
+                      width: 0.85,
+                    ),
+                  ),
+                  child: Text(
+                    '${award.rankMedal} ${award.titleAr}',
+                    softWrap: true,
+                    style: GoogleFonts.cairo(
+                      fontSize: isPinned ? 9.5 : 10.2,
+                      fontWeight: FontWeight.w700,
+                      color: isDark
+                          ? award.secondaryColor
+                          : (award.rank == 2
+                              ? const Color(0xFF0369A1)
+                              : const Color(0xFF78350F)),
+                    ),
+                  ),
+                ),
               if (isPinned) _buildPinnedBadge(isDark),
               if (showMostLikedBadge) _buildMostLikedBadge(isDark),
               if (showStatusBadge) _buildStatusBadge(isDark),

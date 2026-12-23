@@ -53,8 +53,20 @@ class DhikrGardenViewModel extends ChangeNotifier {
   DhikrGardenViewModel() {
     _service.initLocal();
     _service.myGardenNotifier.addListener(_onServiceUpdated);
+    _service.overlaySelectedTypeNotifier.addListener(_onOverlayTypeSelected);
     _ambientService.isPlayingNotifier.addListener(_onServiceUpdated);
     unawaited(refreshMyGarden());
+  }
+
+  void _onOverlayTypeSelected() {
+    final type = _service.overlaySelectedTypeNotifier.value;
+    if (type == null) return;
+    _service.overlaySelectedTypeNotifier.value = null;
+    if (!_isDisposed && _selectedDhikr != type) {
+      _selectedDhikr = type;
+      _tapFeedback = null;
+      notifyListeners();
+    }
   }
 
   void _onServiceUpdated() {
@@ -242,6 +254,7 @@ class DhikrGardenViewModel extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     _service.myGardenNotifier.removeListener(_onServiceUpdated);
+    _service.overlaySelectedTypeNotifier.removeListener(_onOverlayTypeSelected);
     _ambientService.isPlayingNotifier.removeListener(_onServiceUpdated);
     super.dispose();
   }

@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:adhan/adhan.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:religious_tasks_app/shared/services/telemetry/app_error_reporter.dart';
 import '../models/dhikr_garden.dart';
+import 'garden_contest_service.dart';
 
 class GardenException implements Exception {
   final String message;
@@ -58,9 +61,16 @@ class DhikrGardenService {
   static const String _localBanPermKey = 'dhikr_garden_ban_perm_v1';
   static const String _localBanStageKey = 'dhikr_garden_ban_stage_v1';
   static const String _localBanDurationMinsKey = 'dhikr_garden_ban_dur_mins_v1';
+  static const MethodChannel _overlayChannel = MethodChannel(
+    'religious_tasks_app/native_adhan',
+  );
+  static const String _overlayModeGarden = 'GARDEN_MODE';
 
   final ValueNotifier<DhikrGardenProfile> myGardenNotifier =
       ValueNotifier<DhikrGardenProfile>(const DhikrGardenProfile());
+  final ValueNotifier<bool> overlayActiveNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<GardenDhikrType?> overlaySelectedTypeNotifier =
+      ValueNotifier<GardenDhikrType?>(null);
 
   final Map<int, Map<String, int>> _realmBaselines = <int, Map<String, int>>{};
 
@@ -152,6 +162,8 @@ class DhikrGardenService {
     _requiresHumanVerification = false;
     _realmBaselines.clear();
     myGardenNotifier.value = const DhikrGardenProfile();
+    overlaySelectedTypeNotifier.value = null;
+    unawaited(closeGardenOverlay());
     if (!StorageService.isInitialized) return;
     final prefs = StorageService.instance.prefs;
     await prefs.remove(_profileKey);
@@ -187,7 +199,207 @@ class DhikrGardenService {
     await prefs.setString(_ownerUidKey, uid);
     await prefs.setString(_lastAuthUidKey, uid);
     _loadBaselinesFromPrefs();
+    await consumeOverlayDeltas();
     await fetchOrSyncMyGarden();
+  }
+
+  Future<bool> hasOverlayPermission() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _overlayChannel.invokeMethod<bool>('hasOverlayPermission') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> requestOverlayPermission() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _overlayChannel.invokeMethod<void>('requestOverlayPermission');
+    } catch (_) {}
+  }
+
+  Future<bool> isGardenOverlayActive() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _overlayChannel.invokeMethod<bool>(
+            'isNativeOverlayActive',
+            <String, dynamic>{'mode': _overlayModeGarden},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Map<String, dynamic> _buildOverlaySnapshot({
+    GardenDhikrType? selectedType,
+    int? realmNumber,
+  }) {
+    final cur = myGardenNotifier.value;
+    final effectiveRealm = (realmNumber ?? cur.unlockedRealmsCount)
+        .clamp(1, cur.unlockedRealmsCount);
+    final banRem = activeBanRemaining;
+    final banUntilMs = (!cur.isPermanentlyBanned && banRem > Duration.zero)
+        ? DateTime.now().millisecondsSinceEpoch + banRem.inMilliseconds
+        : 0;
+    final currentCounts = <String, int>{};
+    final targetCounts = <String, int>{};
+    final cooldownsMs = <String, int>{};
+    for (final t in GardenDhikrType.values) {
+      final p = cur.realmDhikrProgress(effectiveRealm, t);
+      currentCounts[t.name] = p.current;
+      targetCounts[t.name] = p.target;
+      cooldownsMs[t.name] = cur.cooldownMsFor(t);
+    }
+    return <String, dynamic>{
+      'ownerUid': _client?.auth.currentUser?.id ?? '',
+      if (selectedType != null) 'selectedType': selectedType.name,
+      'realmNumber': effectiveRealm,
+      'ikhlasRemainder': cur.ikhlasRemainder,
+      'palacesCount': cur.palacesCount,
+      'spamMaxRapidTaps': cur.spamMaxRapidTaps,
+      'spamBanMinutes': cur.spamBanMinutes,
+      'banUntilMs': banUntilMs,
+      'banIsPerm': cur.isPermanentlyBanned,
+      'banStage': cur.spamBanStage,
+      'banDurationMins': cur.effectiveBanDurationMinutes,
+      'currentCounts': currentCounts,
+      'targetCounts': targetCounts,
+      'cooldownsMs': cooldownsMs,
+    };
+  }
+
+  void setOverlayActiveFromNative(bool active) {
+    if (overlayActiveNotifier.value != active) {
+      overlayActiveNotifier.value = active;
+    }
+    if (!active) {
+      unawaited(consumeOverlayDeltas());
+    }
+  }
+
+  Future<void> refreshOverlayActiveState() async {
+    final active = await isGardenOverlayActive();
+    if (overlayActiveNotifier.value != active) {
+      overlayActiveNotifier.value = active;
+    }
+  }
+
+  Future<bool> launchGardenOverlay({
+    required GardenDhikrType selectedType,
+    int? realmNumber,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    await consumeOverlayDeltas();
+    try {
+      final shown = await _overlayChannel.invokeMethod<bool>(
+            'showGardenOverlay',
+            _buildOverlaySnapshot(
+              selectedType: selectedType,
+              realmNumber: realmNumber,
+            ),
+          ) ??
+          false;
+      if (shown) {
+        overlayActiveNotifier.value = true;
+      }
+      return shown;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> syncGardenOverlaySnapshot({
+    GardenDhikrType? selectedType,
+    int? realmNumber,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final active = await isGardenOverlayActive();
+      if (!active) return;
+      await _overlayChannel.invokeMethod<void>(
+        'syncGardenOverlaySnapshot',
+        _buildOverlaySnapshot(
+          selectedType: selectedType,
+          realmNumber: realmNumber,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> closeGardenOverlay() async {
+    overlayActiveNotifier.value = false;
+    if (!Platform.isAndroid) return;
+    try {
+      await _overlayChannel.invokeMethod<void>(
+        'closeNativeOverlay',
+        <String, dynamic>{'mode': _overlayModeGarden},
+      );
+    } catch (_) {}
+  }
+
+  Future<int> consumeOverlayDeltas({
+    bool immediateSync = true,
+    bool syncBackToOverlay = true,
+  }) async {
+    if (!Platform.isAndroid) return 0;
+    initLocal();
+    final currentUid = _client?.auth.currentUser?.id;
+    if (currentUid == null || currentUid.isEmpty) return 0;
+    try {
+      final res = await _overlayChannel.invokeMapMethod<String, dynamic>(
+        'consumeGardenOverlayDelta',
+      );
+      if (res == null) return 0;
+      final ownerUid = res['ownerUid']?.toString() ?? '';
+      if (ownerUid.isNotEmpty && ownerUid != currentUid) {
+        return 0;
+      }
+
+      final rawSelectedType = res['selectedType']?.toString() ?? '';
+      GardenDhikrType? syncedType;
+      for (final t in GardenDhikrType.values) {
+        if (t.name == rawSelectedType) {
+          syncedType = t;
+          break;
+        }
+      }
+
+      var totalAdded = 0;
+      for (final type in GardenDhikrType.values) {
+        final count = ((res[type.name] as num?)?.toInt() ?? 0).clamp(0, 5000);
+        if (count > 0) {
+          _applyLocalPlant(type, count);
+          totalAdded += count;
+        }
+      }
+
+      if (syncedType != null && (overlayActiveNotifier.value || totalAdded > 0)) {
+        overlaySelectedTypeNotifier.value = syncedType;
+      }
+
+      final banTriggered = res['banTriggered'] == true;
+      if (banTriggered && !isCurrentlyBanned) {
+        _triggerRapidTapBan();
+      }
+
+      if (totalAdded > 0) {
+        if (immediateSync) {
+          flushLocalPersist();
+          unawaited(syncWithCloud());
+        }
+        if (syncBackToOverlay) {
+          unawaited(syncGardenOverlaySnapshot());
+        }
+      } else if (banTriggered && syncBackToOverlay) {
+        unawaited(syncGardenOverlaySnapshot());
+      }
+      return totalAdded;
+    } catch (_) {
+      return 0;
+    }
   }
 
   void initLocal() {
@@ -587,6 +799,13 @@ class DhikrGardenService {
 
   GardenTapOutcome plantInteractive(GardenDhikrType type) {
     initLocal();
+    if (overlayActiveNotifier.value) {
+      return const GardenTapOutcome(
+        accepted: false,
+        feedbackMessage:
+            'الفقاعة العائمة شغّالة الآن — سبّح منها أو اقفلها (✕) عشان ترجع تغرس من هنا 🤍',
+      );
+    }
     if (!hasAuthenticatedSession) {
       return const GardenTapOutcome(
         accepted: false,
@@ -1002,6 +1221,14 @@ class DhikrGardenService {
   }
 
   void _scheduleSync() {
+    if (GardenContestService.instance.hasActiveContest) {
+      if (_syncDebounce?.isActive ?? false) return;
+      _syncDebounce = Timer(const Duration(milliseconds: 2500), () {
+        _syncDebounce = null;
+        unawaited(syncWithCloud());
+      });
+      return;
+    }
     _syncDebounce?.cancel();
     _syncDebounce = Timer(const Duration(seconds: 6), () {
       unawaited(syncWithCloud());

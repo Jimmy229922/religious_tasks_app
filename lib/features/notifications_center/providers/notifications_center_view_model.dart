@@ -39,6 +39,7 @@ class NotificationsCenterViewModel extends ChangeNotifier {
   final Set<String> _readIds = <String>{};
   final Set<String> _alertedIds = <String>{};
   final Set<String> _dismissedIds = <String>{};
+  final Set<String> _inFlightEvents = <String>{};
   DateTime? _installCutoff;
   PrayerTimes? _lastPrayerTimes;
   int? _morningCustomHour;
@@ -777,6 +778,9 @@ class NotificationsCenterViewModel extends ChangeNotifier {
     final recorded = (prefs.getStringList(storageKey) ?? const <String>[]).toSet();
     if (recorded.contains(notificationId)) return;
 
+    final flightKey = '$eventType:$notificationId';
+    if (!_inFlightEvents.add(flightKey)) return;
+
     try {
       await _service.trackEvent(
         notificationId: notificationId,
@@ -790,7 +794,10 @@ class NotificationsCenterViewModel extends ChangeNotifier {
             ? list.sublist(list.length - _maxStoredIds)
             : list,
       );
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _inFlightEvents.remove(flightKey);
+    }
   }
 
   Future<void> recordNotificationClicked(AppInboxNotification item) async {

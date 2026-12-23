@@ -10,6 +10,7 @@ class AppRouteTracker extends NavigatorObserver {
   static const String customTasbeehRoute = '/custom_tasbeeh';
   static const String nearbyMosquesRoute = '/nearby_mosques';
   static const String qiblaRoute = '/qibla';
+  static const String supportRoute = '/support';
 
   static const Map<int, String> _homeTabRoutes = <int, String>{
     0: '/tab/home',

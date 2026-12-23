@@ -6,6 +6,18 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+class GardenSpritePack {
+  final String id;
+  final int version;
+  final Map<String, String> files;
+
+  const GardenSpritePack({
+    required this.id,
+    required this.version,
+    required this.files,
+  });
+}
+
 class GardenRealmPackEntry {
   final int realm;
   final String file;
@@ -16,6 +28,10 @@ class GardenRealmPackEntry {
   final double palaceY;
   final double riverX;
   final String spriteStyle;
+  final String spritePack;
+  final String riverSprite;
+  final double riverTopY;
+  final double riverWidthFactor;
 
   const GardenRealmPackEntry({
     required this.realm,
@@ -27,11 +43,16 @@ class GardenRealmPackEntry {
     required this.palaceY,
     required this.riverX,
     required this.spriteStyle,
+    this.spritePack = '',
+    this.riverSprite = '',
+    this.riverTopY = 0.0,
+    this.riverWidthFactor = 0.0,
   });
 
   bool get isRoyalSprites => spriteStyle == 'royal';
   bool get isBlendSprites => spriteStyle == 'blend';
-  bool get usesRoyalStructures => isRoyalSprites || isBlendSprites;
+  bool get isV3Sprites => spriteStyle == 'v3';
+  bool get usesRoyalStructures => isRoyalSprites || isBlendSprites || isV3Sprites;
 
   static double _parseClamped(
     dynamic raw,
@@ -61,6 +82,13 @@ class GardenRealmPackEntry {
     return true;
   }
 
+  static String _sanitizeId(dynamic raw) {
+    final value = raw?.toString().trim().toLowerCase() ?? '';
+    if (value.isEmpty) return '';
+    final ok = RegExp(r'^[a-z0-9_-]+$').hasMatch(value);
+    return ok ? value : '';
+  }
+
   factory GardenRealmPackEntry.fromMap(Map<String, dynamic> map) {
     final realmRaw = map['realm'];
     final realm = realmRaw is num
@@ -71,8 +99,11 @@ class GardenRealmPackEntry {
     final spriteStyle = switch (rawStyle) {
       'royal' => 'royal',
       'blend' => 'blend',
+      'v3' => 'v3',
       _ => 'classic',
     };
+    final riverTopRaw = map['riverTopY'];
+    final riverWidthRaw = map['riverWidthFactor'];
     return GardenRealmPackEntry(
       realm: realm,
       file: _isSafeRelativePath(rawFile) ? rawFile : '',
@@ -80,9 +111,16 @@ class GardenRealmPackEntry {
       isNight: map['isNight'] == true,
       isSunset: map['isSunset'] == true,
       palaceX: _parseClamped(map['palaceX'], 0.50, 0.22, 0.78),
-      palaceY: _parseClamped(map['palaceY'], 0.49, 0.42, 0.56),
+      palaceY: _parseClamped(map['palaceY'], 0.49, 0.42, 0.60),
       riverX: _parseClamped(map['riverX'], 0.50, 0.22, 0.78),
       spriteStyle: spriteStyle,
+      spritePack: _sanitizeId(map['spritePack']),
+      riverSprite: _sanitizeId(map['riverSprite']),
+      riverTopY:
+          riverTopRaw == null ? 0.0 : _parseClamped(riverTopRaw, 0.0, 0.35, 0.85),
+      riverWidthFactor: riverWidthRaw == null
+          ? 0.0
+          : _parseClamped(riverWidthRaw, 0.0, 0.15, 0.65),
     );
   }
 }
@@ -108,9 +146,13 @@ class GardenThemePackService {
   Directory? _packDir;
   String _baseUrl = _defaultBaseUrl;
   Map<int, GardenRealmPackEntry> _entries = <int, GardenRealmPackEntry>{};
+  Map<String, GardenSpritePack> _spritePacks = <String, GardenSpritePack>{};
   final Set<int> _cachedRealms = <int>{};
+  final Map<String, Set<String>> _cachedSprites = <String, Set<String>>{};
   final Set<int> _inFlightRealms = <int>{};
+  final Set<String> _inFlightSpritePacks = <String>{};
   final Map<int, DateTime> _failedRealmAt = <int, DateTime>{};
+  final Map<String, DateTime> _failedSpritePackAt = <String, DateTime>{};
   bool _initialized = false;
   Future<void>? _initFuture;
   bool _isFetchingManifest = false;
@@ -165,6 +207,41 @@ class GardenThemePackService {
     final entry = _entries[realmNumber];
     if (entry == null || entry.file.isEmpty) return null;
     return File('${packDir.path}/${entry.file}');
+  }
+
+  bool isSpritePackReady(String packId) {
+    if (packId.isEmpty) return false;
+    final pack = _spritePacks[packId];
+    if (pack == null || pack.files.isEmpty) return false;
+    final cached = _cachedSprites[packId];
+    return cached != null && cached.length >= pack.files.length;
+  }
+
+  File? cachedSpriteFileFor(String packId, String spriteKey) {
+    final packDir = _packDir;
+    if (packDir == null || packId.isEmpty || spriteKey.isEmpty) return null;
+    final cached = _cachedSprites[packId];
+    if (cached == null || !cached.contains(spriteKey)) return null;
+    final relPath = _spritePacks[packId]?.files[spriteKey];
+    if (relPath == null || relPath.isEmpty) return null;
+    return File('${packDir.path}/$relPath');
+  }
+
+  void markSpriteCacheInvalid(String packId, String spriteKey) {
+    final cached = _cachedSprites[packId];
+    if (cached == null || !cached.remove(spriteKey)) return;
+    _failedSpritePackAt.remove(packId);
+    final packDir = _packDir;
+    final relPath = _spritePacks[packId]?.files[spriteKey];
+    if (packDir != null && relPath != null && relPath.isNotEmpty) {
+      final file = File('${packDir.path}/$relPath');
+      unawaited(
+        file.exists().then((exists) async {
+          if (exists) await file.delete();
+        }).catchError((_) {}),
+      );
+    }
+    _scheduleBumpVersion();
   }
 
   void markRealmCacheInvalid(int realmNumber) {
@@ -228,13 +305,16 @@ class GardenThemePackService {
     final orderedRealms = <int>[
       currentRealm,
       if (prefetchRealm != currentRealm) prefetchRealm,
-      for (int r = currentRealm - 1; r >= 1; r--) r,
     ];
     final now = DateTime.now();
     final queue = <GardenRealmPackEntry>[];
+    final neededSpritePacks = <String>{};
     for (final r in orderedRealms) {
       final entry = _entries[r];
       if (entry == null || entry.file.isEmpty) continue;
+      if (entry.spritePack.isNotEmpty) {
+        neededSpritePacks.add(entry.spritePack);
+      }
       if (_cachedRealms.contains(r) || _inFlightRealms.contains(r)) continue;
       final failedAt = _failedRealmAt[r];
       if (failedAt != null && now.difference(failedAt) < _realmFailureCooldown) {
@@ -242,40 +322,125 @@ class GardenThemePackService {
       }
       queue.add(entry);
     }
-    if (queue.isEmpty) return;
 
-    var cursor = 0;
-    Future<void> worker() async {
-      while (cursor < queue.length) {
-        final entry = queue[cursor++];
-        await _downloadRealm(entry);
+    final futures = <Future<void>>[];
+    if (queue.isNotEmpty) {
+      var cursor = 0;
+      Future<void> worker() async {
+        while (cursor < queue.length) {
+          final entry = queue[cursor++];
+          await _downloadRealm(entry);
+        }
       }
-    }
 
-    final workerCount = queue.length < _maxConcurrentDownloads
-        ? queue.length
-        : _maxConcurrentDownloads;
-    await Future.wait(List.generate(workerCount, (_) => worker()));
+      final workerCount = queue.length < _maxConcurrentDownloads
+          ? queue.length
+          : _maxConcurrentDownloads;
+      futures.addAll(List.generate(workerCount, (_) => worker()));
+    }
+    for (final packId in neededSpritePacks) {
+      futures.add(_ensureSpritePackDownloaded(packId));
+    }
+    if (futures.isNotEmpty) {
+      await Future.wait(futures);
+    }
   }
 
   Future<void> ensureRealmDownloaded(int realmNumber) async {
     if (realmNumber <= 0) return;
     await initLocal();
-    if (_cachedRealms.contains(realmNumber) ||
-        _inFlightRealms.contains(realmNumber)) {
-      return;
-    }
     if (!_entries.containsKey(realmNumber)) {
       await refreshManifestIfNeeded();
     }
     final entry = _entries[realmNumber];
     if (entry == null || entry.file.isEmpty) return;
-    final failedAt = _failedRealmAt[realmNumber];
+
+    final futures = <Future<void>>[];
+    if (!_cachedRealms.contains(realmNumber) &&
+        !_inFlightRealms.contains(realmNumber)) {
+      final failedAt = _failedRealmAt[realmNumber];
+      if (failedAt == null ||
+          DateTime.now().difference(failedAt) >= _realmFailureCooldown) {
+        futures.add(_downloadRealm(entry));
+      }
+    }
+    if (entry.spritePack.isNotEmpty) {
+      futures.add(_ensureSpritePackDownloaded(entry.spritePack));
+    }
+    if (futures.isNotEmpty) {
+      await Future.wait(futures);
+    }
+  }
+
+  Future<void> _ensureSpritePackDownloaded(String packId) async {
+    final packDir = _packDir;
+    final pack = _spritePacks[packId];
+    if (packDir == null || pack == null || pack.files.isEmpty) return;
+    if (isSpritePackReady(packId) || _inFlightSpritePacks.contains(packId)) {
+      return;
+    }
+    final failedAt = _failedSpritePackAt[packId];
     if (failedAt != null &&
         DateTime.now().difference(failedAt) < _realmFailureCooldown) {
       return;
     }
-    await _downloadRealm(entry);
+
+    _inFlightSpritePacks.add(packId);
+    try {
+      final cachedSet = _cachedSprites.putIfAbsent(packId, () => <String>{});
+      final missing = pack.files.entries
+          .where((e) => !cachedSet.contains(e.key))
+          .toList();
+      if (missing.isEmpty) return;
+
+      final base = _baseUrl.endsWith('/') ? _baseUrl : '$_baseUrl/';
+      var cursor = 0;
+      var anyFailure = false;
+      var downloadedAny = false;
+
+      Future<void> worker() async {
+        while (cursor < missing.length) {
+          final item = missing[cursor++];
+          try {
+            final uri = Uri.parse('$base${item.value}');
+            if (uri.scheme != 'https') {
+              anyFailure = true;
+              continue;
+            }
+            final response = await http.get(uri).timeout(_requestTimeout);
+            if (response.statusCode != 200) {
+              anyFailure = true;
+              continue;
+            }
+            final bytes = response.bodyBytes;
+            if (!_isValidWebp(bytes)) {
+              anyFailure = true;
+              continue;
+            }
+            final target = File('${packDir.path}/${item.value}');
+            await _writeFileAtomically(target, bytes);
+            cachedSet.add(item.key);
+            downloadedAny = true;
+          } catch (_) {
+            anyFailure = true;
+          }
+        }
+      }
+
+      final workerCount = missing.length < _maxConcurrentDownloads
+          ? missing.length
+          : _maxConcurrentDownloads;
+      await Future.wait(List.generate(workerCount, (_) => worker()));
+
+      if (isSpritePackReady(packId)) {
+        _failedSpritePackAt.remove(packId);
+        if (downloadedAny) _bumpVersion();
+      } else if (anyFailure) {
+        _failedSpritePackAt[packId] = DateTime.now();
+      }
+    } finally {
+      _inFlightSpritePacks.remove(packId);
+    }
   }
 
   Future<void> _downloadRealm(GardenRealmPackEntry entry) async {
@@ -337,6 +502,40 @@ class GardenThemePackService {
       }
       if (parsed.isEmpty) return false;
       _entries = parsed;
+
+      final parsedPacks = <String, GardenSpritePack>{};
+      final rawSpritePacks = map['spritePacks'];
+      if (rawSpritePacks is Map) {
+        for (final entry in rawSpritePacks.entries) {
+          final packId = GardenRealmPackEntry._sanitizeId(entry.key);
+          if (packId.isEmpty || entry.value is! Map) continue;
+          final packMap = Map<String, dynamic>.from(entry.value as Map);
+          final versionRaw = packMap['version'];
+          final version = versionRaw is num
+              ? versionRaw.toInt()
+              : (int.tryParse(versionRaw?.toString() ?? '') ?? 1);
+          final rawFiles = packMap['files'];
+          if (rawFiles is! Map) continue;
+          final files = <String, String>{};
+          for (final fileEntry in rawFiles.entries) {
+            final key = GardenRealmPackEntry._sanitizeId(fileEntry.key);
+            final relPath = fileEntry.value?.toString().trim() ?? '';
+            if (key.isEmpty ||
+                !GardenRealmPackEntry._isSafeRelativePath(relPath)) {
+              continue;
+            }
+            files[key] = relPath;
+          }
+          if (files.isNotEmpty) {
+            parsedPacks[packId] = GardenSpritePack(
+              id: packId,
+              version: version,
+              files: files,
+            );
+          }
+        }
+      }
+      _spritePacks = parsedPacks;
       return true;
     } catch (_) {
       return false;
@@ -360,6 +559,24 @@ class GardenThemePackService {
     _cachedRealms
       ..clear()
       ..addAll(nextCached);
+
+    final nextSprites = <String, Set<String>>{};
+    for (final pack in _spritePacks.values) {
+      final cachedKeys = <String>{};
+      for (final fileEntry in pack.files.entries) {
+        final file = File('${packDir.path}/${fileEntry.value}');
+        if (await file.exists()) {
+          final len = await file.length();
+          if (len > _minValidImageBytes) {
+            cachedKeys.add(fileEntry.key);
+          }
+        }
+      }
+      nextSprites[pack.id] = cachedKeys;
+    }
+    _cachedSprites
+      ..clear()
+      ..addAll(nextSprites);
   }
 
   bool _isValidWebp(List<int> bytes) {

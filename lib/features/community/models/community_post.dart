@@ -1,3 +1,4 @@
+import 'package:religious_tasks_app/features/garden/models/garden_contest.dart';
 import 'verification_badge.dart';
 
 enum CommunityPostStatus { pending, approved, rejected, needsEdit }
@@ -67,6 +68,7 @@ class CommunityPost {
   final String authorId;
   final String authorName;
   final AccountBadgeStatus authorBadge;
+  final LegendaryAward? authorAward;
   final String content;
   final CommunityPostCategory category;
   final CommunityPostStatus status;
@@ -85,6 +87,7 @@ class CommunityPost {
     required this.authorId,
     required this.authorName,
     this.authorBadge = AccountBadgeStatus.none,
+    this.authorAward,
     required this.content,
     this.category = CommunityPostCategory.thought,
     required this.status,
@@ -115,6 +118,7 @@ class CommunityPost {
   CommunityPost copyWith({
     String? authorName,
     AccountBadgeStatus? authorBadge,
+    LegendaryAward? authorAward,
     CommunityPostCategory? category,
     int? likesCount,
     bool? isLikedByMe,
@@ -124,6 +128,7 @@ class CommunityPost {
       authorId: authorId,
       authorName: authorName ?? this.authorName,
       authorBadge: authorBadge ?? this.authorBadge,
+      authorAward: authorAward ?? this.authorAward,
       content: content,
       category: category ?? this.category,
       status: status,
@@ -144,6 +149,7 @@ class CommunityPost {
     String? currentUserId,
     Set<String> likedPostIds = const {},
     Map<String, AccountBadgeStatus> authorBadges = const {},
+    Map<String, LegendaryAward> authorAwards = const {},
   }) {
     final id = map['id']?.toString() ?? '';
     final authorId = map['author_id']?.toString() ?? '';
@@ -165,6 +171,7 @@ class CommunityPost {
       authorId: authorId,
       authorName: map['author_name']?.toString() ?? 'مستخدم',
       authorBadge: authorBadges[authorId] ?? AccountBadgeStatus.none,
+      authorAward: authorAwards[authorId],
       content: map['content']?.toString() ?? '',
       category: CommunityPostCategory.fromString(
         map['category']?.toString(),

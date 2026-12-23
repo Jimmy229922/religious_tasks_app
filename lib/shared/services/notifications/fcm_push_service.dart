@@ -147,12 +147,13 @@ class FcmPushService {
         unawaited(_syncTokenToSupabase(newToken, force: true));
       });
 
+      _bindAuthListener();
+
       final token = await messaging.getToken();
       if (token != null && token.isNotEmpty) {
         await _syncTokenToSupabase(token);
       }
 
-      _bindAuthListener();
       await _ensureTopicSubscribed(messaging);
       _initialized = true;
       unawaited(_flushPendingSchedule(force: false));
@@ -195,10 +196,14 @@ class FcmPushService {
       final client = Supabase.instance.client;
       _authSub = client.auth.onAuthStateChange.listen((data) async {
         if (data.event == AuthChangeEvent.initialSession) return;
-        final token =
-            _lastSyncedToken ?? await FirebaseMessaging.instance.getToken();
-        if (token != null && token.isNotEmpty) {
-          await _syncTokenToSupabase(token);
+        try {
+          final token =
+              _lastSyncedToken ?? await FirebaseMessaging.instance.getToken();
+          if (token != null && token.isNotEmpty) {
+            await _syncTokenToSupabase(token);
+          }
+        } catch (e) {
+          debugPrint('FCM auth token sync failed: $e');
         }
       });
     } catch (_) {}

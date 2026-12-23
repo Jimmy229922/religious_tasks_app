@@ -376,9 +376,13 @@ export async function buildCircleUserCardPayload(shortId: string): Promise<{
     .filter(Boolean)
     .join('\n');
 
+  const targetUid = String(r.user_id ?? '').trim();
   const kb: Array<Array<Record<string, string>>> = [
     ...(isBanned
       ? [[{ text: '🔓 فك الحظر وتصفير المخالفات', callback_data: `crc_unban:${sid}` }]]
+      : []),
+    ...(targetUid
+      ? [[{ text: '✉️ إرسال رسالة خاصة لهذا المستخدم', callback_data: `dm_user:${targetUid}` }]]
       : []),
     [
       { text: '⛔ حظر 5 د', callback_data: `crc_ban:${sid}:5` },

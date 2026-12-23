@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 
+import 'package:religious_tasks_app/features/garden/services/garden_contest_service.dart';
 import '../models/community_post.dart';
 import '../models/community_quota.dart';
 import 'referral_verification_service.dart';
@@ -272,9 +273,12 @@ class CommunityService {
         : _fetchMyLikedPostIds(client, uid, postIds);
     final badgesFuture =
         ReferralVerificationService.instance.fetchAuthorBadges(authorIds);
+    final awardsFuture =
+        GardenContestService.instance.fetchAuthorAwards(authorIds);
 
     final fetchedLikedIds = await likesFuture;
     final authorBadges = await badgesFuture;
+    final authorAwards = await awardsFuture;
     final effectiveLikedIds =
         fetchedLikedIds ?? Set<String>.from(_verifiedLikedPostIds);
 
@@ -285,6 +289,7 @@ class CommunityService {
             currentUserId: uid,
             likedPostIds: effectiveLikedIds,
             authorBadges: authorBadges,
+            authorAwards: authorAwards,
           ),
         )
         .toList(growable: false);

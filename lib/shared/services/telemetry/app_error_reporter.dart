@@ -133,6 +133,15 @@ class AppErrorReporter {
       return true;
     }
 
+    final isFcmTransient = (lowerMsg.contains('firebase_messaging') ||
+            lowerSrc.contains('fcmpushservice') ||
+            lowerStack.contains('firebase_messaging')) &&
+        (lowerMsg.contains('service_not_available') ||
+            lowerMsg.contains('fis_auth_error'));
+    if (isFcmTransient) {
+      return true;
+    }
+
     final isNetworkTimeout =
         error is TimeoutException || lowerMsg.contains('timeoutexception');
     if (isNetworkTimeout) {

@@ -520,6 +520,7 @@ export async function buildGardenUserCardPayload(userId: string): Promise<{
           ? { text: '✅ إلغاء الإخفاء وإظهاره', callback_data: `grd_hide:${uid}:0` }
           : { text: '🚫 إخفاء البستان من المعرض', callback_data: `grd_hide:${uid}:1` },
       ],
+      [{ text: '✉️ إرسال رسالة خاصة لهذا المستخدم', callback_data: `dm_user:${uid}` }],
       [
         { text: '👥 كل المستخدمين', callback_data: 'grd_uall:0' },
         { text: '🔙 القائمة الرئيسية', callback_data: 'grd_list:1' },

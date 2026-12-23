@@ -9,15 +9,24 @@ import { buildVideosOverviewPayload, handleVideosCallback, handleVideosReply } f
 import { buildTabsOverviewPayload, handleTabsCallback } from './tabs.ts';
 import { notifyMultiDeviceLoginToTelegram } from './session_alerts.ts';
 import { buildErrorsOverviewPayload, handleErrorsCallback, handleErrorsReply, notifyErrorToTelegram } from './errors.ts';
+import {
+  buildContestOverviewPayload,
+  handleContestCallback,
+  handleContestReply,
+  notifyContestJoinToTelegram,
+} from './contest.ts';
+import { buildSupportOverviewPayload, handleSupportCallback, handleSupportReply, notifySupportTicketToTelegram } from './support.ts';
 
 let commandsSynced = false;
 
 const BOT_COMMANDS = [
   { command: 'notify', description: '📢 إرسال إشعار عام أو تفاعلي للتطبيق' },
   { command: 'errors', description: '🐞 لوحة متابعة أعطال وأخطاء التطبيق' },
+  { command: 'support', description: '💬 إدارة والرد على رسائل الدعم والاقتراحات' },
   { command: 'videos', description: '🎬 إدارة الفيديوهات ومنشئ المحتوى' },
   { command: 'verify', description: '☑️ إدارة توثيق الحسابات والدعوات (ذهبي / أزرق / رصاصي)' },
   { command: 'garden', description: '🌴 إدارة وإحصائيات بستان الذكر والمواسم' },
+  { command: 'contest', description: '🏆 إدارة مسابقات بستان الذكر والجوائز والألقاب' },
   { command: 'tasbeeh', description: '📿 إدارة وحظر تحدي المليون (السبحة الإلكترونية)' },
   { command: 'circles', description: '🤲 إدارة وحظر حلقات الصدقة الجارية والذكر' },
   { command: 'tabs', description: '📱 إظهار وإخفاء عناصر الشريط السفلي' },
@@ -132,10 +141,25 @@ async function handleDatabaseWebhook(
     });
   }
 
+  if (String(body.cron_type ?? '') === 'support_ticket_alert') {
+    const ticket = (body.ticket ?? {}) as Record<string, unknown>;
+    await notifySupportTicketToTelegram({ ticket, botToken, chatId });
+    return new Response(JSON.stringify({ ok: true, notified: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   const eventType = String(body.type ?? '').toUpperCase();
   const table = String(body.table ?? '');
   const record = (body.record ?? {}) as Record<string, unknown>;
   const oldRecord = (body.old_record ?? {}) as Record<string, unknown>;
+
+  if (table === 'garden_contest_participants' && eventType === 'INSERT') {
+    await notifyContestJoinToTelegram({ record, botToken, chatId });
+    return new Response(JSON.stringify({ ok: true, notified: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 
   if (table === 'community_posts') {
     const postId = String(record.id ?? '');
@@ -544,6 +568,32 @@ async function handleTelegramMessage(
     });
   }
 
+  if (cmd === '/contest' || cmd === '/المسابقة' || cmd === '/المسابقات') {
+    const panel = await buildContestOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (cmd === '/support' || cmd === '/الدعم' || cmd === '/دعم') {
+    const panel = await buildSupportOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   if (cmd === '/dashboard' || cmd === '/لوحة_التحكم' || cmd === '/اللوحة') {
     await ensureTelegramCommands(botToken, allowedChatId, true);
     const code = await issueDashboardOtp();
@@ -700,6 +750,170 @@ async function handleTelegramMessage(
       replyText,
       botToken,
       allowedChatId,
+    });
+  }
+
+  if (
+    replyText.includes('#cnt_new') ||
+    /#cnt_(et|em|er|ed):/i.test(replyText)
+  ) {
+    return handleContestReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#sup_')) {
+    return handleSupportReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#dm_search')) {
+    const q = text.trim();
+    if (q.length < 2) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ يرجى كتابة حرفين على الأقل (اسم أو إيميل أو رمز دعوة).',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const encoded = encodeURIComponent(q);
+    const res = await supabaseRest(
+      `user_verification_records?or=(email.ilike.*${encoded}*,display_name.ilike.*${encoded}*,referral_code.ilike.*${encoded}*)&limit=10&select=user_id,display_name,email,referral_code`,
+    );
+    const rows = res.ok
+      ? ((await res.json()) as Array<Record<string, unknown>>)
+      : [];
+    if (rows.length === 0) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: `🔍 لم يتم العثور على مستخدم مطابق لـ «${escapeHtml(q)}».`,
+        parse_mode: 'HTML',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const lines: string[] = [`🔍 <b>اختر المستخدم لإرسال إشعار خاص:</b>`, ''];
+    const kb: Array<Array<Record<string, string>>> = [];
+    rows.forEach((r, idx) => {
+      const uid = String(r.user_id ?? '');
+      const name = String(r.display_name ?? '').trim();
+      const email = String(r.email ?? '').trim();
+      const label = name || email || uid.slice(0, 8);
+      const shortLabel = label.length > 30 ? `${label.slice(0, 30)}...` : label;
+      lines.push(
+        `${idx + 1}. <b>${escapeHtml(name || 'مستخدم')}</b>${email ? ` (<code>${escapeHtml(email)}</code>)` : ''}`,
+      );
+      kb.push([
+        {
+          text: `✉️ ${shortLabel}`,
+          callback_data: `dm_user:${uid}`,
+        },
+      ]);
+    });
+    kb.push([
+      { text: '👥 عرض كل المستخدمين', callback_data: 'dm_list:0' },
+      { text: '🔙 رجوع لقائمة الإشعار', callback_data: 'notif_menu:main' },
+    ]);
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: lines.join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: kb },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const dmSendMatch = replyText.match(/#dm_send:([0-9a-fA-F-]+)/);
+  if (dmSendMatch) {
+    const targetUserId = dmSendMatch[1].trim();
+    const rawLines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (rawLines.length === 0) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ يرجى كتابة نص الرسالة.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const title = (
+      rawLines.length >= 2 ? rawLines[0] : 'رسالة من إدارة رفيق المسلم'
+    ).slice(0, 120);
+    const bodyText = (
+      rawLines.length >= 2 ? rawLines.slice(1).join('\n') : rawLines[0]
+    ).slice(0, 1180);
+    if (bodyText.length < 2) {
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: '⚠️ يرجى كتابة رسالة من حرفين على الأقل.',
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    const expiresAt = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
+    const createRes = await supabaseRest('app_notifications', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        title,
+        body: bodyText,
+        kind: 'interactive',
+        target_user_id: targetUserId,
+        action_type: 'none',
+        action_target: null,
+        action_label: null,
+        response_status: 'none',
+        is_active: true,
+        expires_at: expiresAt,
+      }),
+    });
+    if (!createRes.ok) {
+      const errText = await createRes.text();
+      await callTelegram(botToken, 'sendMessage', {
+        chat_id: allowedChatId,
+        text: `❌ تعذر إرسال الإشعار الخاص:\n<code>${escapeHtml(errText)}</code>`,
+        parse_mode: 'HTML',
+      });
+      return new Response(JSON.stringify({ ok: false }), { status: 500 });
+    }
+    const insertedRows = (await createRes.json()) as Array<Record<string, unknown>>;
+    const createdId = String(insertedRows[0]?.id ?? '');
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: [
+        '✅ <b>تم إرسال الرسالة الخاصة بنجاح!</b>',
+        `📌 <b>العنوان:</b> ${escapeHtml(title)}`,
+        `📝 <b>النص:</b> ${escapeHtml(bodyText)}`,
+        `👤 <b>المستلم:</b> <code>${escapeHtml(targetUserId)}</code>`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: createdId
+        ? {
+            inline_keyboard: [
+              [
+                {
+                  text: '📊 عرض الإحصائيات',
+                  callback_data: `notif_stats:${createdId}`,
+                },
+                {
+                  text: '🗑️ إخفاء الإشعار عن المستخدم',
+                  callback_data: `deactivate_notif:${createdId}`,
+                },
+              ],
+            ],
+          }
+        : undefined,
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
     });
   }
 
@@ -1332,6 +1546,198 @@ async function handleTelegramCallback(
       messageId,
       botToken,
       allowedChatId,
+    });
+  }
+
+  if (action.startsWith('cnt_')) {
+    return handleContestCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('sup_')) {
+    return handleSupportCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action === 'dm_list') {
+    const pageRaw = Number(targetId.trim() || '0');
+    const safePage = Number.isFinite(pageRaw) && pageRaw >= 0 ? Math.floor(pageRaw) : 0;
+    const pageSize = 10;
+    const offset = safePage * pageSize;
+
+    const [countRes, listRes] = await Promise.all([
+      supabaseRest('user_verification_records?select=user_id', {
+        headers: { Prefer: 'count=exact', Range: '0-0' },
+      }),
+      supabaseRest(
+        `user_verification_records?order=created_at.desc&limit=${pageSize}&offset=${offset}&select=user_id,display_name,email,referral_code`,
+      ),
+    ]);
+    const contentRange = countRes.headers.get('content-range') ?? '';
+    const totalMatch = contentRange.match(/\/(\d+)$/);
+    const totalUsers = totalMatch ? Number(totalMatch[1]) : 0;
+    const totalPages = Math.max(1, Math.ceil(totalUsers / pageSize));
+    const rows = listRes.ok
+      ? ((await listRes.json()) as Array<Record<string, unknown>>)
+      : [];
+
+    const lines: string[] = [
+      '👤 <b>قائمة كل المستخدمين — اختر مستخدماً لإرسال رسالة خاصة</b>',
+      `📊 إجمالي الحسابات: <b>${totalUsers}</b> • صفحة <b>${safePage + 1}/${totalPages}</b>`,
+      '',
+    ];
+    const kb: Array<Array<Record<string, string>>> = [
+      [{ text: '🔍 بحث بالاسم / الإيميل / الكود', callback_data: 'dm_search:prompt' }],
+    ];
+
+    if (rows.length === 0) {
+      lines.push('لا توجد حسابات في هذه الصفحة.');
+    } else {
+      rows.forEach((r, idx) => {
+        const uid = String(r.user_id ?? '');
+        const name = String(r.display_name ?? '').trim();
+        const email = String(r.email ?? '').trim();
+        const num = offset + idx + 1;
+        const label = name || email || uid.slice(0, 8);
+        const shortLabel = label.length > 26 ? `${label.slice(0, 26)}...` : label;
+        lines.push(
+          `${num}. <b>${escapeHtml(name || 'مستخدم')}</b>${email ? ` (<code>${escapeHtml(email)}</code>)` : ''}`,
+        );
+        kb.push([
+          {
+            text: `✉️ ${num}. ${shortLabel}`,
+            callback_data: `dm_user:${uid}`,
+          },
+        ]);
+      });
+    }
+
+    const navRow: Array<Record<string, string>> = [];
+    if (safePage > 0) {
+      navRow.push({ text: '⬅️ السابق', callback_data: `dm_list:${safePage - 1}` });
+    }
+    navRow.push({ text: '🔄 تحديث', callback_data: `dm_list:${safePage}` });
+    if ((safePage + 1) * pageSize < totalUsers) {
+      navRow.push({ text: 'التالي ➡️', callback_data: `dm_list:${safePage + 1}` });
+    }
+    kb.push(navRow);
+    kb.push([{ text: '🔙 رجوع لقائمة الإشعار', callback_data: 'notif_menu:main' }]);
+
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: `صفحة ${safePage + 1}/${totalPages}`,
+    });
+    const method = messageId != null ? 'editMessageText' : 'sendMessage';
+    await callTelegram(botToken, method, {
+      chat_id: allowedChatId,
+      ...(messageId != null ? { message_id: messageId } : {}),
+      text: lines.join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: kb },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'dm_search') {
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'اكتب اسم المستخدم أو الإيميل 🔍',
+    });
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: [
+        '🔍 <b>البحث عن مستخدم لإرسال إشعار خاص</b>',
+        'اكتب في الرد: اسم المستخدم أو إيميله أو رمز الدعوة:',
+        '',
+        '#dm_search',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: 'مثلاً: أحمد أو name@gmail.com...',
+      },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (action === 'dm_user') {
+    const uid = targetId.trim();
+    if (!uid) {
+      await callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'معرّف المستخدم غير صالح.',
+        show_alert: true,
+      });
+      return new Response(JSON.stringify({ ok: true }));
+    }
+    let userLabel = uid.slice(0, 8);
+    try {
+      const uRes = await supabaseRest(
+        `user_verification_records?user_id=eq.${encodeURIComponent(uid)}&select=display_name,email&limit=1`,
+      );
+      if (uRes.ok) {
+        const uRows = (await uRes.json()) as Array<Record<string, unknown>>;
+        if (uRows.length > 0) {
+          const n = String(uRows[0].display_name ?? '').trim();
+          const em = String(uRows[0].email ?? '').trim();
+          userLabel = n && em ? `${n} (${em})` : (n || em || userLabel);
+        }
+      }
+      if (userLabel === uid.slice(0, 8)) {
+        const cpRes = await supabaseRest(
+          `community_profiles?user_id=eq.${encodeURIComponent(uid)}&select=display_name&limit=1`,
+        );
+        if (cpRes.ok) {
+          const cpRows = (await cpRes.json()) as Array<Record<string, unknown>>;
+          const n = String(cpRows[0]?.display_name ?? '').trim();
+          if (n) userLabel = n;
+        }
+      }
+    } catch (_) {}
+
+    await callTelegram(botToken, 'answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: 'اكتب رسالتك في الرد القادم ✉️',
+    });
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: [
+        '✉️ <b>إرسال إشعار خاص لمستخدم</b>',
+        `👤 <b>المستلم:</b> ${escapeHtml(userLabel)}`,
+        '',
+        'اكتب الرسالة في الرد على هذه الرسالة:',
+        '• السطر الأول: العنوان',
+        '• باقي السطور: نص الإشعار',
+        '(أو اكتب سطراً واحداً فقط ليصل بعنوان «رسالة من إدارة رفيق المسلم»)',
+        '',
+        `#dm_send:${uid}`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: 'العنوان في سطر ثم نص الرسالة...',
+      },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
     });
   }
 

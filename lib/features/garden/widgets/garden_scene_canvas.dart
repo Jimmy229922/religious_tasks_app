@@ -236,8 +236,56 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     _r20Arch: 320,
   };
 
-  static int _cacheWidthForSprite(String assetPath) =>
-      _spriteCacheWidths[assetPath] ?? 300;
+  static const String _cloudV3Prefix = 'cloud:v3:';
+
+  static const Map<String, String> _v3FallbackAssets = <String, String>{
+    '${_cloudV3Prefix}palace_imperial': _r20PalaceImperial,
+    '${_cloudV3Prefix}palace_pavilion': _r20PalacePavilion,
+    '${_cloudV3Prefix}palace_pearl': _r20PalacePearl,
+    '${_cloudV3Prefix}palace_grand': _r20PalaceGrand,
+    '${_cloudV3Prefix}palm_1': _r20Palm1,
+    '${_cloudV3Prefix}palm_2': _r20Palm2,
+    '${_cloudV3Prefix}palm_3': _r20Palm3,
+    '${_cloudV3Prefix}tree_1': _r20Tree1,
+    '${_cloudV3Prefix}tree_2': _r20Tree2,
+    '${_cloudV3Prefix}tree_3': _r20Tree3,
+    '${_cloudV3Prefix}rose_1': _r20Rose1,
+    '${_cloudV3Prefix}rose_2': _r20Rose2,
+    '${_cloudV3Prefix}rose_3': _r20Rose3,
+    '${_cloudV3Prefix}treasure_1': _r20Treasure1,
+    '${_cloudV3Prefix}treasure_2': _r20Treasure2,
+    '${_cloudV3Prefix}treasure_3': _r20Treasure3,
+    '${_cloudV3Prefix}arch': _r20Arch,
+    '${_cloudV3Prefix}bridge': _r20Bridge,
+    '${_cloudV3Prefix}fountain': _r20Fountain,
+    '${_cloudV3Prefix}fanoos_amber_post': _r20FanoosAmberPost,
+    '${_cloudV3Prefix}fanoos_crimson': _r20FanoosCrimson,
+    '${_cloudV3Prefix}river_1': _spriteRiverStream,
+    '${_cloudV3Prefix}river_2': _spriteRiverStream,
+    '${_cloudV3Prefix}river_3': _spriteRiverStream,
+    '${_cloudV3Prefix}river_canal_fill': _spriteRiverStream,
+  };
+
+  static bool _isLanternAsset(String path) =>
+      path == _r20FanoosAmberPost ||
+      path == _r20FanoosCrimson ||
+      path == '${_cloudV3Prefix}fanoos_amber_post' ||
+      path == '${_cloudV3Prefix}fanoos_crimson';
+
+  static (String, String)? _parseCloudSprite(String assetPath) {
+    if (!assetPath.startsWith('cloud:')) return null;
+    final parts = assetPath.split(':');
+    if (parts.length != 3 || parts[1].isEmpty || parts[2].isEmpty) return null;
+    return (parts[1], parts[2]);
+  }
+
+  static int _cacheWidthForSprite(String assetPath) {
+    final direct = _spriteCacheWidths[assetPath];
+    if (direct != null) return direct;
+    final fallback = _v3FallbackAssets[assetPath];
+    if (fallback != null) return _spriteCacheWidths[fallback] ?? 300;
+    return 300;
+  }
 
   static const List<_SlotSpec> _meadowPalmSlots = [
     _SlotSpec(1, 0.22, 0.56, 0.80),
@@ -836,6 +884,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
   bool _cachedIsExpanded = false;
   int? _cachedPackRealm;
   String? _cachedPackFile;
+  bool _cachedIsV3Ready = false;
   DhikrGardenProfile? _cachedEffectiveProfile;
   List<_GardenSpritePlacement>? _cachedPlacements;
 
@@ -968,11 +1017,15 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     const isExpanded = true;
     final packRealm = activePack?.realm;
     final packFile = activePack?.file;
+    final isV3Ready = activePack != null &&
+        activePack.isV3Sprites &&
+        GardenThemePackService.instance.isSpritePackReady(activePack.spritePack);
     if (identical(widget.profile, _cachedSourceProfile) &&
         widget.realmNumber == _cachedRealmNumber &&
         isExpanded == _cachedIsExpanded &&
         packRealm == _cachedPackRealm &&
         packFile == _cachedPackFile &&
+        isV3Ready == _cachedIsV3Ready &&
         _cachedEffectiveProfile != null &&
         _cachedPlacements != null) {
       return (_cachedEffectiveProfile!, _cachedPlacements!);
@@ -988,6 +1041,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     _cachedIsExpanded = isExpanded;
     _cachedPackRealm = packRealm;
     _cachedPackFile = packFile;
+    _cachedIsV3Ready = isV3Ready;
     _cachedEffectiveProfile = effectiveProfile;
     _cachedPlacements = placements;
     return (effectiveProfile, placements);
@@ -1016,19 +1070,37 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       );
     }
 
+    final isV3RiverReady = activePack != null &&
+        activePack.isV3Sprites &&
+        activePack.riverSprite.isNotEmpty &&
+        GardenThemePackService.instance.isSpritePackReady(activePack.spritePack);
     final neededSprites = <String>{
-      if (effectiveProfile.riverTier > 0) _spriteRiverStream,
+      if (effectiveProfile.riverTier > 0)
+        isV3RiverReady
+            ? 'cloud:${activePack.spritePack}:${activePack.riverSprite}'
+            : _spriteRiverStream,
       if (effectiveProfile.salawatRosesCount >= 15) _spriteParadiseDove,
       ...placements.map((p) => p.assetPath),
     };
     for (final path in neededSprites) {
-      final spriteKey = 'sp:$path';
+      final parsedCloud = _parseCloudSprite(path);
+      final cloudFile = parsedCloud == null
+          ? null
+          : GardenThemePackService.instance
+              .cachedSpriteFileFor(parsedCloud.$1, parsedCloud.$2);
+      final spriteKey = cloudFile != null ? 'sp:${cloudFile.path}' : 'sp:$path';
       if (!_warmedAssetKeys.add(spriteKey)) continue;
+      final ImageProvider<Object> provider;
+      if (cloudFile != null) {
+        provider = FileImage(cloudFile);
+      } else {
+        provider = AssetImage(_v3FallbackAssets[path] ?? path);
+      }
       precacheImage(
         ResizeImage.resizeIfNeeded(
           _cacheWidthForSprite(path),
           null,
-          AssetImage(path),
+          provider,
         ),
         context,
         onError: (_, __) => _warmedAssetKeys.remove(spriteKey),
@@ -1255,6 +1327,18 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     };
   }
 
+  Offset _floralArchAnchorFor(
+    int biomeIdx, [
+    GardenRealmPackEntry? activePack,
+  ]) {
+    final riverX = _riverCenterXFor(biomeIdx, activePack);
+    final isRoyal =
+        activePack != null ? activePack.usesRoyalStructures : biomeIdx >= 4;
+    final double x = riverX <= 0.46 ? 0.86 : 0.14;
+    final double y = isRoyal ? 0.72 : (biomeIdx == 1 ? 0.70 : 0.71);
+    return Offset(x, y);
+  }
+
   GardenElementZone _hitZone(
     Offset local,
     Size size,
@@ -1270,10 +1354,11 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       return GardenElementZone.light;
     }
     final palaceCx = _palaceCenterXFor(biomeIdx, activePack);
+    final archAnchor = _floralArchAnchorFor(biomeIdx, activePack);
     if ((effective.salawatRosesCount >= 15 || effective.palacesCount >= 5) &&
-        (nx - palaceCx).abs() < 0.095 &&
-        ny >= 0.35 &&
-        ny <= 0.58) {
+        (nx - archAnchor.dx).abs() < 0.095 &&
+        ny >= archAnchor.dy - 0.22 &&
+        ny <= archAnchor.dy + 0.03) {
       return GardenElementZone.floralArch;
     }
     final bool hasL1 = effective.palacesCount >= 2 ||
@@ -1369,6 +1454,9 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     if (palaces <= 0) return;
 
     final isRoyal = activePack != null ? activePack.usesRoyalStructures : biomeIdx >= 4;
+    final isV3 = activePack != null &&
+        activePack.isV3Sprites &&
+        GardenThemePackService.instance.isSpritePackReady(activePack.spritePack);
     final double cx = _palaceCenterXFor(biomeIdx, activePack);
     final double cy = activePack != null
         ? activePack.palaceY
@@ -1377,6 +1465,14 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
             : (biomeIdx == 1 ? 0.46 : (biomeIdx == 2 ? 0.46 : 0.472)));
 
     if (isRoyal) {
+      final palaceImperialAsset =
+          isV3 ? '${_cloudV3Prefix}palace_imperial' : _r20PalaceImperial;
+      final palacePavilionAsset =
+          isV3 ? '${_cloudV3Prefix}palace_pavilion' : _r20PalacePavilion;
+      final palacePearlAsset =
+          isV3 ? '${_cloudV3Prefix}palace_pearl' : _r20PalacePearl;
+      final palaceGrandAsset =
+          isV3 ? '${_cloudV3Prefix}palace_grand' : _r20PalaceGrand;
       if (palaces >= 3) {
         final double heroW = palaces >= 100
             ? (palaces >= 250 ? 0.43 : 0.40)
@@ -1385,7 +1481,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
             ? (palaces >= 250 ? 0.50 : 0.47)
             : (palaces >= 25 ? 0.45 : (palaces >= 10 ? 0.41 : 0.36));
         items.add(_GardenSpritePlacement(
-          assetPath: _r20PalaceImperial,
+          assetPath: palaceImperialAsset,
           anchorX: cx,
           anchorY: cy,
           widthFactor: heroW,
@@ -1396,7 +1492,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         ));
       } else {
         items.add(_GardenSpritePlacement(
-          assetPath: _r20PalacePavilion,
+          assetPath: palacePavilionAsset,
           anchorX: cx,
           anchorY: cy,
           widthFactor: 0.24,
@@ -1408,12 +1504,12 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       }
 
       final List<(int, String, double, double, double, bool)> rWings = [
-        (2, _r20PalacePearl, (cx - 0.145).clamp(0.09, 0.91), cy - 0.003, 0.165, false),
-        (3, _r20PalacePearl, (cx + 0.145).clamp(0.09, 0.91), cy - 0.003, 0.165, true),
-        (5, _r20PalacePavilion, (cx - 0.235).clamp(0.08, 0.92), cy - 0.005, 0.162, false),
-        (8, _r20PalacePavilion, (cx + 0.235).clamp(0.08, 0.92), cy - 0.005, 0.162, true),
-        (13, _r20PalaceGrand, (cx - 0.305).clamp(0.07, 0.93), cy - 0.006, 0.145, false),
-        (17, _r20PalaceGrand, (cx + 0.305).clamp(0.07, 0.93), cy - 0.006, 0.145, true),
+        (2, palacePearlAsset, (cx - 0.145).clamp(0.09, 0.91), cy - 0.003, 0.165, false),
+        (3, palacePearlAsset, (cx + 0.145).clamp(0.09, 0.91), cy - 0.003, 0.165, true),
+        (5, palacePavilionAsset, (cx - 0.235).clamp(0.08, 0.92), cy - 0.005, 0.162, false),
+        (8, palacePavilionAsset, (cx + 0.235).clamp(0.08, 0.92), cy - 0.005, 0.162, true),
+        (13, palaceGrandAsset, (cx - 0.305).clamp(0.07, 0.93), cy - 0.006, 0.145, false),
+        (17, palaceGrandAsset, (cx + 0.305).clamp(0.07, 0.93), cy - 0.006, 0.145, true),
       ];
 
       for (final w in rWings) {
@@ -1703,8 +1799,31 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     final landmarks = <_GardenSpritePlacement>[];
     final biomeIdx = _biomeIndex;
     final isRoyal = activePack != null ? activePack.usesRoyalStructures : biomeIdx >= 4;
-    final isRoyalFoliage = activePack != null ? activePack.isRoyalSprites : biomeIdx >= 4;
+    final isV3 = activePack != null &&
+        activePack.isV3Sprites &&
+        GardenThemePackService.instance.isSpritePackReady(activePack.spritePack);
+    final isRoyalFoliage =
+        activePack != null ? (activePack.isRoyalSprites || isV3) : biomeIdx >= 4;
     final isBlendFoliage = activePack != null && activePack.isBlendSprites;
+    final fanoosAmberAsset =
+        isV3 ? '${_cloudV3Prefix}fanoos_amber_post' : _r20FanoosAmberPost;
+    final fanoosCrimsonAsset =
+        isV3 ? '${_cloudV3Prefix}fanoos_crimson' : _r20FanoosCrimson;
+    final archAsset = isV3 ? '${_cloudV3Prefix}arch' : _r20Arch;
+    final bridgeAsset = isV3 ? '${_cloudV3Prefix}bridge' : _r20Bridge;
+    final fountainAsset = isV3 ? '${_cloudV3Prefix}fountain' : _r20Fountain;
+    final palm1Asset = isV3 ? '${_cloudV3Prefix}palm_1' : _r20Palm1;
+    final palm2Asset = isV3 ? '${_cloudV3Prefix}palm_2' : _r20Palm2;
+    final palm3Asset = isV3 ? '${_cloudV3Prefix}palm_3' : _r20Palm3;
+    final tree1Asset = isV3 ? '${_cloudV3Prefix}tree_1' : _r20Tree1;
+    final tree2Asset = isV3 ? '${_cloudV3Prefix}tree_2' : _r20Tree2;
+    final tree3Asset = isV3 ? '${_cloudV3Prefix}tree_3' : _r20Tree3;
+    final rose1Asset = isV3 ? '${_cloudV3Prefix}rose_1' : _r20Rose1;
+    final rose2Asset = isV3 ? '${_cloudV3Prefix}rose_2' : _r20Rose2;
+    final rose3Asset = isV3 ? '${_cloudV3Prefix}rose_3' : _r20Rose3;
+    final treasure1Asset = isV3 ? '${_cloudV3Prefix}treasure_1' : _r20Treasure1;
+    final treasure2Asset = isV3 ? '${_cloudV3Prefix}treasure_2' : _r20Treasure2;
+    final treasure3Asset = isV3 ? '${_cloudV3Prefix}treasure_3' : _r20Treasure3;
     final riverX = _riverCenterXFor(biomeIdx, activePack);
     final double palaceCx = _palaceCenterXFor(biomeIdx, activePack);
 
@@ -1720,7 +1839,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
 
     if (hasL1) {
       landmarks.add(_GardenSpritePlacement(
-        assetPath: _r20FanoosAmberPost,
+        assetPath: fanoosAmberAsset,
         anchorX: (palaceCx - 0.14).clamp(0.10, 0.45),
         anchorY: isRoyal ? 0.60 : (biomeIdx == 1 ? 0.59 : 0.58),
         widthFactor: 0.066,
@@ -1731,7 +1850,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     }
     if (hasL2) {
       landmarks.add(_GardenSpritePlacement(
-        assetPath: _r20FanoosAmberPost,
+        assetPath: fanoosAmberAsset,
         anchorX: (palaceCx + 0.14).clamp(0.55, 0.90),
         anchorY: isRoyal ? 0.60 : (biomeIdx == 1 ? 0.60 : 0.58),
         widthFactor: 0.066,
@@ -1743,7 +1862,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     }
     if (profile.nightLanternsCount >= 2) {
       landmarks.add(_GardenSpritePlacement(
-        assetPath: _r20FanoosCrimson,
+        assetPath: fanoosCrimsonAsset,
         anchorX: (riverX - 0.13).clamp(0.08, 0.92),
         anchorY: 0.86,
         widthFactor: 0.056,
@@ -1752,7 +1871,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         isHeroGlow: true,
       ));
       landmarks.add(_GardenSpritePlacement(
-        assetPath: _r20FanoosCrimson,
+        assetPath: fanoosCrimsonAsset,
         anchorX: (riverX + 0.13).clamp(0.08, 0.92),
         anchorY: 0.86,
         widthFactor: 0.056,
@@ -1764,7 +1883,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     }
     if (profile.nightLanternsCount >= 3) {
       landmarks.add(_GardenSpritePlacement(
-        assetPath: _r20FanoosCrimson,
+        assetPath: fanoosCrimsonAsset,
         anchorX: (palaceCx - 0.085).clamp(0.08, 0.92),
         anchorY: 0.565,
         widthFactor: 0.048,
@@ -1773,7 +1892,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         isHeroGlow: true,
       ));
       landmarks.add(_GardenSpritePlacement(
-        assetPath: _r20FanoosCrimson,
+        assetPath: fanoosCrimsonAsset,
         anchorX: (palaceCx + 0.085).clamp(0.08, 0.92),
         anchorY: 0.565,
         widthFactor: 0.048,
@@ -1798,15 +1917,19 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     final bridgeReady = profile.hasGoldenBridge && profile.riverTier > 0;
     final double bridgeY = (activePack == null && biomeIdx == 2)
         ? 0.85
-        : (isRoyal ? 0.72 : 0.69);
+        : (activePack != null && activePack.riverSprite == 'river_canal_fill'
+            ? 0.83
+            : (isRoyal ? 0.72 : 0.69));
 
     if (profile.salawatRosesCount >= 15 || profile.palacesCount >= 5) {
+      final archAnchor = _floralArchAnchorFor(biomeIdx, activePack);
       landmarks.add(_GardenSpritePlacement(
-        assetPath: isRoyal ? _r20Arch : _spriteFloralArch,
-        anchorX: palaceCx,
-        anchorY: isRoyal ? 0.585 : 0.565,
+        assetPath: isRoyal ? archAsset : _spriteFloralArch,
+        anchorX: archAnchor.dx,
+        anchorY: archAnchor.dy,
         widthFactor: isRoyal ? 0.16 : 0.155,
         heightFactor: isRoyal ? 0.23 : 0.215,
+        flipX: archAnchor.dx > 0.5,
         shadowScale: 0.72,
         isHeroGlow: true,
       ));
@@ -1814,7 +1937,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
 
     if (bridgeReady) {
       landmarks.add(_GardenSpritePlacement(
-        assetPath: isRoyal ? _r20Bridge : _spriteGoldenBridge,
+        assetPath: isRoyal ? bridgeAsset : _spriteGoldenBridge,
         anchorX: riverX,
         anchorY: bridgeY,
         widthFactor: isRoyal ? 0.27 : (biomeIdx == 2 ? 0.24 : 0.25),
@@ -1841,7 +1964,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
 
     if (profile.fountainsCount >= 1) {
       landmarks.add(_GardenSpritePlacement(
-        assetPath: isRoyal ? _r20Fountain : _spriteMarbleFountain,
+        assetPath: isRoyal ? fountainAsset : _spriteMarbleFountain,
         anchorX: f1X,
         anchorY: f1Y,
         widthFactor: isRoyal ? 0.14 : 0.132,
@@ -1852,7 +1975,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     }
     if (profile.fountainsCount >= 2) {
       landmarks.add(_GardenSpritePlacement(
-        assetPath: isRoyal ? _r20Fountain : _spriteMarbleFountain,
+        assetPath: isRoyal ? fountainAsset : _spriteMarbleFountain,
         anchorX: f2X,
         anchorY: f2Y,
         widthFactor: isRoyal ? 0.14 : 0.132,
@@ -1892,9 +2015,9 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       final String palmAsset;
       if (isRoyalFoliage || (isBlendFoliage && i.isEven)) {
         palmAsset = switch ((i + widget.realmNumber) % 3) {
-          0 => _r20Palm1,
-          1 => _r20Palm2,
-          _ => _r20Palm3,
+          0 => palm1Asset,
+          1 => palm2Asset,
+          _ => palm3Asset,
         };
       } else if (profile.palmTier >= 3 || biomeIdx == 1) {
         palmAsset = switch (i % 3) {
@@ -1938,7 +2061,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         }
         items.add(_GardenSpritePlacement(
           assetPath: (isRoyalFoliage || (isBlendFoliage && i.isEven))
-              ? (i.isEven ? _r20Palm2 : _r20Palm3)
+              ? (i.isEven ? palm2Asset : palm3Asset)
               : (i.isEven ? _spritePalmRoyal : _spritePalmGolden),
           anchorX: slot.x,
           anchorY: slot.y,
@@ -1978,9 +2101,9 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
           (profile.palacesCount > 0 && slot.y < 0.64) ? 0.62 : 1.0;
       final String treeAsset = (isRoyalFoliage || (isBlendFoliage && i.isOdd))
           ? switch ((i + widget.realmNumber) % 3) {
-              0 => _r20Tree1,
-              1 => _r20Tree2,
-              _ => _r20Tree3,
+              0 => tree1Asset,
+              1 => tree2Asset,
+              _ => tree3Asset,
             }
           : switch (i % 3) {
               0 => _spriteTreeLush,
@@ -2016,7 +2139,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         }
         items.add(_GardenSpritePlacement(
           assetPath: (isRoyalFoliage || (isBlendFoliage && i.isOdd))
-              ? (i.isEven ? _r20Tree1 : _r20Tree2)
+              ? (i.isEven ? tree1Asset : tree2Asset)
               : (i.isEven ? _spriteTreeFlowering : _spriteTreeGolden),
           anchorX: slot.x,
           anchorY: slot.y,
@@ -2053,9 +2176,9 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       }
       final String roseAsset = (isRoyalFoliage || (isBlendFoliage && i.isEven))
           ? switch ((i + widget.realmNumber) % 3) {
-              0 => _r20Rose1,
-              1 => _r20Rose2,
-              _ => _r20Rose3,
+              0 => rose1Asset,
+              1 => rose2Asset,
+              _ => rose3Asset,
             }
           : switch (i % 3) {
               0 => _spriteRoseBush,
@@ -2089,7 +2212,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         }
         items.add(_GardenSpritePlacement(
           assetPath: (isRoyalFoliage || (isBlendFoliage && i.isEven))
-              ? (i.isEven ? _r20Rose1 : _r20Rose2)
+              ? (i.isEven ? rose1Asset : rose2Asset)
               : (i.isEven ? _spriteRoseCrimson : _spriteRoseBush),
           anchorX: slot.x,
           anchorY: slot.y,
@@ -2126,9 +2249,9 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
       }
       final String treasureAsset = (isRoyalFoliage || (isBlendFoliage && i.isOdd))
           ? switch ((i + widget.realmNumber) % 3) {
-              0 => _r20Treasure1,
-              1 => _r20Treasure2,
-              _ => _r20Treasure3,
+              0 => treasure1Asset,
+              1 => treasure2Asset,
+              _ => treasure3Asset,
             }
           : switch (i % 3) {
               0 => _spriteTreasureChest,
@@ -2175,7 +2298,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         }
         items.add(_GardenSpritePlacement(
           assetPath: (isRoyalFoliage || (isBlendFoliage && i.isEven))
-              ? (i.isEven ? _r20Rose1 : _r20Rose2)
+              ? (i.isEven ? rose1Asset : rose2Asset)
               : (i.isEven ? _spriteRoseCrimson : _spriteRoseWhite),
           anchorX: slot.x,
           anchorY: slot.y,
@@ -2206,7 +2329,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
           }
           items.add(_GardenSpritePlacement(
             assetPath: isRoyalFoliage
-                ? (i.isEven ? _r20Palm1 : _r20Palm3)
+                ? (i.isEven ? palm1Asset : palm3Asset)
                 : (i.isEven ? _spritePalmRoyal : _spritePalmGolden),
             anchorX: slot.x,
             anchorY: slot.y,
@@ -2735,6 +2858,68 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     );
   }
 
+  Widget _buildResolvedSpriteImage(
+    String assetPath, {
+    double? width,
+    double? height,
+    BoxFit fit = BoxFit.contain,
+    Alignment alignment = Alignment.bottomCenter,
+  }) {
+    final cacheW = _cacheWidthForSprite(assetPath);
+    final parsedCloud = _parseCloudSprite(assetPath);
+    if (parsedCloud != null) {
+      final file = GardenThemePackService.instance
+          .cachedSpriteFileFor(parsedCloud.$1, parsedCloud.$2);
+      final fallback = _v3FallbackAssets[assetPath] ?? _spriteRiverStream;
+      if (file != null) {
+        return Image.file(
+          file,
+          width: width,
+          height: height,
+          fit: fit,
+          alignment: alignment,
+          cacheWidth: cacheW,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, __, ___) {
+            GardenThemePackService.instance
+                .markSpriteCacheInvalid(parsedCloud.$1, parsedCloud.$2);
+            return Image.asset(
+              fallback,
+              width: width,
+              height: height,
+              fit: fit,
+              alignment: alignment,
+              cacheWidth: _cacheWidthForSprite(fallback),
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+            );
+          },
+        );
+      }
+      return Image.asset(
+        fallback,
+        width: width,
+        height: height,
+        fit: fit,
+        alignment: alignment,
+        cacheWidth: _cacheWidthForSprite(fallback),
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+      );
+    }
+    return Image.asset(
+      assetPath,
+      width: width,
+      height: height,
+      fit: fit,
+      alignment: alignment,
+      cacheWidth: cacheW,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+    );
+  }
+
   Widget _buildRiverLayer(
     double width,
     double height,
@@ -2743,10 +2928,23 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     bool isNight, {
     GardenRealmPackEntry? activePack,
   }) {
-    final riverW = width * (0.28 + riverTier * 0.07);
-    final riverH = (activePack == null && biomeIdx == 2)
-        ? height * 0.30
-        : height * 0.54;
+    final isV3River = activePack != null &&
+        activePack.isV3Sprites &&
+        activePack.riverSprite.isNotEmpty &&
+        GardenThemePackService.instance.isSpritePackReady(activePack.spritePack);
+    final riverKey = isV3River
+        ? 'cloud:${activePack.spritePack}:${activePack.riverSprite}'
+        : _spriteRiverStream;
+    final isStraightCanal =
+        isV3River && activePack.riverSprite == 'river_canal_fill';
+    final riverW = (isV3River && activePack.riverWidthFactor > 0)
+        ? width * activePack.riverWidthFactor
+        : width * (0.28 + riverTier * 0.07);
+    final riverH = (isV3River && activePack.riverTopY > 0)
+        ? height * (1.0 - activePack.riverTopY) + 4
+        : ((activePack == null && biomeIdx == 2)
+            ? height * 0.30
+            : height * 0.54);
     final centerX = _riverCenterXFor(biomeIdx, activePack);
     final opacity = switch (riverTier) {
       1 => 0.85,
@@ -2764,12 +2962,10 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         children: [
           Opacity(
             opacity: opacity,
-            child: Image.asset(
-              _spriteRiverStream,
+            child: _buildResolvedSpriteImage(
+              riverKey,
               fit: BoxFit.fill,
-              cacheWidth: _cacheWidthForSprite(_spriteRiverStream),
-              gaplessPlayback: true,
-              filterQuality: FilterQuality.medium,
+              alignment: Alignment.bottomCenter,
             ),
           ),
           RepaintBoundary(
@@ -2782,6 +2978,7 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
                     riverTier: riverTier,
                     isWaterfall: false,
                     isNight: isNight,
+                    isStraightCanal: isStraightCanal,
                   ),
                 );
               },
@@ -2849,15 +3046,12 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
     final shadowW = spriteW * 0.72 * item.shadowScale;
     final shadowH = math.max(5.0, spriteH * 0.11);
 
-    Widget spriteImg = Image.asset(
+    Widget spriteImg = _buildResolvedSpriteImage(
       item.assetPath,
       width: spriteW,
       height: spriteH,
       fit: BoxFit.contain,
       alignment: Alignment.bottomCenter,
-      cacheWidth: _cacheWidthForSprite(item.assetPath),
-      gaplessPlayback: true,
-      filterQuality: FilterQuality.medium,
     );
 
     if (item.flipX) {
@@ -2948,26 +3142,22 @@ class _GardenSceneCanvasState extends State<GardenSceneCanvas>
         children: [
           if (item.isHeroGlow)
             Positioned(
-              bottom: (item.assetPath == _r20FanoosAmberPost ||
-                      item.assetPath == _r20FanoosCrimson)
+              bottom: _isLanternAsset(item.assetPath)
                   ? spriteH * 0.28
                   : spriteH * 0.08,
               child: Container(
                 width: spriteW *
-                    ((item.assetPath == _r20FanoosAmberPost ||
-                            item.assetPath == _r20FanoosCrimson)
+                    (_isLanternAsset(item.assetPath)
                         ? 1.85
                         : 0.92),
                 height: spriteH *
-                    ((item.assetPath == _r20FanoosAmberPost ||
-                            item.assetPath == _r20FanoosCrimson)
+                    (_isLanternAsset(item.assetPath)
                         ? 0.92
                         : 0.72),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
-                    colors: (item.assetPath == _r20FanoosAmberPost ||
-                            item.assetPath == _r20FanoosCrimson)
+                    colors: _isLanternAsset(item.assetPath)
                         ? [
                             const Color(0xFFFDE68A).withValues(alpha: 0.42),
                             const Color(0xFFF59E0B).withValues(alpha: 0.18),
@@ -3449,16 +3639,20 @@ class _RiverFlowPainter extends CustomPainter {
   final int riverTier;
   final bool isWaterfall;
   final bool isNight;
+  final bool isStraightCanal;
 
   const _RiverFlowPainter({
     required this.flowT,
     required this.riverTier,
     required this.isWaterfall,
     required this.isNight,
+    this.isStraightCanal = false,
   });
 
   static Size? _cachedClipSize;
   static Path? _cachedClipPath;
+  static Size? _cachedCanalClipSize;
+  static Path? _cachedCanalClipPath;
   static final Paint _sheenPaint = Paint();
   static final Paint _causticPaint = Paint();
   static final Paint _streakPaint = Paint();
@@ -3504,6 +3698,21 @@ class _RiverFlowPainter extends CustomPainter {
     return path;
   }
 
+  static Path _getCanalClipPath(Size size) {
+    if (_cachedCanalClipSize == size && _cachedCanalClipPath != null) {
+      return _cachedCanalClipPath!;
+    }
+    final path = Path()
+      ..moveTo(size.width * 0.20, 0)
+      ..lineTo(size.width * 0.80, 0)
+      ..lineTo(size.width * 0.98, size.height)
+      ..lineTo(size.width * 0.02, size.height)
+      ..close();
+    _cachedCanalClipSize = size;
+    _cachedCanalClipPath = path;
+    return path;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (isWaterfall) {
@@ -3511,7 +3720,7 @@ class _RiverFlowPainter extends CustomPainter {
       return;
     }
 
-    final clipPath = _getClipPath(size);
+    final clipPath = isStraightCanal ? _getCanalClipPath(size) : _getClipPath(size);
     canvas.save();
     canvas.clipPath(clipPath);
 
@@ -3534,7 +3743,9 @@ class _RiverFlowPainter extends CustomPainter {
       final t = (flowT + i / 8.0) % 1.0;
       final fade = math.sin(t * math.pi).clamp(0.0, 1.0);
       final persp = 0.38 + t * 0.68;
-      final meander = math.sin(t * math.pi * 2.2) * (size.width * 0.065);
+      final meander = isStraightCanal
+          ? 0.0
+          : math.sin(t * math.pi * 2.2) * (size.width * 0.065);
       final lane = ((i % 3) - 1) * size.width * (0.045 + t * 0.055);
       final cx = size.width * 0.50 + meander + lane;
       final cy = size.height * (0.06 + t * 0.90);
@@ -3559,7 +3770,9 @@ class _RiverFlowPainter extends CustomPainter {
       final t = (flowT * 2.0 + i / 12.0) % 1.0;
       final fade = math.sin(t * math.pi).clamp(0.0, 1.0);
       final persp = 0.42 + t * 0.62;
-      final meander = math.sin(t * math.pi * 2.2) * (size.width * 0.065);
+      final meander = isStraightCanal
+          ? 0.0
+          : math.sin(t * math.pi * 2.2) * (size.width * 0.065);
       final lane = ((i % 4) - 1.5) * size.width * (0.03 + t * 0.04);
       _streakPaint.color =
           Colors.white.withValues(alpha: fade * (0.26 + riverTier * 0.03));
@@ -3645,6 +3858,7 @@ class _RiverFlowPainter extends CustomPainter {
     return oldDelegate.flowT != flowT ||
         oldDelegate.riverTier != riverTier ||
         oldDelegate.isWaterfall != isWaterfall ||
-        oldDelegate.isNight != isNight;
+        oldDelegate.isNight != isNight ||
+        oldDelegate.isStraightCanal != isStraightCanal;
   }
 }

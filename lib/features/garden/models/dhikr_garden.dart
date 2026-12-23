@@ -53,7 +53,7 @@ enum GardenDhikrType {
   int get defaultCooldownMs => switch (this) {
         GardenDhikrType.palm => 1200,
         GardenDhikrType.tree => 2000,
-        GardenDhikrType.salawat => 1500,
+        GardenDhikrType.salawat => 2000,
         GardenDhikrType.treasure => 1300,
         GardenDhikrType.ikhlas => 4500,
       };
@@ -593,13 +593,17 @@ class DhikrGardenProfile {
   static const int realmRiverSpan = 6;
   static const int realmNightSpan = 4;
 
+  bool hasRealmRiver(int realmNumber) =>
+      forRealm(realmNumber).morningEveningCompletions >= 1;
+
   bool isRealmComplete(int realmNumber) {
     final slice = forRealm(realmNumber);
     return slice.palmsCount >= realmPalmSpan &&
         slice.treesCount >= realmTreeSpan &&
         slice.salawatRosesCount >= realmRoseSpan &&
         slice.treasuresCount >= realmTreasureSpan &&
-        slice.palacesCount >= realmPalaceSpan;
+        slice.palacesCount >= realmPalaceSpan &&
+        slice.morningEveningCompletions >= 1;
   }
 
   double realmCompletionProgress(int realmNumber) {
@@ -609,7 +613,8 @@ class DhikrGardenProfile {
     final r = (slice.salawatRosesCount / realmRoseSpan).clamp(0.0, 1.0);
     final tr = (slice.treasuresCount / realmTreasureSpan).clamp(0.0, 1.0);
     final pl = (slice.palacesCount / realmPalaceSpan).clamp(0.0, 1.0);
-    return (p + t + r + tr + pl) / 5.0;
+    final rv = slice.morningEveningCompletions >= 1 ? 1.0 : 0.0;
+    return (p + t + r + tr + pl + rv) / 6.0;
   }
 
   int get unlockedRealmsCount {
@@ -655,6 +660,11 @@ class DhikrGardenProfile {
         .where((item) => !item.isCompleted)
         .map((item) => '${item.remaining} ${item.type.clearRemainingLabelAr}')
         .toList();
+    if (!hasRealmRiver(activeRealm)) {
+      missing.add(
+        '١ نهر (من أذكار الصباح والمساء أو الصلاة على النبي ﷺ في تحدي المليون)',
+      );
+    }
     if (missing.isEmpty) {
       return 'تم فتح ${realmTitleFor(activeRealm + 1)} بنجاح ✨';
     }
@@ -887,7 +897,7 @@ class DhikrGardenProfile {
           iconEmoji: '🏞️',
           description: 'فتح أكثر من روضة في بستان الذكر',
           unlockRequirement:
-              'أكمل متطلبات الروضة الأولى كاملة (٦٠ نخلة، ٥٠ شجرة، ٨٠ وردة، ٤٠ كنزاً، ٢٥ قصراً) لفتح الروضة ٢.',
+              'أكمل متطلبات الروضة الأولى كاملة (٦٠ نخلة، ٥٠ شجرة، ٨٠ وردة، ٤٠ كنزاً، ٢٥ قصراً، ونهر واحد من أذكار الصباح والمساء أو الصلاة على النبي ﷺ في تحدي المليون) لفتح الروضة ٢.',
           currentProgress:
               unlockedRealmsCount >= 2 ? 100 : realmCompletionPercent(1),
           targetProgress: 100,
@@ -899,7 +909,8 @@ class DhikrGardenProfile {
     return switch (type) {
       GardenDhikrType.palm => shortCooldownMs,
       GardenDhikrType.treasure => (shortCooldownMs + 100).clamp(600, 5000),
-      GardenDhikrType.salawat => ((shortCooldownMs + longCooldownMs) ~/ 2),
+      GardenDhikrType.salawat =>
+        (((shortCooldownMs + longCooldownMs) ~/ 2) + 400).clamp(600, 8000),
       GardenDhikrType.tree => longCooldownMs,
       GardenDhikrType.ikhlas => (longCooldownMs + 2500).clamp(800, 10000),
     };

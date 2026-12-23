@@ -8,7 +8,9 @@ import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/community/models/verification_badge.dart';
 import '../models/dhikr_garden.dart';
+import '../models/garden_contest.dart';
 import '../services/dhikr_garden_service.dart';
+import '../services/garden_contest_service.dart';
 import '../services/garden_theme_pack_service.dart';
 import '../widgets/garden_scene_canvas.dart';
 
@@ -31,6 +33,7 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
   static const Color _goldLight = Color(0xFFFDE68A);
 
   DhikrGardenProfile? _garden;
+  List<LegendaryAward> _awards = const [];
   bool _isLoading = true;
   bool _isSendingBlessing = false;
   String? _error;
@@ -74,11 +77,16 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
       _error = null;
     });
     try {
-      final loaded =
-          await DhikrGardenService.instance.visitGarden(widget.ownerUserId);
+      final results = await Future.wait<dynamic>([
+        DhikrGardenService.instance.visitGarden(widget.ownerUserId),
+        GardenContestService.instance.fetchOwnerAwards(widget.ownerUserId),
+      ]);
+      final loaded = results[0] as DhikrGardenProfile;
+      final awards = results[1] as List<LegendaryAward>;
       if (!mounted) return;
       setState(() {
         _garden = loaded;
+        _awards = awards;
         _selectedRealm = _selectedRealm.clamp(1, loaded.unlockedRealmsCount);
         _isLoading = false;
       });
@@ -229,11 +237,151 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
     }
   }
 
+  Widget _buildVipChampionBanner(LegendaryAward topAward, bool isDark) {
+    final isOwnGarden =
+        GardenContestService.instance.currentUserId == widget.ownerUserId;
+    return RepaintBoundary(
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: topAward.gradientColors,
+          ),
+          border: Border.all(
+            color: topAward.secondaryColor.withValues(alpha: 0.8),
+            width: 1.4,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: topAward.primaryColor.withValues(alpha: 0.30),
+              blurRadius: 16,
+              offset: const Offset(0, 5),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  topAward.rankMedal,
+                  style: const TextStyle(fontSize: 28),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'بطل مسابقات بستان الذكر 👑',
+                        style: GoogleFonts.cairo(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white70,
+                        ),
+                      ),
+                      Text(
+                        '«${topAward.titleAr}»',
+                        style: GoogleFonts.cairo(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (_awards.length > 1) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _awards.map((award) {
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: isOwnGarden
+                        ? () async {
+                            final ok = await GardenContestService.instance
+                                .setFeaturedAward(award.id);
+                            if (ok && mounted) {
+                              setState(() {
+                                _awards = _awards
+                                    .map((a) => LegendaryAward(
+                                          id: a.id,
+                                          titleAr: a.titleAr,
+                                          rank: a.rank,
+                                          frameStyle: a.frameStyle,
+                                          contestTitle: a.contestTitle,
+                                          badgeDaysAwarded: a.badgeDaysAwarded,
+                                          isFeatured: a.id == award.id,
+                                          awardedAt: a.awardedAt,
+                                        ))
+                                    .toList(growable: false)
+                                  ..sort((a, b) =>
+                                      (b.isFeatured ? 1 : 0) -
+                                      (a.isFeatured ? 1 : 0));
+                              });
+                            }
+                          }
+                        : null,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: award.isFeatured
+                            ? Colors.white.withValues(alpha: 0.28)
+                            : Colors.black.withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: award.isFeatured
+                              ? Colors.white
+                              : Colors.white30,
+                        ),
+                      ),
+                      child: Text(
+                        '${award.rankMedal} ${award.titleAr}',
+                        style: GoogleFonts.cairo(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              if (isOwnGarden)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'اضغط على أي لقب لإظهاره كاللقب البارز بجانب اسمك في خواطر الخير.',
+                    style: GoogleFonts.cairo(
+                      fontSize: 9.5,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final accent = context.primaryColor;
     final garden = _garden;
+    final topAward = _awards.isNotEmpty ? _awards.first : null;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -255,9 +403,11 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
           flexibleSpace: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: isDark
-                    ? const [Color(0xFF061512), Color(0xFF0A2E26)]
-                    : [context.primaryDarkColor, accent],
+                colors: topAward != null
+                    ? topAward.gradientColors
+                    : (isDark
+                        ? const [Color(0xFF061512), Color(0xFF0A2E26)]
+                        : [context.primaryDarkColor, accent]),
               ),
             ),
           ),
@@ -292,6 +442,10 @@ class _GardenVisitScreenState extends State<GardenVisitScreen> {
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 26),
                     children: [
+                      if (topAward != null) ...[
+                        _buildVipChampionBanner(topAward, isDark),
+                        const SizedBox(height: 12),
+                      ],
                       Row(
                         children: [
                           Expanded(

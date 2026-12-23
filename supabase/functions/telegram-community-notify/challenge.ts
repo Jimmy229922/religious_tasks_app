@@ -378,6 +378,9 @@ export async function buildChallengeUserCardPayload(userId: string): Promise<{
       { text: '✏️ حظر بمدة مخصصة وسبب', callback_data: `chg_ban_ask:${uid}` },
     ],
     [
+      { text: '✉️ إرسال رسالة خاصة لهذا المستخدم', callback_data: `dm_user:${uid}` },
+    ],
+    [
       { text: '🔙 لوحة التحدي', callback_data: 'chg_list:1' },
       { text: '👥 كل المشاركين', callback_data: 'chg_uall:0' },
     ],

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -22,6 +23,9 @@ import 'package:religious_tasks_app/features/tasbeeh/screens/custom_tasbeeh_scre
 import 'package:religious_tasks_app/shared/widgets/app_refresh_indicator.dart';
 import 'package:religious_tasks_app/shared/widgets/spam_ban_widgets.dart';
 import '../models/dhikr_garden.dart';
+import '../models/garden_contest.dart';
+import '../services/garden_contest_service.dart';
+import 'garden_contest_screen.dart';
 import '../providers/dhikr_garden_view_model.dart';
 import '../services/dhikr_garden_service.dart';
 import '../services/garden_ambient_sound_service.dart';
@@ -54,6 +58,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
 
   bool _isSharingCard = false;
   bool _isRealmDetailsExpanded = false;
+  bool _isFloatingBubbleActive = false;
   int _innerTabIndex = 0;
   int _selectedRealm = 1;
   int _knownUnlockedRealms = 1;
@@ -67,6 +72,14 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
   void initState() {
     super.initState();
     _loadSavedMood();
+    unawaited(DhikrGardenService.instance.consumeOverlayDeltas());
+    _isFloatingBubbleActive =
+        DhikrGardenService.instance.overlayActiveNotifier.value;
+    DhikrGardenService.instance.overlayActiveNotifier
+        .addListener(_onOverlayActiveChanged);
+    if (Platform.isAndroid) {
+      unawaited(DhikrGardenService.instance.refreshOverlayActiveState());
+    }
     final initialUnlocked =
         DhikrGardenService.instance.myGardenNotifier.value.unlockedRealmsCount;
     _knownUnlockedRealms = initialUnlocked;
@@ -74,12 +87,14 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     unawaited(
       GardenThemePackService.instance.syncForUnlockedRealms(initialUnlocked),
     );
+    unawaited(GardenContestService.instance.fetchOverview());
+    GardenContestService.instance.attachLiveListener();
     _realmPageController = PageController(
       initialPage: (initialUnlocked - 1).clamp(0, DhikrGardenProfile.maxRealms - 1),
     );
     DhikrGardenService.instance.myGardenNotifier
         .addListener(_onGardenProfileChanged);
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging && _innerTabIndex != _tabController.index) {
         setState(() => _innerTabIndex = _tabController.index);
@@ -89,6 +104,9 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
         if (vm.publicGardens.isEmpty && !vm.isLoadingPublic) {
           unawaited(vm.loadPublicGardens());
         }
+      }
+      if (_tabController.index == 2 && !_tabController.indexIsChanging) {
+        unawaited(GardenContestService.instance.fetchOverview());
       }
     });
     _cooldownController = AnimationController(
@@ -249,10 +267,21 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     }
   }
 
+  void _onOverlayActiveChanged() {
+    if (!mounted) return;
+    final active = DhikrGardenService.instance.overlayActiveNotifier.value;
+    if (_isFloatingBubbleActive != active) {
+      setState(() => _isFloatingBubbleActive = active);
+    }
+  }
+
   @override
   void dispose() {
+    DhikrGardenService.instance.overlayActiveNotifier
+        .removeListener(_onOverlayActiveChanged);
     DhikrGardenService.instance.myGardenNotifier
         .removeListener(_onGardenProfileChanged);
+    GardenContestService.instance.detachLiveListener();
     _stopAmbientSoundIfPlaying();
     DhikrGardenService.instance.flushLocalPersist();
     unawaited(DhikrGardenService.instance.syncWithCloud());
@@ -314,7 +343,128 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     );
   }
 
+  Future<void> _handleFloatingBubbleTap(DhikrGardenViewModel vm) async {
+    if (!Platform.isAndroid) return;
+    if (!vm.isAuthenticated) {
+      await _showRequireGoogleDialog(vm);
+      return;
+    }
+    if (vm.isCurrentlyBanned) {
+      await _showBanDialog(vm);
+      return;
+    }
+    final currentlyActive =
+        await DhikrGardenService.instance.isGardenOverlayActive();
+    if (currentlyActive) {
+      await DhikrGardenService.instance.closeGardenOverlay();
+      if (!mounted) return;
+      setState(() => _isFloatingBubbleActive = false);
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF0A3D2E),
+          content: Text(
+            'تم إغلاق فقاعة البستان العائمة.',
+            style: GoogleFonts.cairo(
+              color: _goldLight,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final hasPerm = await DhikrGardenService.instance.hasOverlayPermission();
+    if (!hasPerm) {
+      if (!mounted) return;
+      final openSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Text(
+              'فقاعة البستان العائمة 🌿',
+              style: GoogleFonts.cairo(
+                fontWeight: FontWeight.bold,
+                fontSize: 15.5,
+              ),
+            ),
+            content: Text(
+              'لتظهر لك فقاعة البستان فوق الواتساب وباقي التطبيقات وتكمل تسبيحك بدون فتح البرنامج، يرجى تفعيل إذن «الظهور فوق التطبيقات الأخرى».',
+              style: GoogleFonts.cairo(fontSize: 13, height: 1.55),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text('لاحقاً', style: GoogleFonts.cairo()),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(
+                  'تفعيل الإذن',
+                  style: GoogleFonts.cairo(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (openSettings == true) {
+        await DhikrGardenService.instance.requestOverlayPermission();
+      }
+      return;
+    }
+    final activeRealm =
+        _selectedRealm.clamp(1, vm.myGarden.unlockedRealmsCount);
+    final shown = await DhikrGardenService.instance.launchGardenOverlay(
+      selectedType: vm.selectedDhikr,
+      realmNumber: activeRealm,
+    );
+    if (!mounted) return;
+    setState(() => _isFloatingBubbleActive = shown);
+    if (shown) {
+      HapticFeedback.lightImpact();
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF0A3D2E),
+          content: Text(
+            '🌿 فقاعة البستان شغّالة الآن! اخرج للواتساب وكمّل تسبيحك بسهولة.',
+            style: GoogleFonts.cairo(
+              color: _goldLight,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
   void _handlePlantTap(DhikrGardenViewModel vm) {
+    if (_isFloatingBubbleActive ||
+        DhikrGardenService.instance.overlayActiveNotifier.value) {
+      HapticFeedback.selectionClick();
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF0A3D2E),
+          content: Text(
+            'الفقاعة العائمة شغّالة الآن — سبّح منها أو اقفلها (✕) عشان ترجع تغرس من هنا.',
+            style: GoogleFonts.cairo(
+              color: _goldLight,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     final wasBannedBefore = vm.isCurrentlyBanned;
     final requiredMs = vm.myGarden.cooldownMsFor(vm.selectedDhikr);
     final outcome = vm.plantSelected();
@@ -338,6 +488,15 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
       HapticFeedback.lightImpact();
       _cooldownController.duration = Duration(milliseconds: requiredMs);
       _cooldownController.forward(from: 0.0);
+      if (_isFloatingBubbleActive) {
+        unawaited(
+          DhikrGardenService.instance.syncGardenOverlaySnapshot(
+            selectedType: vm.selectedDhikr,
+            realmNumber:
+                _selectedRealm.clamp(1, vm.myGarden.unlockedRealmsCount),
+          ),
+        );
+      }
     } else if (outcome.cooldownRemainingMs > 0 && !_cooldownController.isAnimating) {
       _cooldownController.duration =
           Duration(milliseconds: outcome.cooldownRemainingMs);
@@ -1274,19 +1433,49 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                     ),
                     SizedBox(
                       height: 36,
-                      child: TabBar(
-                        controller: _tabController,
-                        indicatorColor: _goldLight,
-                        labelColor: _goldLight,
-                        unselectedLabelColor: Colors.white70,
-                        labelStyle: GoogleFonts.cairo(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12.5,
-                        ),
-                        tabs: const [
-                          Tab(text: '🌿 بستاني'),
-                          Tab(text: '🌍 بساتين الذاكرين'),
-                        ],
+                      child: ValueListenableBuilder<GardenContestOverview?>(
+                        valueListenable:
+                            GardenContestService.instance.overviewNotifier,
+                        builder: (context, overview, _) {
+                          final contest = overview?.contest;
+                          final showDot = contest != null &&
+                              (contest.isRegistration || contest.isActive);
+                          return TabBar(
+                            controller: _tabController,
+                            indicatorColor: _goldLight,
+                            labelColor: _goldLight,
+                            unselectedLabelColor: Colors.white70,
+                            labelPadding:
+                                const EdgeInsets.symmetric(horizontal: 6),
+                            labelStyle: GoogleFonts.cairo(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                            tabs: [
+                              const Tab(text: '🌿 بستاني'),
+                              const Tab(text: '🌍 الذاكرين'),
+                              Tab(
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text('🏆 المسابقات'),
+                                    if (showDot) ...[
+                                      const SizedBox(width: 4),
+                                      Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Color(0xFF34D399),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -1304,6 +1493,9 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                     ),
                     _KeepAliveGardenTab(
                       child: _buildCommunityGardensTab(vm, isDark, accent),
+                    ),
+                    const _KeepAliveGardenTab(
+                      child: GardenContestScreen(embedded: true),
                     ),
                   ],
                 ),
@@ -1342,6 +1534,82 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
         physics: kAppPullToRefreshPhysics,
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
       children: [
+        ValueListenableBuilder<GardenContestOverview?>(
+          valueListenable: GardenContestService.instance.overviewNotifier,
+          builder: (context, overview, _) {
+            final contest = overview?.contest;
+            if (contest == null ||
+                (!contest.isRegistration &&
+                    !contest.isActive &&
+                    !contest.isEnded)) {
+              return const SizedBox.shrink();
+            }
+            final joined = overview?.myEntry != null;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => _tabController.animateTo(2),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    gradient: LinearGradient(
+                      colors: isDark
+                          ? const [Color(0xFF2B210B), Color(0xFF0A2E26)]
+                          : const [Color(0xFF065F46), Color(0xFF0F766E)],
+                    ),
+                    border: Border.all(
+                      color: _gold.withValues(alpha: 0.72),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Text('🏆', style: TextStyle(fontSize: 20)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              contest.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.cairo(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: _goldLight,
+                              ),
+                            ),
+                            Text(
+                              joined
+                                  ? (contest.isActive
+                                      ? 'مشارك ✅ • نقاطك: +${_arDigits(overview!.myEntry!.netScore)} • اضغط للترتيب'
+                                      : 'تم تسجيلك ✅ • بانتظار بداية المسابقة')
+                                  : '${contest.statusLabelAr} • اضغط للتسجيل والفوز بألقاب فريدة',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.cairo(
+                                fontSize: 10.5,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        size: 14,
+                        color: _goldLight,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1434,6 +1702,30 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (Platform.isAndroid) ...[
+                  Material(
+                    color: _isFloatingBubbleActive
+                        ? _gold.withValues(alpha: 0.34)
+                        : _gold.withValues(alpha: isDark ? 0.16 : 0.11),
+                    borderRadius: BorderRadius.circular(9),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => unawaited(_handleFloatingBubbleTap(vm)),
+                      child: Tooltip(
+                        message: 'فقاعة التسبيح العائمة فوق التطبيقات',
+                        child: Padding(
+                          padding: const EdgeInsets.all(5),
+                          child: Icon(
+                            Icons.picture_in_picture_alt_rounded,
+                            color: isDark ? _goldLight : accent,
+                            size: 17,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
                 Material(
                   color: _gold.withValues(alpha: isDark ? 0.16 : 0.11),
                   borderRadius: BorderRadius.circular(9),
@@ -1592,7 +1884,15 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                                 .withValues(alpha: 0.6),
                           )
                         : null,
-                    onSelected: (_) => vm.selectDhikr(t),
+                    onSelected: (_) {
+                      vm.selectDhikr(t);
+                      unawaited(
+                        DhikrGardenService.instance.syncGardenOverlaySnapshot(
+                          selectedType: t,
+                          realmNumber: activeRealm,
+                        ),
+                      );
+                    },
                   ),
                 );
               }),
@@ -1728,49 +2028,51 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                             const SizedBox(height: 5),
                             Row(
                               children: [
-                                Flexible(
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: selectedProgress.isCompleted
-                                          ? const Color(0xFF10B981).withValues(
-                                              alpha: isDark ? 0.16 : 0.12,
-                                            )
-                                          : _gold.withValues(
-                                              alpha: isDark ? 0.13 : 0.10,
-                                            ),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: selectedProgress.isCompleted
-                                            ? const Color(0xFF10B981)
-                                                .withValues(alpha: 0.55)
-                                            : _gold.withValues(alpha: 0.4),
+                                if (!_isFloatingBubbleActive) ...[
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
                                       ),
-                                    ),
-                                    child: Text(
-                                      selectedProgress.isCompleted
-                                          ? 'تم ✓ (${_arDigits(selectedProgress.target)}/${_arDigits(selectedProgress.target)})${selectedProgress.extraCount > 0 ? ' +${_arDigits(selectedProgress.extraCount)}' : ''}'
-                                          : 'متبقي ${_arDigits(selectedProgress.remaining)} ${selected.unitLabelAr} (${_arDigits(selectedProgress.cappedCurrent)}/${_arDigits(selectedProgress.target)})',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.cairo(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
+                                      decoration: BoxDecoration(
                                         color: selectedProgress.isCompleted
-                                            ? (isDark
-                                                ? const Color(0xFF6EE7B7)
-                                                : const Color(0xFF047857))
-                                            : (isDark
-                                                ? _goldLight
-                                                : const Color(0xFF92400E)),
+                                            ? const Color(0xFF10B981).withValues(
+                                                alpha: isDark ? 0.16 : 0.12,
+                                              )
+                                            : _gold.withValues(
+                                                alpha: isDark ? 0.13 : 0.10,
+                                              ),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: selectedProgress.isCompleted
+                                              ? const Color(0xFF10B981)
+                                                  .withValues(alpha: 0.55)
+                                              : _gold.withValues(alpha: 0.4),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        selectedProgress.isCompleted
+                                            ? 'تم ✓ (${_arDigits(selectedProgress.target)}/${_arDigits(selectedProgress.target)})${selectedProgress.extraCount > 0 ? ' +${_arDigits(selectedProgress.extraCount)}' : ''}'
+                                            : 'متبقي ${_arDigits(selectedProgress.remaining)} ${selected.unitLabelAr} (${_arDigits(selectedProgress.cappedCurrent)}/${_arDigits(selectedProgress.target)})',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.cairo(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: selectedProgress.isCompleted
+                                              ? (isDark
+                                                  ? const Color(0xFF6EE7B7)
+                                                  : const Color(0xFF047857))
+                                              : (isDark
+                                                  ? _goldLight
+                                                  : const Color(0xFF92400E)),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 4),
+                                  const SizedBox(width: 4),
+                                ],
                                 InkWell(
                                   borderRadius: BorderRadius.circular(12),
                                   onTap: () => _showDhikrHadithSheet(selected),
@@ -1787,7 +2089,8 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                                 ),
                               ],
                             ),
-                            if (selected == GardenDhikrType.ikhlas) ...[
+                            if (!_isFloatingBubbleActive &&
+                                selected == GardenDhikrType.ikhlas) ...[
                               const SizedBox(height: 3),
                               Text(
                                 'القصر القادم: ${_arDigits(profile.ikhlasRemainder)} / ١٠ قراءات',
@@ -1810,121 +2113,152 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                             final waiting = _cooldownController.isAnimating;
                             final completed = selectedProgress.isCompleted;
                             final needsGoogle = !vm.isAuthenticated;
-                            return Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                SizedBox(
-                                  width: 86,
-                                  height: 86,
-                                  child: CircularProgressIndicator(
-                                    value: needsGoogle
-                                        ? 0.0
-                                        : (waiting
-                                            ? _cooldownController.value
-                                            : (completed
-                                                ? 1.0
-                                                : selectedProgress.progress)),
-                                    strokeWidth: 4,
-                                    backgroundColor:
-                                        _gold.withValues(alpha: 0.18),
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      waiting
-                                          ? accent
-                                          : (completed
-                                              ? const Color(0xFF10B981)
-                                              : _gold),
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  width: 76,
-                                  height: 76,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: LinearGradient(
-                                      colors: needsGoogle
-                                          ? (isDark
-                                              ? const [
-                                                  Color(0xFF2B2416),
-                                                  Color(0xFF17130C),
-                                                ]
-                                              : const [
-                                                  Color(0xFFB45309),
-                                                  Color(0xFF78350F),
-                                                ])
-                                          : (completed
-                                              ? (isDark
-                                                  ? const [
-                                                      Color(0xFF0B3B2E),
-                                                      Color(0xFF062019),
-                                                    ]
-                                                  : [
-                                                      const Color(0xFF059669),
-                                                      context.primaryDarkColor,
-                                                    ])
-                                              : (isDark
-                                                  ? const [
-                                                      Color(0xFF0E392E),
-                                                      Color(0xFF071D17),
-                                                    ]
-                                                  : [
-                                                      accent,
-                                                      context.primaryDarkColor,
-                                                    ])),
-                                    ),
-                                    border: Border.all(
-                                      color: completed && !needsGoogle
-                                          ? const Color(0xFF10B981)
-                                          : _gold,
-                                      width: 1.6,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        needsGoogle
-                                            ? Icons.link_rounded
-                                            : (completed
-                                                ? Icons.check_circle_rounded
-                                                : Icons.touch_app_rounded),
-                                        color: completed && !needsGoogle
-                                            ? const Color(0xFF6EE7B7)
-                                            : _goldLight,
-                                        size: 19,
-                                      ),
-                                      Text(
-                                        needsGoogle
-                                            ? 'اربط'
+                            final overlayLocked = _isFloatingBubbleActive;
+                            return Opacity(
+                              opacity: overlayLocked ? 0.65 : 1.0,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: 86,
+                                    height: 86,
+                                    child: CircularProgressIndicator(
+                                      value: needsGoogle
+                                          ? 0.0
+                                          : (overlayLocked
+                                              ? selectedProgress.progress
+                                              : (waiting
+                                                  ? _cooldownController.value
+                                                  : (completed
+                                                      ? 1.0
+                                                      : selectedProgress.progress))),
+                                      strokeWidth: 4,
+                                      backgroundColor: overlayLocked
+                                          ? Colors.white24
+                                          : _gold.withValues(alpha: 0.18),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        overlayLocked
+                                            ? Colors.white54
                                             : (waiting
-                                                ? 'تمهّل...'
+                                                ? accent
                                                 : (completed
-                                                    ? 'تم ✓'
-                                                    : 'اغرس')),
-                                        style: GoogleFonts.cairo(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.white,
-                                          height: 1.15,
-                                        ),
+                                                    ? const Color(0xFF10B981)
+                                                    : _gold)),
                                       ),
-                                      Text(
-                                        needsGoogle
-                                            ? 'Gmail'
-                                            : '${_arDigits(selectedProgress.cappedCurrent)}/${_arDigits(selectedProgress.target)}',
-                                        style: GoogleFonts.cairo(
-                                          fontSize: 9.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: completed && !needsGoogle
-                                              ? const Color(0xFFA7F3D0)
-                                              : _goldLight,
-                                          height: 1.15,
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  Container(
+                                    width: 76,
+                                    height: 76,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: LinearGradient(
+                                        colors: overlayLocked
+                                            ? (isDark
+                                                ? const [
+                                                    Color(0xFF1F2F2B),
+                                                    Color(0xFF121D1A),
+                                                  ]
+                                                : const [
+                                                    Color(0xFF64748B),
+                                                    Color(0xFF475569),
+                                                  ])
+                                            : (needsGoogle
+                                                ? (isDark
+                                                    ? const [
+                                                        Color(0xFF2B2416),
+                                                        Color(0xFF17130C),
+                                                      ]
+                                                    : const [
+                                                        Color(0xFFB45309),
+                                                        Color(0xFF78350F),
+                                                      ])
+                                                : (completed
+                                                    ? (isDark
+                                                        ? const [
+                                                            Color(0xFF0B3B2E),
+                                                            Color(0xFF062019),
+                                                          ]
+                                                        : [
+                                                            const Color(0xFF059669),
+                                                            context.primaryDarkColor,
+                                                          ])
+                                                    : (isDark
+                                                        ? const [
+                                                            Color(0xFF0E392E),
+                                                            Color(0xFF071D17),
+                                                          ]
+                                                        : [
+                                                            accent,
+                                                            context.primaryDarkColor,
+                                                          ]))),
+                                      ),
+                                      border: Border.all(
+                                        color: overlayLocked
+                                            ? Colors.white30
+                                            : (completed && !needsGoogle
+                                                ? const Color(0xFF10B981)
+                                                : _gold),
+                                        width: 1.6,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          overlayLocked
+                                              ? Icons.picture_in_picture_alt_rounded
+                                              : (needsGoogle
+                                                  ? Icons.link_rounded
+                                                  : (completed
+                                                      ? Icons.check_circle_rounded
+                                                      : Icons.touch_app_rounded)),
+                                          color: overlayLocked
+                                              ? Colors.white70
+                                              : (completed && !needsGoogle
+                                                  ? const Color(0xFF6EE7B7)
+                                                  : _goldLight),
+                                          size: 19,
+                                        ),
+                                        Text(
+                                          overlayLocked
+                                              ? 'الفقاعة'
+                                              : (needsGoogle
+                                                  ? 'اربط'
+                                                  : (waiting
+                                                      ? 'تمهّل...'
+                                                      : (completed
+                                                          ? 'تم ✓'
+                                                          : 'اغرس'))),
+                                          style: GoogleFonts.cairo(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.white,
+                                            height: 1.15,
+                                          ),
+                                        ),
+                                        Text(
+                                          overlayLocked
+                                              ? 'نشطة'
+                                              : (needsGoogle
+                                                  ? 'Gmail'
+                                                  : '${_arDigits(selectedProgress.cappedCurrent)}/${_arDigits(selectedProgress.target)}'),
+                                          style: GoogleFonts.cairo(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: overlayLocked
+                                                ? Colors.white70
+                                                : (completed && !needsGoogle
+                                                    ? const Color(0xFFA7F3D0)
+                                                    : _goldLight),
+                                            height: 1.15,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             );
                           },
                         ),
@@ -2762,6 +3096,9 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
         .realmDhikrProgressList(activeRealm)
         .where((e) => !e.isCompleted)
         .toList();
+    final hasRiver = profile.hasRealmRiver(activeRealm);
+    final onlyRiverMissing = remainingItems.isEmpty && !hasRiver;
+    final allDone = remainingItems.isEmpty && hasRiver;
     final milestone = profile.nextVisualMilestone;
     final milestonePct = milestone.current >= milestone.target
         ? 100
@@ -2825,23 +3162,32 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                             vertical: 1.5,
                           ),
                           decoration: BoxDecoration(
-                            color: remainingItems.isEmpty
+                            color: allDone
                                 ? const Color(0xFF10B981).withValues(alpha: 0.18)
-                                : _gold.withValues(alpha: 0.16),
+                                : (onlyRiverMissing
+                                    ? const Color(0xFF0284C7)
+                                        .withValues(alpha: 0.18)
+                                    : _gold.withValues(alpha: 0.16)),
                             borderRadius: BorderRadius.circular(7),
                           ),
                           child: Text(
-                            remainingItems.isEmpty
+                            allDone
                                 ? '١٠٠٪ ✓'
-                                : '${_arDigits(realmPct)}٪',
+                                : (onlyRiverMissing
+                                    ? '💧 متبقي النهر'
+                                    : '${_arDigits(realmPct)}٪'),
                             style: GoogleFonts.cairo(
                               fontSize: 9.5,
                               fontWeight: FontWeight.bold,
-                              color: remainingItems.isEmpty
+                              color: allDone
                                   ? (isDark
                                       ? const Color(0xFF6EE7B7)
                                       : const Color(0xFF047857))
-                                  : (isDark ? _goldLight : accent),
+                                  : (onlyRiverMissing
+                                      ? (isDark
+                                          ? const Color(0xFF7DD3FC)
+                                          : const Color(0xFF0369A1))
+                                      : (isDark ? _goldLight : accent)),
                             ),
                           ),
                         ),
@@ -2933,7 +3279,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
             firstChild: const SizedBox.shrink(),
             secondChild: Padding(
               padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
-              child: remainingItems.isEmpty
+              child: allDone
                   ? Text(
                       activeRealm >= DhikrGardenProfile.maxRealms
                           ? '١٠٠٪ • مبارك! أتممت الروضات كلها (${_arDigits(DhikrGardenProfile.maxRealms)}) ✨'
@@ -2945,65 +3291,238 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
                         color: isDark ? const Color(0xFF6EE7B7) : accent,
                       ),
                     )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          activeRealm >= DhikrGardenProfile.maxRealms
-                              ? '${_arDigits(realmPct)}٪ لإتمام الروضة ${_arDigits(DhikrGardenProfile.maxRealms)} — المتبقي:'
-                              : '${_arDigits(realmPct)}٪ لفتح ${DhikrGardenProfile.realmTitleFor(activeRealm + 1)} — المتبقي:',
-                          textAlign: TextAlign.center,
-                          softWrap: true,
-                          style: GoogleFonts.cairo(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? Colors.white70 : Colors.black87,
+                  : onlyRiverMissing
+                      ? Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0284C7)
+                                .withValues(alpha: isDark ? 0.16 : 0.10),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color(0xFF38BDF8)
+                                  .withValues(alpha: 0.5),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 5,
-                          runSpacing: 5,
-                          alignment: WrapAlignment.center,
-                          children: remainingItems.map((item) {
-                            final isSelected = vm.selectedDhikr == item.type;
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => vm.selectDhikr(item.type),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                activeRealm >= DhikrGardenProfile.maxRealms
+                                    ? '💧 أتممت جميع الأذكار — متبقي فتح النهر فقط!'
+                                    : '💧 أتممت جميع الأذكار — متبقي فتح النهر لفتح ${DhikrGardenProfile.realmTitleFor(activeRealm + 1)}',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.cairo(
+                                  fontSize: 10.8,
+                                  fontWeight: FontWeight.bold,
                                   color: isDark
-                                      ? Colors.white.withValues(alpha: 0.06)
-                                      : _gold.withValues(alpha: 0.10),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? _gold
-                                        : _gold.withValues(alpha: 0.3),
-                                  ),
-                                ),
-                                child: Text(
-                                  '${item.type.iconEmoji} ${_arDigits(item.remaining)} ${item.type.clearRemainingLabelAr}',
-                                  softWrap: true,
-                                  style: GoogleFonts.cairo(
-                                    fontSize: 9.8,
-                                    height: 1.25,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? _goldLight
-                                        : const Color(0xFF0F172A),
-                                  ),
+                                      ? const Color(0xFF7DD3FC)
+                                      : const Color(0xFF0369A1),
                                 ),
                               ),
-                            );
-                          }).toList(),
+                              const SizedBox(height: 4),
+                              Text(
+                                profile.hasBaseRiver
+                                    ? 'يمكنك فتح النهر بإتمام أذكار الصباح والمساء أو بإكمال ١٠٠ تسبيحة (الصلاة على النبي ﷺ) في تحدي المليون (تقدمك: ${_arDigits(profile.challengeTasbeehProgress)}/١٠٠).'
+                                    : 'يمكنك فتح النهر عن طريق إتمام أذكار الصباح والمساء أو عن طريق الصلاة على النبي ﷺ في تحدي المليون.',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.cairo(
+                                  fontSize: 10,
+                                  height: 1.45,
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.88)
+                                      : const Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        unawaited(_openTimedDailyAthkar(vm)),
+                                    icon: const Icon(
+                                      Icons.wb_twilight_rounded,
+                                      size: 14,
+                                      color: Color(0xFF38BDF8),
+                                    ),
+                                    label: Text(
+                                      'أذكار الصباح والمساء',
+                                      style: GoogleFonts.cairo(
+                                        fontSize: 10.2,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      side: BorderSide(
+                                        color: const Color(0xFF38BDF8)
+                                            .withValues(alpha: 0.55),
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () {
+                                      _stopAmbientSoundIfPlaying();
+                                      unawaited(
+                                        AppRouteTracker.instance
+                                            .pushNamedOrPopBackAsync(
+                                          context: context,
+                                          tag: AppRouteTracker
+                                              .customTasbeehRoute,
+                                          builder: (_) =>
+                                              const CustomTasbeehScreen(),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(
+                                      Icons.groups_rounded,
+                                      size: 14,
+                                      color: Color(0xFF38BDF8),
+                                    ),
+                                    label: Text(
+                                      'الصلاة على النبي ﷺ (تحدي المليون)',
+                                      style: GoogleFonts.cairo(
+                                        fontSize: 10.2,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      side: BorderSide(
+                                        color: const Color(0xFF38BDF8)
+                                            .withValues(alpha: 0.55),
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              activeRealm >= DhikrGardenProfile.maxRealms
+                                  ? '${_arDigits(realmPct)}٪ لإتمام الروضة ${_arDigits(DhikrGardenProfile.maxRealms)} — المتبقي:'
+                                  : '${_arDigits(realmPct)}٪ لفتح ${DhikrGardenProfile.realmTitleFor(activeRealm + 1)} — المتبقي:',
+                              textAlign: TextAlign.center,
+                              softWrap: true,
+                              style: GoogleFonts.cairo(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: isDark ? Colors.white70 : Colors.black87,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 5,
+                              runSpacing: 5,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                ...remainingItems.map((item) {
+                                  final isSelected =
+                                      vm.selectedDhikr == item.type;
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () {
+                                      vm.selectDhikr(item.type);
+                                      unawaited(
+                                        DhikrGardenService.instance
+                                            .syncGardenOverlaySnapshot(
+                                          selectedType: item.type,
+                                          realmNumber: activeRealm,
+                                        ),
+                                      );
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isDark
+                                            ? Colors.white
+                                                .withValues(alpha: 0.06)
+                                            : _gold.withValues(alpha: 0.10),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: isSelected
+                                              ? _gold
+                                              : _gold.withValues(alpha: 0.3),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '${item.type.iconEmoji} ${_arDigits(item.remaining)} ${item.type.clearRemainingLabelAr}',
+                                        softWrap: true,
+                                        style: GoogleFonts.cairo(
+                                          fontSize: 9.8,
+                                          height: 1.25,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark
+                                              ? _goldLight
+                                              : const Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                                if (!hasRiver)
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () => _showZoneDetails(
+                                      GardenElementZone.river,
+                                      profile,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0284C7)
+                                            .withValues(
+                                                alpha: isDark ? 0.16 : 0.10),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: const Color(0xFF38BDF8)
+                                              .withValues(alpha: 0.5),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '💧 ١ نهر (أذكار الصباح والمساء أو تحدي المليون)',
+                                        softWrap: true,
+                                        style: GoogleFonts.cairo(
+                                          fontSize: 9.8,
+                                          height: 1.25,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark
+                                              ? const Color(0xFF7DD3FC)
+                                              : const Color(0xFF0369A1),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
             ),
           ),
         ],

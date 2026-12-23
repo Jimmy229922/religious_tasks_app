@@ -26,6 +26,7 @@ import 'package:religious_tasks_app/features/community/widgets/verification_refe
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/notifications/presentation/screens/notification_settings_screen.dart';
 import 'package:religious_tasks_app/features/onboarding/presentation/screens/welcome_intro_screen.dart';
+import 'package:religious_tasks_app/features/support/screens/support_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/moazzen_audio_service.dart';
@@ -4999,6 +5000,23 @@ class _SettingsScreenState extends State<SettingsScreen>
         _buildLuxuryActionCard(
           isDark: isDark,
           children: [
+            _buildLuxuryActionTile(
+              isDark: isDark,
+              icon: Icons.support_agent_rounded,
+              iconColor: _gold,
+              title: "مركز الدعم والاقتراحات",
+              subtitle: "أرسل اقتراحك أو مشكلتك واستلم الرد داخل التطبيق",
+              onTap: () {
+                HapticFeedback.selectionClick();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    settings: const RouteSettings(name: '/support'),
+                    builder: (_) => const SupportScreen(),
+                  ),
+                );
+              },
+            ),
             _buildLuxuryActionTile(
               isDark: isDark,
               icon: Icons.email_rounded,

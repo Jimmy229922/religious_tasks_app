@@ -14,6 +14,7 @@ import 'package:religious_tasks_app/features/athkar/screens/full_athkar_audio_sc
 import 'package:religious_tasks_app/features/athkar/screens/surah_kahf_screen.dart';
 import 'package:religious_tasks_app/features/community/screens/community_posts_screen.dart';
 import 'package:religious_tasks_app/features/garden/screens/dhikr_garden_screen.dart';
+import 'package:religious_tasks_app/features/garden/screens/garden_contest_screen.dart';
 import 'package:religious_tasks_app/features/happiness_jar/screens/happiness_jar_screen.dart';
 import 'package:religious_tasks_app/features/qibla/screens/qibla_screen.dart';
 import 'package:religious_tasks_app/features/quran/data/quran_data.dart';
@@ -23,6 +24,7 @@ import 'package:religious_tasks_app/features/quran/screens/quran_surah_reader_sc
 import 'package:religious_tasks_app/features/radio/screens/radio_screen.dart';
 import 'package:religious_tasks_app/features/settings/screens/settings_screen.dart';
 import 'package:religious_tasks_app/features/statistics/screens/statistics_screen.dart';
+import 'package:religious_tasks_app/features/support/screens/support_screen.dart';
 import 'package:religious_tasks_app/features/tasbeeh/screens/custom_tasbeeh_screen.dart';
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import 'package:religious_tasks_app/features/videos/screens/islamic_videos_screen.dart';
@@ -105,6 +107,7 @@ Future<bool> openAppInboxRouteTarget(
     'radio' => const RadioScreen(),
     'happiness_jar' => const HappinessJarScreen(),
     'dhikr_garden' => const DhikrGardenScreen(),
+    'garden_contest' => const GardenContestScreen(),
     'videos' => const IslamicVideosScreen(),
     'qibla' => QiblaScreen(coordinates: coords),
     'statistics' => StatisticsScreen(
@@ -114,6 +117,7 @@ Future<bool> openAppInboxRouteTarget(
       ),
     'settings' => const SettingsScreen(),
     'settings_account' => const SettingsScreen(initialTabIndex: 3),
+    'support' => const SupportScreen(),
     _ => null,
   };
 

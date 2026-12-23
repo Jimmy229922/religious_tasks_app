@@ -322,6 +322,9 @@ export async function buildUserVerifyCardPayload(userId: string): Promise<{
       { text: '➕ دعوة (+١)', callback_data: `vrf_add:${uid}` },
     ],
     [
+      { text: '✉️ إرسال رسالة خاصة لهذا المستخدم', callback_data: `dm_user:${uid}` },
+    ],
+    [
       { text: '🔙 رجوع لقائمة التوثيق', callback_data: 'vrf_list:1' },
     ],
   ];

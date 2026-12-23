@@ -310,6 +310,18 @@ class MainActivity : AudioServiceActivity() {
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "religious_tasks_app/native_adhan")
         methodChannel = channel
+        NativeOverlayController.onGardenOverlayVisibilityChanged = { active ->
+            mainHandler.post {
+                methodChannel?.invokeMethod("gardenOverlayStateChanged", active)
+            }
+        }
+        NativeOverlayController.onGardenOverlayTapRecorded = {
+            if (isActivityResumed) {
+                mainHandler.post {
+                    methodChannel?.invokeMethod("gardenOverlayTapped", null)
+                }
+            }
+        }
         channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "hideNativeSplash" -> {
@@ -677,6 +689,8 @@ class MainActivity : AudioServiceActivity() {
                         val shown = when (mode) {
                             NativeOverlayController.MODE_RADIO ->
                                 NativeOverlayController.showRadioOverlay(this@MainActivity)
+                            NativeOverlayController.MODE_GARDEN ->
+                                NativeOverlayController.showGardenBubble(this@MainActivity)
                             NativeOverlayController.MODE_MORNING,
                             NativeOverlayController.MODE_EVENING,
                             NativeOverlayController.MODE_SURAH_MULK ->
@@ -685,6 +699,23 @@ class MainActivity : AudioServiceActivity() {
                                 NativeOverlayController.showDhikrOverlay(this@MainActivity, text)
                         }
                         result.success(shown)
+                    }
+                    "showGardenOverlay" -> {
+                        val raw = call.arguments as? Map<*, *>
+                        val snapshot = raw?.entries?.associate { it.key.toString() to it.value }
+                        val shown = NativeOverlayController.showGardenBubble(this@MainActivity, snapshot)
+                        result.success(shown)
+                    }
+                    "syncGardenOverlaySnapshot" -> {
+                        val raw = call.arguments as? Map<*, *>
+                        val snapshot = raw?.entries?.associate { it.key.toString() to it.value }
+                        if (snapshot != null) {
+                            NativeOverlayController.syncGardenSnapshot(this@MainActivity, snapshot)
+                        }
+                        result.success(null)
+                    }
+                    "consumeGardenOverlayDelta" -> {
+                        result.success(NativeOverlayController.consumeGardenDelta(this@MainActivity))
                     }
                     "closeNativeOverlay" -> {
                         val modeFilter = call.argument<String>("mode")
@@ -889,6 +920,8 @@ class MainActivity : AudioServiceActivity() {
             hasLiveUiEngine = false
             if (activeUiActivityRef?.get() === this) {
                 activeUiActivityRef = null
+                NativeOverlayController.onGardenOverlayVisibilityChanged = null
+                NativeOverlayController.onGardenOverlayTapRecorded = null
             }
         }
         communityChimePlayer?.let { player ->
