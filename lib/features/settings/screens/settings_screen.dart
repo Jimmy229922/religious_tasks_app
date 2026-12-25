@@ -30,8 +30,10 @@ import 'package:religious_tasks_app/features/support/screens/support_screen.dart
 import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/moazzen_audio_service.dart';
+import 'package:religious_tasks_app/shared/services/notifications/salawat_audio_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
+import 'package:religious_tasks_app/features/settings/widgets/salawat_voice_picker_sheet.dart';
 import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/update_view_model.dart';
 import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
@@ -3932,6 +3934,103 @@ class _SettingsScreenState extends State<SettingsScreen>
                 );
               }).toList(),
             ),
+            const SizedBox(height: 12),
+            ValueListenableBuilder<List<SalawatVoice>>(
+              valueListenable: SalawatAudioService.instance.voicesNotifier,
+              builder: (context, _, __) {
+                final activeVoice = SalawatAudioService.instance
+                    .findByIdOrDefault(_prefs.selectedSalawatVoiceId);
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    showSalawatVoicePickerSheet(
+                      context,
+                      currentVoiceId: _prefs.selectedSalawatVoiceId,
+                      onSelected: (voiceId, filePath) async {
+                        await _prefsService.setSelectedSalawatVoiceId(
+                          voiceId,
+                          filePath: filePath,
+                        );
+                        if (!mounted) return;
+                        setState(() {
+                          _prefs = _prefs.copyWith(
+                            selectedSalawatVoiceId: voiceId,
+                          );
+                        });
+                      },
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF1F2D3E)
+                          : const Color(0xFFF6FAF8),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: _gold.withValues(alpha: isDark ? 0.35 : 0.40),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.graphic_eq_rounded,
+                          size: 18,
+                          color: isDark ? const Color(0xFFFDE68A) : _emerald,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'صوت الصلاة على النبي ﷺ',
+                                style: GoogleFonts.cairo(
+                                  fontSize: 10.8,
+                                  color: isDark
+                                      ? Colors.white60
+                                      : Colors.grey.shade600,
+                                ),
+                              ),
+                              Text(
+                                activeVoice.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.cairo(
+                                  fontSize: 12.8,
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark
+                                      ? Colors.white
+                                      : const Color(0xFF0F172A),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          'تغيير',
+                          style: GoogleFonts.cairo(
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.bold,
+                            color:
+                                isDark ? const Color(0xFFFDE68A) : _emeraldDark,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.chevron_left_rounded,
+                          size: 18,
+                          color: isDark ? const Color(0xFFFDE68A) : _emeraldDark,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
             if (!_prefs.isInQuietHours(DateTime.now()))
               ValueListenableBuilder<Duration?>(
                 valueListenable: _remainingSalawatNotifier,
@@ -5291,7 +5390,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           text:
               'السلام عليكم، أنصحك بتحميل تطبيق «رفيق المسلم» للمواقيت والقرآن والأذكار بدون إعلانات:\n\n'
               '📲 التحميل من Google Play:\n'
-              '${UpdateViewModel.playStoreWebUrl}\n\n'
+              '${ReferralVerificationService.instance.myInviteStoreUrl}\n\n'
               '📢 قناة التطبيق على واتساب:\n'
               'https://whatsapp.com/channel/0029VaNwp3YDzgT3fxWoGx2z\n\n'
               'نسألكم الدعاء',

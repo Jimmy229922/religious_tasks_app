@@ -71,6 +71,16 @@ class DhikrGardenService {
   final ValueNotifier<bool> overlayActiveNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<GardenDhikrType?> overlaySelectedTypeNotifier =
       ValueNotifier<GardenDhikrType?>(null);
+  final ValueNotifier<bool> liveConnectedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> leaderboardTickNotifier = ValueNotifier<int>(0);
+
+  RealtimeChannel? _liveChannel;
+  Timer? _ownRefreshDebounce;
+  Timer? _boardRefreshDebounce;
+  int _liveSubscribers = 0;
+  int _lastLeaderboardRev = -1;
+  int _lastBlessingRev = -1;
+  int _lastAwardRev = -1;
 
   final Map<int, Map<String, int>> _realmBaselines = <int, Map<String, int>>{};
 
@@ -121,6 +131,88 @@ class DhikrGardenService {
     } catch (_) {
       return null;
     }
+  }
+
+  void attachLiveListener() {
+    _liveSubscribers++;
+    if (_liveChannel != null) return;
+    final client = _client;
+    if (client == null) return;
+    _liveChannel = client
+        .channel('public:garden_live_signals')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'garden_live_signals',
+          callback: _handleLiveSignalPayload,
+        )
+        .subscribe((status, _) {
+      liveConnectedNotifier.value =
+          status == RealtimeSubscribeStatus.subscribed;
+    });
+  }
+
+  void detachLiveListener() {
+    if (_liveSubscribers > 0) _liveSubscribers--;
+    if (_liveSubscribers > 0) return;
+    _ownRefreshDebounce?.cancel();
+    _ownRefreshDebounce = null;
+    _boardRefreshDebounce?.cancel();
+    _boardRefreshDebounce = null;
+    _liveChannel?.unsubscribe();
+    _liveChannel = null;
+    liveConnectedNotifier.value = false;
+  }
+
+  void _handleLiveSignalPayload(PostgresChangePayload payload) {
+    if (_liveSubscribers <= 0) return;
+    final row = payload.newRecord;
+    if (row.isEmpty) return;
+
+    final myUid = _client?.auth.currentUser?.id;
+    final ownerId = row['last_garden_owner_id']?.toString() ?? '';
+    final boardRev = (row['leaderboard_revision'] as num?)?.toInt() ?? 0;
+    final blessingRev = (row['blessing_revision'] as num?)?.toInt() ?? 0;
+    final awardRev = (row['award_revision'] as num?)?.toInt() ?? 0;
+
+    final isMine = myUid != null && myUid.isNotEmpty && ownerId == myUid;
+    final isInitial = _lastLeaderboardRev == -1 &&
+        _lastBlessingRev == -1 &&
+        _lastAwardRev == -1;
+    final blessingChanged = blessingRev != _lastBlessingRev;
+    final awardChanged = awardRev != _lastAwardRev;
+    final boardChanged = boardRev != _lastLeaderboardRev;
+
+    _lastLeaderboardRev = boardRev;
+    _lastBlessingRev = blessingRev;
+    _lastAwardRev = awardRev;
+
+    if (isMine && (isInitial || blessingChanged || awardChanged || boardChanged)) {
+      _scheduleOwnLiveRefresh();
+    }
+    if (isInitial || boardChanged) {
+      _scheduleBoardLiveRefresh();
+    }
+  }
+
+  void _scheduleOwnLiveRefresh() {
+    if (_ownRefreshDebounce?.isActive ?? false) return;
+    _ownRefreshDebounce = Timer(const Duration(milliseconds: 550), () {
+      _ownRefreshDebounce = null;
+      if (_liveSubscribers > 0 && hasAuthenticatedSession) {
+        unawaited(fetchOrSyncMyGarden());
+      }
+    });
+  }
+
+  void _scheduleBoardLiveRefresh() {
+    if (_boardRefreshDebounce?.isActive ?? false) return;
+    _boardRefreshDebounce = Timer(const Duration(milliseconds: 2800), () {
+      _boardRefreshDebounce = null;
+      if (_liveSubscribers > 0) {
+        leaderboardTickNotifier.value++;
+      }
+    });
   }
 
   bool get hasAuthenticatedSession => _client?.auth.currentSession != null;

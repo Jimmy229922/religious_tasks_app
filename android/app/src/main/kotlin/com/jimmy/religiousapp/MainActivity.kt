@@ -13,6 +13,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +24,8 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import com.android.installreferrer.api.InstallReferrerClient
+import com.android.installreferrer.api.InstallReferrerStateListener
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
@@ -30,6 +33,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AudioServiceActivity() {
     private var pendingAccountResult: MethodChannel.Result? = null
@@ -38,6 +42,7 @@ class MainActivity : AudioServiceActivity() {
     private var assetPackChannel: MethodChannel? = null
     private var pendingWidgetTarget: String? = null
     private var communityChimePlayer: MediaPlayer? = null
+    private var salawatPreviewPlayer: MediaPlayer? = null
     private var gardenAmbientTrack: AudioTrack? = null
     private var gardenFadeRunnable: Runnable? = null
     private val assetExecutor = Executors.newFixedThreadPool(4)
@@ -252,6 +257,145 @@ class MainActivity : AudioServiceActivity() {
         return super.provideFlutterEngine(context)
     }
 
+    private fun fetchInstallReferrer(result: MethodChannel.Result) {
+        val replied = AtomicBoolean(false)
+        fun reply(action: () -> Unit) {
+            if (replied.compareAndSet(false, true)) {
+                mainHandler.post(action)
+            }
+        }
+        val client = try {
+            InstallReferrerClient.newBuilder(applicationContext).build()
+        } catch (e: Exception) {
+            result.error("REFERRER_UNAVAILABLE", e.message, null)
+            return
+        }
+        mainHandler.postDelayed({
+            reply { result.error("REFERRER_UNAVAILABLE", "timeout", null) }
+            try {
+                client.endConnection()
+            } catch (_: Exception) {
+            }
+        }, 10000L)
+        try {
+            client.startConnection(object : InstallReferrerStateListener {
+                override fun onInstallReferrerSetupFinished(responseCode: Int) {
+                    when (responseCode) {
+                        InstallReferrerClient.InstallReferrerResponse.OK -> {
+                            val referrer = try {
+                                client.installReferrer?.installReferrer ?: ""
+                            } catch (e: Exception) {
+                                null
+                            }
+                            reply {
+                                if (referrer != null) {
+                                    result.success(referrer)
+                                } else {
+                                    result.error("REFERRER_UNAVAILABLE", "read_failed", null)
+                                }
+                            }
+                        }
+                        InstallReferrerClient.InstallReferrerResponse.FEATURE_NOT_SUPPORTED -> {
+                            reply { result.success("") }
+                        }
+                        else -> {
+                            reply {
+                                result.error("REFERRER_UNAVAILABLE", "code_$responseCode", null)
+                            }
+                        }
+                    }
+                    try {
+                        client.endConnection()
+                    } catch (_: Exception) {
+                    }
+                }
+
+                override fun onInstallReferrerServiceDisconnected() {
+                    reply { result.error("REFERRER_UNAVAILABLE", "disconnected", null) }
+                }
+            })
+        } catch (e: Exception) {
+            reply { result.error("REFERRER_UNAVAILABLE", e.message, null) }
+        }
+    }
+
+    private fun stopSalawatPreviewPlayer() {
+        salawatPreviewPlayer?.let { player ->
+            try {
+                if (player.isPlaying) player.stop()
+                player.release()
+            } catch (_: Exception) {}
+        }
+        salawatPreviewPlayer = null
+    }
+
+    private fun startSalawatPreview(voiceId: String, filePath: String?) {
+        stopSalawatPreviewPlayer()
+        try {
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setOnCompletionListener { finished ->
+                    try {
+                        finished.release()
+                    } catch (_: Exception) {}
+                    if (salawatPreviewPlayer === finished) {
+                        salawatPreviewPlayer = null
+                    }
+                }
+                setOnErrorListener { failed, _, _ ->
+                    try {
+                        failed.release()
+                    } catch (_: Exception) {}
+                    if (salawatPreviewPlayer === failed) {
+                        salawatPreviewPlayer = null
+                    }
+                    true
+                }
+            }
+            when {
+                voiceId == "system" -> {
+                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    if (uri == null) {
+                        player.release()
+                        return
+                    }
+                    player.setDataSource(applicationContext, uri)
+                }
+                !filePath.isNullOrBlank() && File(filePath).let { it.exists() && it.length() >= 4096L } -> {
+                    player.setDataSource(filePath)
+                }
+                else -> {
+                    val descriptor = resources.openRawResourceFd(R.raw.salawat_sound)
+                    if (descriptor == null) {
+                        player.release()
+                        return
+                    }
+                    player.setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
+                    descriptor.close()
+                }
+            }
+            salawatPreviewPlayer = player
+            player.setOnPreparedListener { ready ->
+                if (salawatPreviewPlayer === ready) {
+                    ready.start()
+                } else {
+                    try {
+                        ready.release()
+                    } catch (_: Exception) {}
+                }
+            }
+            player.prepareAsync()
+        } catch (_: Exception) {
+            stopSalawatPreviewPlayer()
+        }
+    }
+
     @Suppress("DEPRECATION")
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -338,6 +482,9 @@ class MainActivity : AudioServiceActivity() {
                             Settings.Secure.ANDROID_ID
                         )
                         result.success(androidId ?: "")
+                    }
+                    "getInstallReferrer" -> {
+                        fetchInstallReferrer(result)
                     }
                     "getDeviceLabel" -> {
                         val manufacturer = (Build.MANUFACTURER ?: "").trim()
@@ -597,6 +744,33 @@ class MainActivity : AudioServiceActivity() {
                             dir.mkdirs()
                         }
                         result.success(dir.absolutePath)
+                    }
+                    "getSalawatAudioDir" -> {
+                        val dir = File(filesDir, "salawat_audio")
+                        if (!dir.exists()) {
+                            dir.mkdirs()
+                        }
+                        result.success(dir.absolutePath)
+                    }
+                    "setSelectedSalawatVoice" -> {
+                        val voiceId = call.argument<String>("voiceId") ?: "default"
+                        val filePath = call.argument<String>("filePath")
+                        AdhanPlaybackService.saveSelectedSalawatVoice(
+                            this@MainActivity,
+                            voiceId,
+                            filePath
+                        )
+                        result.success(null)
+                    }
+                    "previewSalawatVoice" -> {
+                        val voiceId = call.argument<String>("voiceId") ?: "default"
+                        val filePath = call.argument<String>("filePath")
+                        startSalawatPreview(voiceId, filePath)
+                        result.success(null)
+                    }
+                    "stopSalawatPreview" -> {
+                        stopSalawatPreviewPlayer()
+                        result.success(null)
                     }
                     "scheduleAthkarAutoAlarms" -> {
                         val morningAt = call.argument<Number>("morningAtMillis")?.toLong()
@@ -931,6 +1105,7 @@ class MainActivity : AudioServiceActivity() {
             } catch (_: Exception) {}
         }
         communityChimePlayer = null
+        stopSalawatPreviewPlayer()
         stopGardenAmbientTrack()
         assetExecutor.shutdown()
         super.onDestroy()

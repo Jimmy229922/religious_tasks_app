@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/navigation/app_route_tracker.dart';
 import 'package:religious_tasks_app/core/services/storage_service.dart';
+import 'package:religious_tasks_app/features/community/services/referral_verification_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
 import 'package:religious_tasks_app/features/athkar/models/athkar_time_helper.dart';
@@ -89,6 +90,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     );
     unawaited(GardenContestService.instance.fetchOverview());
     GardenContestService.instance.attachLiveListener();
+    DhikrGardenService.instance.attachLiveListener();
     _realmPageController = PageController(
       initialPage: (initialUnlocked - 1).clamp(0, DhikrGardenProfile.maxRealms - 1),
     );
@@ -282,6 +284,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
     DhikrGardenService.instance.myGardenNotifier
         .removeListener(_onGardenProfileChanged);
     GardenContestService.instance.detachLiveListener();
+    DhikrGardenService.instance.detachLiveListener();
     _stopAmbientSoundIfPlaying();
     DhikrGardenService.instance.flushLocalPersist();
     unawaited(DhikrGardenService.instance.syncWithCloud());
@@ -1252,7 +1255,7 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
         activeRealm: activeRealm,
       );
       final realmTitle = DhikrGardenProfile.realmTitleFor(activeRealm);
-      const url = 'https://play.google.com/store/apps/details?id=com.jimmy.religiousapp';
+      final url = ReferralVerificationService.instance.myInviteStoreUrl;
       final msg =
           '🌴 $realmTitle في بستان الذكر بتطبيق «رفيق المسلم» (${profile.realmRankTitle})!\n'
           'حمّل التطبيق واغرس بذكرك نخلاً وقصوراً:\n$url';
@@ -2315,29 +2318,86 @@ class _DhikrGardenScreenState extends State<DhikrGardenScreen>
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 8,
-                  ),
-                  minimumSize: const Size(0, 40),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => _openPreferencesDialog(vm),
-                icon: const Icon(Icons.edit_note_rounded, size: 16),
-                label: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    'تخصيص النية والخصوصية',
-                    maxLines: 1,
-                    softWrap: false,
-                    style: GoogleFonts.cairo(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: isDark
+                            ? const [Color(0xFFF7D774), Color(0xFFC9971C)]
+                            : const [Color(0xFFFDE68A), Color(0xFFD4AF37)],
+                        begin: Alignment.topRight,
+                        end: Alignment.bottomLeft,
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: isDark ? _goldLight : const Color(0xFFB8860B),
+                        width: 1.1,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: _gold.withValues(alpha: isDark ? 0.35 : 0.30),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => _openPreferencesDialog(vm),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.edit_note_rounded,
+                                size: 17,
+                                color: Color(0xFF064E3B),
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    'تخصيص النية والخصوصية',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: GoogleFonts.cairo(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF064E3B),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  if (vm.myGarden.intentionBanner.trim().isEmpty)
+                    PositionedDirectional(
+                      top: -3,
+                      end: -2,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.6),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
             const SizedBox(width: 8),

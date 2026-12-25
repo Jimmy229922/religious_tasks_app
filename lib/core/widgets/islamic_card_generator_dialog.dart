@@ -61,9 +61,10 @@ class _IslamicCardGeneratorDialogState
       _referralCode = cached.referralCode.trim().isNotEmpty
           ? cached.referralCode.trim()
           : null;
-      _playStoreUrl = cached.playStoreUrl.trim().isNotEmpty
-          ? cached.playStoreUrl.trim()
-          : _defaultPlayStoreUrl;
+      _playStoreUrl = ReferralVerificationService.buildInviteStoreUrl(
+        baseUrl: cached.playStoreUrl,
+        referralCode: cached.referralCode,
+      );
       return;
     }
     if (!service.hasAuthenticatedSession) return;
@@ -73,9 +74,10 @@ class _IslamicCardGeneratorDialogState
       _referralCode = loaded.referralCode.trim().isNotEmpty
           ? loaded.referralCode.trim()
           : null;
-      _playStoreUrl = loaded.playStoreUrl.trim().isNotEmpty
-          ? loaded.playStoreUrl.trim()
-          : _defaultPlayStoreUrl;
+      _playStoreUrl = ReferralVerificationService.buildInviteStoreUrl(
+        baseUrl: loaded.playStoreUrl,
+        referralCode: loaded.referralCode,
+      );
     });
   }
 
@@ -166,11 +168,8 @@ class _IslamicCardGeneratorDialogState
           );
           await file.writeAsBytes(pngBytes);
 
-          final inviteLine = (_showWatermark && _referralCode != null)
-              ? '\n🔑 رمز الدعوة: $_referralCode'
-              : '';
           final shareCaption = _showWatermark
-              ? '🌿 من تطبيق رفيق المسلم — الدال على الخير كفاعله\n📲 حمّل التطبيق مجاناً:\n$_playStoreUrl$inviteLine'
+              ? '🌿 من تطبيق رفيق المسلم — الدال على الخير كفاعله\n📲 حمّل التطبيق مجاناً:\n$_playStoreUrl'
               : widget.title;
 
           await SharePlus.instance.share(
@@ -199,10 +198,8 @@ class _IslamicCardGeneratorDialogState
   void _shareCardAsText() {
     final isQuran = widget.title.contains('آية');
     final body = isQuran ? '﴿ ${widget.content} ﴾' : '« ${widget.content} »';
-    final inviteLine =
-        _referralCode != null ? '\n🔑 كود الدعوة: $_referralCode' : '';
     final watermarkBlock = _showWatermark
-        ? '🌿 تطبيق رفيق المسلم — الدال على الخير كفاعله\n📲 $_playStoreUrl$inviteLine'
+        ? '🌿 تطبيق رفيق المسلم — الدال على الخير كفاعله\n📲 $_playStoreUrl'
         : '';
     final String textToShare =
         '✨ ${widget.title} ✨\n\n'

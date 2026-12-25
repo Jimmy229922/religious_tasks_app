@@ -54,8 +54,19 @@ class DhikrGardenViewModel extends ChangeNotifier {
     _service.initLocal();
     _service.myGardenNotifier.addListener(_onServiceUpdated);
     _service.overlaySelectedTypeNotifier.addListener(_onOverlayTypeSelected);
+    _service.leaderboardTickNotifier.addListener(_onLiveLeaderboardTick);
     _ambientService.isPlayingNotifier.addListener(_onServiceUpdated);
     unawaited(refreshMyGarden());
+  }
+
+  void _onLiveLeaderboardTick() {
+    if (_isDisposed ||
+        _publicGardens.isEmpty ||
+        _isLoadingPublic ||
+        _isLoadingMorePublic) {
+      return;
+    }
+    unawaited(loadPublicGardens(silent: true));
   }
 
   void _onOverlayTypeSelected() {
@@ -157,26 +168,31 @@ class DhikrGardenViewModel extends ChangeNotifier {
     await loadPublicGardens();
   }
 
-  Future<void> loadPublicGardens() async {
-    _isLoadingPublic = true;
-    _isLoadingMorePublic = false;
-    _publicError = null;
-    notifyListeners();
+  Future<void> loadPublicGardens({bool silent = false}) async {
+    if (!silent) {
+      _isLoadingPublic = true;
+      _isLoadingMorePublic = false;
+      _publicError = null;
+      notifyListeners();
+    }
     try {
+      final fetchLimit = silent && _publicGardens.length > _pageSize
+          ? _publicGardens.length.clamp(_pageSize, 120)
+          : _pageSize;
       final fetched = await _service.fetchPublicGardens(
         board: _activeBoard,
         search: _searchQuery,
-        limit: _pageSize,
+        limit: fetchLimit,
         offset: 0,
       );
       _publicGardens = fetched;
-      _hasMorePublicGardens = fetched.length >= _pageSize;
+      _hasMorePublicGardens = fetched.length >= fetchLimit;
     } on GardenException catch (e) {
-      _publicError = e.message;
+      if (!silent) _publicError = e.message;
     } catch (_) {
-      _publicError = 'تعذر تحميل بساتين الذاكرين الآن.';
+      if (!silent) _publicError = 'تعذر تحميل بساتين الذاكرين الآن.';
     } finally {
-      _isLoadingPublic = false;
+      if (!silent) _isLoadingPublic = false;
       notifyListeners();
     }
   }
@@ -255,6 +271,7 @@ class DhikrGardenViewModel extends ChangeNotifier {
     _isDisposed = true;
     _service.myGardenNotifier.removeListener(_onServiceUpdated);
     _service.overlaySelectedTypeNotifier.removeListener(_onOverlayTypeSelected);
+    _service.leaderboardTickNotifier.removeListener(_onLiveLeaderboardTick);
     _ambientService.isPlayingNotifier.removeListener(_onServiceUpdated);
     super.dispose();
   }

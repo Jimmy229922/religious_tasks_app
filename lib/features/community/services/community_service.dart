@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -33,6 +34,7 @@ class CommunityService {
   CommunityService._internal();
 
   RealtimeChannel? _postsChannel;
+  final ValueNotifier<bool> liveConnectedNotifier = ValueNotifier<bool>(false);
   String? _likedStateUid;
   final Set<String> _verifiedLikedPostIds = <String>{};
   final Set<String> _unverifiedLikedPostIds = <String>{};
@@ -62,6 +64,198 @@ class CommunityService {
 
   Stream<AuthState> get authStateChanges =>
       _client?.auth.onAuthStateChange ?? const Stream<AuthState>.empty();
+
+  Future<
+      ({
+        List<CommunityPost> initialPosts,
+        List<String> orderedRegularIds,
+        int loadedRegularCount,
+      })> fetchShuffledFeedInitial({
+    int pageSize = 12,
+    List<String>? preserveOrder,
+    int minLoadCount = 0,
+  }) async {
+    final client = _client;
+    if (client == null) {
+      return (
+        initialPosts: const <CommunityPost>[],
+        orderedRegularIds: const <String>[],
+        loadedRegularCount: 0,
+      );
+    }
+
+    final uid = client.auth.currentUser?.id;
+    _syncLikedUserScope(uid);
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final safePageSize = pageSize.clamp(1, 50);
+    const selectCols =
+        'id, author_id, author_name, content, category, status, likes_count, is_pinned, pinned_at, created_at, approved_at, expires_at';
+
+    final results = await Future.wait<dynamic>([
+      client
+          .from('community_posts')
+          .select(selectCols)
+          .eq('status', 'approved')
+          .eq('is_pinned', true)
+          .gt('expires_at', nowIso)
+          .order('pinned_at', ascending: false)
+          .order('approved_at', ascending: false)
+          .timeout(const Duration(seconds: 12)),
+      client
+          .from('community_posts')
+          .select(selectCols)
+          .eq('status', 'approved')
+          .eq('is_pinned', false)
+          .gt('likes_count', 0)
+          .gt('expires_at', nowIso)
+          .order('likes_count', ascending: false)
+          .order('approved_at', ascending: false)
+          .limit(1)
+          .timeout(const Duration(seconds: 12)),
+      client
+          .from('community_posts')
+          .select('id')
+          .eq('status', 'approved')
+          .eq('is_pinned', false)
+          .gt('expires_at', nowIso)
+          .timeout(const Duration(seconds: 12)),
+    ]);
+
+    final pinnedRows = results[0] as List<dynamic>;
+    final topLikedRows = results[1] as List<dynamic>;
+    final allRegularIdRows = results[2] as List<dynamic>;
+
+    final excludedIds = <String>{
+      for (final row in pinnedRows)
+        if (row is Map && row['id'] != null) row['id'].toString(),
+      for (final row in topLikedRows)
+        if (row is Map && row['id'] != null) row['id'].toString(),
+    };
+
+    final fetchedRegularIds = <String>[
+      for (final row in allRegularIdRows)
+        if (row is Map &&
+            row['id'] != null &&
+            !excludedIds.contains(row['id'].toString()))
+          row['id'].toString(),
+    ];
+
+    List<String> regularIds;
+    if (preserveOrder != null && preserveOrder.isNotEmpty) {
+      final orderIdx = <String, int>{
+        for (var i = 0; i < preserveOrder.length; i++) preserveOrder[i]: i,
+      };
+      final kept = fetchedRegularIds.where(orderIdx.containsKey).toList()
+        ..sort((a, b) => orderIdx[a]!.compareTo(orderIdx[b]!));
+      final fresh = fetchedRegularIds
+          .where((id) => !orderIdx.containsKey(id))
+          .toList()
+        ..shuffle(Random());
+      regularIds = <String>[...kept, ...fresh];
+    } else {
+      regularIds = fetchedRegularIds..shuffle(Random());
+    }
+
+    final desiredCount =
+        minLoadCount > safePageSize ? minLoadCount.clamp(0, 240) : safePageSize;
+    final loadCount =
+        desiredCount > regularIds.length ? regularIds.length : desiredCount;
+    final firstChunkIds = regularIds.take(loadCount).toList(growable: false);
+
+    final firstChunkRows = <dynamic>[];
+    if (firstChunkIds.isNotEmpty) {
+      const batchSize = 40;
+      final batches = <Future<dynamic>>[];
+      for (var i = 0; i < firstChunkIds.length; i += batchSize) {
+        final end = i + batchSize > firstChunkIds.length
+            ? firstChunkIds.length
+            : i + batchSize;
+        batches.add(
+          client
+              .from('community_posts')
+              .select(selectCols)
+              .eq('status', 'approved')
+              .inFilter('id', firstChunkIds.sublist(i, end))
+              .gt('expires_at', nowIso)
+              .timeout(const Duration(seconds: 12)),
+        );
+      }
+      final batchResults = await Future.wait<dynamic>(batches);
+      for (final rows in batchResults) {
+        firstChunkRows.addAll(rows as List<dynamic>);
+      }
+    }
+
+    final chunkOrder = <String, int>{
+      for (var i = 0; i < firstChunkIds.length; i++) firstChunkIds[i]: i,
+    };
+
+    final combinedRows = <dynamic>[
+      ...pinnedRows,
+      ...topLikedRows,
+      ...firstChunkRows,
+    ];
+    final hydrated = await _buildHydratedPosts(client, uid, combinedRows);
+    final activeById = <String, CommunityPost>{
+      for (final post in hydrated)
+        if (!post.isExpired) post.id: post,
+    };
+
+    final orderedPinned = <CommunityPost>[
+      for (final row in pinnedRows)
+        if (row is Map && activeById.containsKey(row['id']?.toString()))
+          activeById[row['id'].toString()]!,
+    ];
+    final orderedTop = <CommunityPost>[
+      for (final row in topLikedRows)
+        if (row is Map && activeById.containsKey(row['id']?.toString()))
+          activeById[row['id'].toString()]!,
+    ];
+    final orderedRegular = <CommunityPost>[
+      for (final post in hydrated)
+        if (!post.isExpired && chunkOrder.containsKey(post.id)) post,
+    ]..sort((a, b) => (chunkOrder[a.id] ?? 0).compareTo(chunkOrder[b.id] ?? 0));
+
+    return (
+      initialPosts: <CommunityPost>[
+        ...orderedPinned,
+        ...orderedTop,
+        ...orderedRegular,
+      ],
+      orderedRegularIds: regularIds,
+      loadedRegularCount: firstChunkIds.length,
+    );
+  }
+
+  Future<List<CommunityPost>> fetchApprovedPostsByIds(List<String> ids) async {
+    final client = _client;
+    if (client == null || ids.isEmpty) return const [];
+
+    final uid = client.auth.currentUser?.id;
+    _syncLikedUserScope(uid);
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    const selectCols =
+        'id, author_id, author_name, content, category, status, likes_count, is_pinned, pinned_at, created_at, approved_at, expires_at';
+
+    final rows = (await client
+        .from('community_posts')
+        .select(selectCols)
+        .eq('status', 'approved')
+        .inFilter('id', ids)
+        .gt('expires_at', nowIso)
+        .timeout(const Duration(seconds: 12))) as List<dynamic>;
+
+    final hydrated = await _buildHydratedPosts(client, uid, rows);
+    final orderIndex = <String, int>{
+      for (var i = 0; i < ids.length; i++) ids[i]: i,
+    };
+    return hydrated
+        .where((post) => !post.isExpired && orderIndex.containsKey(post.id))
+        .toList()
+      ..sort(
+        (a, b) => (orderIndex[a.id] ?? 0).compareTo(orderIndex[b.id] ?? 0),
+      );
+  }
 
   Future<List<CommunityPost>> fetchApprovedFeed({
     int limit = 12,
@@ -147,7 +341,9 @@ class CommunityService {
     return <CommunityPost>[...pinned, ...regular];
   }
 
-  void subscribeToPostsChanges(void Function() onChanged) {
+  void subscribeToPostsChanges(
+    void Function(PostgresChangePayload payload) onPayload,
+  ) {
     final client = _client;
     if (client == null) return;
     _postsChannel?.unsubscribe();
@@ -157,14 +353,18 @@ class CommunityService {
           event: PostgresChangeEvent.all,
           schema: 'public',
           table: 'community_posts',
-          callback: (_) => onChanged(),
+          callback: onPayload,
         )
-        .subscribe();
+        .subscribe((status, _) {
+      liveConnectedNotifier.value =
+          status == RealtimeSubscribeStatus.subscribed;
+    });
   }
 
   Future<void> unsubscribeFromPostsChanges() async {
     final channel = _postsChannel;
     _postsChannel = null;
+    liveConnectedNotifier.value = false;
     if (channel != null) {
       try {
         await channel.unsubscribe();
@@ -297,7 +497,7 @@ class CommunityService {
             authorAwards: authorAwards,
           ),
         )
-        .toList(growable: false);
+        .toList();
   }
 
   Future<Set<String>?> _fetchMyLikedPostIds(

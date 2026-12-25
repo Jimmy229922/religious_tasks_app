@@ -16,6 +16,7 @@ import 'app/religious_app.dart';
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/fcm_push_service.dart';
 import 'core/services/app_navigation_config_service.dart';
+import 'core/services/home_announcement_service.dart';
 import 'core/services/backup_service.dart';
 import 'core/services/global_challenge_service.dart';
 import 'core/services/storage_service.dart';
@@ -34,8 +35,11 @@ import 'shared/widgets/dhikr_overlay.dart';
 import 'shared/widgets/radio_overlay.dart';
 import 'shared/services/audio/radio_service.dart';
 import 'shared/services/telemetry/app_error_reporter.dart';
+import 'shared/services/updates/app_update_service.dart';
+import 'shared/services/notifications/salawat_audio_service.dart';
 import 'shared/services/updates/update_view_model.dart';
 import 'shared/services/seasonal/seasonal_campaign_service.dart';
+import 'features/community/services/referral_verification_service.dart';
 import 'package:religious_tasks_app/features/quran/data/qcf_mushaf_repository.dart';
 import 'package:religious_tasks_app/features/quran/services/khatmah_planner_service.dart';
 
@@ -340,6 +344,8 @@ void main() async {
 
   HijriCalendar.setLocal('ar');
   AppNavigationConfigService.instance.initLocal();
+  HomeAnnouncementService.instance.initLocal();
+  SalawatAudioService.instance.initLocal();
 
   final onboardingCompleted = StorageService.isInitialized &&
       (StorageService.instance.prefs.getBool('onboarding_completed') ?? false);
@@ -347,6 +353,7 @@ void main() async {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     SeasonalCampaignService.beginSupabaseInit();
     GlobalChallengeService.beginSupabaseInit();
+    AppUpdateService.beginSupabaseInit();
     unawaited(_initDeferredServices(onboardingCompleted: onboardingCompleted));
   });
 
@@ -386,12 +393,18 @@ Future<void> _initDeferredServices({required bool onboardingCompleted}) async {
       } finally {
         SeasonalCampaignService.completeSupabaseInit();
         GlobalChallengeService.completeSupabaseInit();
+        AppUpdateService.completeSupabaseInit();
         AppNavigationConfigService.instance.subscribeRealtime();
         unawaited(AppNavigationConfigService.instance.refreshFromCloud(force: true));
+        HomeAnnouncementService.instance.subscribeRealtime();
+        unawaited(HomeAnnouncementService.instance.refreshFromCloud(force: true));
+        SalawatAudioService.instance.subscribeRealtime();
+        unawaited(SalawatAudioService.instance.refreshCatalog());
         DhikrGardenService.instance.initLocal();
         DhikrGardenService.instance.bindAuthListener();
         GlobalChallengeService().initLocal();
         BackupService.bindAuthListener();
+        unawaited(ReferralVerificationService.instance.captureInstallReferrer());
       }
     }(),
     () async {

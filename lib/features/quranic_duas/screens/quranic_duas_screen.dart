@@ -178,6 +178,8 @@ class _QuranicDuasScreenState extends State<QuranicDuasScreen> {
         builder: (_) => QuranSurahReaderScreen(
           surah: surah,
           initialPage: item.pageNumber,
+          initialHighlightStartAyah: item.startAyah,
+          initialHighlightEndAyah: item.endAyah,
         ),
       ),
     );

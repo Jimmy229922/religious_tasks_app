@@ -32,6 +32,7 @@ class NotificationPreferences {
   final int quietHoursEndHour;
   final int quietHoursEndMinute;
   final String selectedMoazzenId;
+  final String selectedSalawatVoiceId;
   final bool salawatReminderEnabled;
   final int salawatIntervalMinutes;
   final bool stopAdhanOnVolumeButton;
@@ -68,6 +69,7 @@ class NotificationPreferences {
     this.quietHoursEndHour = 5,
     this.quietHoursEndMinute = 0,
     required this.selectedMoazzenId,
+    this.selectedSalawatVoiceId = 'default',
     required this.salawatReminderEnabled,
     required this.salawatIntervalMinutes,
     required this.stopAdhanOnVolumeButton,
@@ -114,6 +116,7 @@ class NotificationPreferences {
       quietHoursEndHour: 5,
       quietHoursEndMinute: 0,
       selectedMoazzenId: 'default',
+      selectedSalawatVoiceId: 'default',
       salawatReminderEnabled: true,
       salawatIntervalMinutes: 15,
       stopAdhanOnVolumeButton: false,
@@ -164,6 +167,7 @@ class NotificationPreferences {
     int? quietHoursEndHour,
     int? quietHoursEndMinute,
     String? selectedMoazzenId,
+    String? selectedSalawatVoiceId,
     bool? salawatReminderEnabled,
     int? salawatIntervalMinutes,
     bool? stopAdhanOnVolumeButton,
@@ -210,6 +214,8 @@ class NotificationPreferences {
       quietHoursEndHour: quietHoursEndHour ?? this.quietHoursEndHour,
       quietHoursEndMinute: quietHoursEndMinute ?? this.quietHoursEndMinute,
       selectedMoazzenId: selectedMoazzenId ?? this.selectedMoazzenId,
+      selectedSalawatVoiceId:
+          selectedSalawatVoiceId ?? this.selectedSalawatVoiceId,
       salawatReminderEnabled:
           salawatReminderEnabled ?? this.salawatReminderEnabled,
       salawatIntervalMinutes:

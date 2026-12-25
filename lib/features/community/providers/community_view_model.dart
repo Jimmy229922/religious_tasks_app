@@ -25,9 +25,11 @@ class CommunityViewModel extends ChangeNotifier {
   CommunityImpact? _myImpact;
   CommunityPostCategory? _selectedCategory;
   bool _isLoadingFeed = false;
+  List<String> _feedOrderIds = [];
+  int _loadedRegularCount = 0;
+  int _feedGeneration = 0;
   bool _isLoadingMoreFeed = false;
   bool _hasMoreFeed = true;
-  int _feedOffset = 0;
   bool _isLoadingMyPosts = false;
   bool _isLoadingImpact = false;
   bool _isSubmitting = false;
@@ -259,16 +261,170 @@ class CommunityViewModel extends ChangeNotifier {
 
   void _ensureRealtimeSubscribed() {
     if (_realtimeSubscribed || !_service.isReady || _isDisposed) return;
-    _service.subscribeToPostsChanges(_onRealtimePostsChanged);
+    _service.subscribeToPostsChanges(_onRealtimePostPayload);
     _realtimeSubscribed = true;
   }
 
-  void _onRealtimePostsChanged() {
+  void _onRealtimePostPayload(PostgresChangePayload payload) {
+    if (_isDisposed) return;
+
+    if (payload.eventType == PostgresChangeEvent.delete) {
+      final deletedId = payload.oldRecord['id']?.toString() ?? '';
+      if (deletedId.isEmpty) {
+        _scheduleSilentRealtimeSync();
+        return;
+      }
+      _removePostLocally(deletedId);
+      return;
+    }
+
+    final record = payload.newRecord;
+    final postId = record['id']?.toString() ?? '';
+    if (postId.isEmpty) {
+      _scheduleSilentRealtimeSync();
+      return;
+    }
+
+    if (payload.eventType == PostgresChangeEvent.update) {
+      final rawStatus = record['status']?.toString();
+      final nextStatus = rawStatus == null
+          ? null
+          : switch (rawStatus) {
+              'approved' => CommunityPostStatus.approved,
+              'rejected' => CommunityPostStatus.rejected,
+              'needs_edit' => CommunityPostStatus.needsEdit,
+              _ => CommunityPostStatus.pending,
+            };
+      final rawCategory = record['category']?.toString();
+      final nextCategory = rawCategory == null
+          ? null
+          : CommunityPostCategory.fromString(rawCategory);
+      final nextLikes = (record['likes_count'] as num?)?.toInt();
+      final nextContent = record['content']?.toString();
+      final nextAuthorName = record['author_name']?.toString();
+      final nextRejectionReason = record['rejection_reason']?.toString();
+      final nextIsPinned =
+          record.containsKey('is_pinned') ? record['is_pinned'] == true : null;
+      final nextPinnedAt = record['pinned_at'] != null
+          ? DateTime.tryParse(record['pinned_at'].toString())?.toLocal()
+          : null;
+      final nextApprovedAt = record['approved_at'] != null
+          ? DateTime.tryParse(record['approved_at'].toString())?.toLocal()
+          : null;
+      final nextExpiresAt = record['expires_at'] != null
+          ? DateTime.tryParse(record['expires_at'].toString())?.toLocal()
+          : null;
+
+      bool changed = false;
+      bool needsSilentRefresh = false;
+
+      final feedIdx = _feedPosts.indexWhere((p) => p.id == postId);
+      if (nextStatus != null && nextStatus != CommunityPostStatus.approved) {
+        if (feedIdx != -1) {
+          _feedPosts = _feedPosts.where((p) => p.id != postId).toList();
+          _feedOrderIds = _feedOrderIds.where((id) => id != postId).toList();
+          _invalidateFilteredFeedCache();
+          changed = true;
+        }
+      } else if (feedIdx != -1) {
+        final existing = _feedPosts[feedIdx];
+        final updated = existing.copyWith(
+          authorName: nextAuthorName,
+          content: nextContent,
+          category: nextCategory,
+          status: nextStatus,
+          likesCount: _likingPostIds.contains(postId) ? null : nextLikes,
+          rejectionReason: nextRejectionReason,
+          isPinned: nextIsPinned,
+          pinnedAt: nextPinnedAt,
+          approvedAt: nextApprovedAt,
+          expiresAt: nextExpiresAt,
+        );
+        if (updated.isExpired) {
+          _feedPosts = _feedPosts.where((p) => p.id != postId).toList();
+          _feedOrderIds = _feedOrderIds.where((id) => id != postId).toList();
+        } else {
+          _feedPosts[feedIdx] = updated;
+        }
+        _invalidateFilteredFeedCache();
+        changed = true;
+      } else if (nextStatus == CommunityPostStatus.approved) {
+        needsSilentRefresh = true;
+      }
+
+      final myIdx = _myPosts.indexWhere((p) => p.id == postId);
+      if (myIdx != -1) {
+        final existing = _myPosts[myIdx];
+        _myPosts[myIdx] = existing.copyWith(
+          authorName: nextAuthorName,
+          content: nextContent,
+          category: nextCategory,
+          status: nextStatus,
+          likesCount: _likingPostIds.contains(postId) ? null : nextLikes,
+          rejectionReason: nextRejectionReason,
+          isPinned: nextIsPinned,
+          pinnedAt: nextPinnedAt,
+          approvedAt: nextApprovedAt,
+          expiresAt: nextExpiresAt,
+        );
+        changed = true;
+        if (existing.status != CommunityPostStatus.approved &&
+            nextStatus == CommunityPostStatus.approved) {
+          needsSilentRefresh = true;
+        }
+      } else if (record['author_id']?.toString() == _service.currentUserId &&
+          isAuthenticated) {
+        needsSilentRefresh = true;
+      }
+
+      if (changed) {
+        notifyListeners();
+      }
+      if (needsSilentRefresh) {
+        _scheduleSilentRealtimeSync();
+      }
+      return;
+    }
+
+    final rawStatus = record['status']?.toString();
+    final isMine = record['author_id']?.toString() == _service.currentUserId;
+    if (rawStatus == 'approved' || (isMine && isAuthenticated)) {
+      _scheduleSilentRealtimeSync();
+    }
+  }
+
+  void _removePostLocally(String postId) {
+    final prevMyLen = _myPosts.length;
+    final prevFeedLen = _feedPosts.length;
+    final prevOrderLen = _feedOrderIds.length;
+    _myPosts = _myPosts.where((p) => p.id != postId).toList();
+    _feedPosts = _feedPosts.where((p) => p.id != postId).toList();
+    _feedOrderIds = _feedOrderIds.where((id) => id != postId).toList();
+    final removedWatched = _watchedPendingIds.remove(postId);
+    final changed = _myPosts.length != prevMyLen ||
+        _feedPosts.length != prevFeedLen ||
+        _feedOrderIds.length != prevOrderLen;
+    if (changed) {
+      if (_feedPosts.length != prevFeedLen) {
+        _invalidateFilteredFeedCache();
+      }
+      notifyListeners();
+    }
+    if (removedWatched) {
+      unawaited(_persistApprovalTracking());
+      _syncPendingPollTimer();
+      if (_watchedPendingIds.isEmpty) {
+        unawaited(AppNotificationService().cancelCommunityPendingCheckAlarm());
+      }
+    }
+  }
+
+  void _scheduleSilentRealtimeSync() {
     if (_isDisposed) return;
     _realtimeDebounceTimer?.cancel();
-    _realtimeDebounceTimer = Timer(const Duration(milliseconds: 450), () {
+    _realtimeDebounceTimer = Timer(const Duration(milliseconds: 500), () {
       if (_isDisposed) return;
-      unawaited(refreshAll());
+      unawaited(refreshAll(silent: true));
     });
   }
 
@@ -380,7 +536,7 @@ class CommunityViewModel extends ChangeNotifier {
     });
   }
 
-  Future<void> refreshAll() async {
+  Future<void> refreshAll({bool reshuffle = false, bool silent = false}) async {
     if (!_service.isReady) {
       _scheduleDeferredInitRetry();
       return;
@@ -393,8 +549,8 @@ class CommunityViewModel extends ChangeNotifier {
       _listenAuth();
       _ensureRealtimeSubscribed();
       await Future.wait([
-        loadFeed(),
-        if (isAuthenticated) loadMySpace(),
+        loadFeed(reshuffle: reshuffle, silent: silent),
+        if (isAuthenticated) loadMySpace(silent: silent),
         if (isAuthenticated)
           ReferralVerificationService.instance.fetchMyProfile(),
       ]);
@@ -418,23 +574,31 @@ class CommunityViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> loadFeed() async {
+  Future<void> loadFeed({bool reshuffle = false, bool silent = false}) async {
     if (!_service.isReady) {
       _scheduleDeferredInitRetry();
       return;
     }
-    _isLoadingFeed = true;
-    _errorMessage = null;
-    notifyListeners();
+    if (!silent) {
+      _isLoadingFeed = true;
+      _errorMessage = null;
+      notifyListeners();
+    }
 
     try {
-      final fetched = await _service.fetchApprovedFeed(
-        limit: _feedPageSize,
-        offset: 0,
+      final generation = ++_feedGeneration;
+      final preserve =
+          (!reshuffle && _feedOrderIds.isNotEmpty) ? _feedOrderIds : null;
+      final result = await _service.fetchShuffledFeedInitial(
+        pageSize: _feedPageSize,
+        preserveOrder: preserve,
+        minLoadCount: preserve != null ? _loadedRegularCount : 0,
       );
-      _feedPosts = fetched;
-      _feedOffset = fetched.length;
-      _hasMoreFeed = fetched.length >= _feedPageSize;
+      if (generation != _feedGeneration) return;
+      _feedPosts = List<CommunityPost>.of(result.initialPosts);
+      _feedOrderIds = List<String>.of(result.orderedRegularIds);
+      _loadedRegularCount = result.loadedRegularCount;
+      _hasMoreFeed = _loadedRegularCount < _feedOrderIds.length;
       _invalidateFilteredFeedCache();
       _lastFeedFetchAt = DateTime.now();
       if (_isTabVisible) {
@@ -442,9 +606,13 @@ class CommunityViewModel extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Community feed load error: $e');
-      _errorMessage = 'تعذر تحميل المنشورات الآن، اسحب للتحديث.';
+      if (!silent) {
+        _errorMessage = 'تعذر تحميل المنشورات الآن، اسحب للتحديث.';
+      }
     } finally {
-      _isLoadingFeed = false;
+      if (!silent) {
+        _isLoadingFeed = false;
+      }
       notifyListeners();
     }
   }
@@ -457,25 +625,29 @@ class CommunityViewModel extends ChangeNotifier {
         !_hasMoreFeed) {
       return;
     }
+    if (_loadedRegularCount >= _feedOrderIds.length) {
+      _hasMoreFeed = false;
+      notifyListeners();
+      return;
+    }
     _isLoadingMoreFeed = true;
     notifyListeners();
 
+    final generation = _feedGeneration;
     try {
-      final fetched = await _service.fetchApprovedFeed(
-        limit: _feedPageSize,
-        offset: _feedOffset,
-      );
-      _feedOffset += fetched.length;
-      if (fetched.length < _feedPageSize) {
-        _hasMoreFeed = false;
-      }
+      final start = _loadedRegularCount;
+      final end = start + _feedPageSize > _feedOrderIds.length
+          ? _feedOrderIds.length
+          : start + _feedPageSize;
+      final nextIds = _feedOrderIds.sublist(start, end);
+      final fetched = await _service.fetchApprovedPostsByIds(nextIds);
+      if (generation != _feedGeneration) return;
+      _loadedRegularCount = end;
+      _hasMoreFeed = end < _feedOrderIds.length;
       if (fetched.isNotEmpty) {
         final existingIds = _feedPosts.map((p) => p.id).toSet();
         final fresh = fetched.where((p) => !existingIds.contains(p.id));
-        _feedPosts = CommunityService.sortApprovedFeed([
-          ..._feedPosts,
-          ...fresh,
-        ]);
+        _feedPosts = <CommunityPost>[..._feedPosts, ...fresh];
         _invalidateFilteredFeedCache();
         if (_isTabVisible) {
           _markCurrentFeedSeenInternal();
@@ -489,10 +661,12 @@ class CommunityViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> loadMySpace() async {
+  Future<void> loadMySpace({bool silent = false}) async {
     if (!isAuthenticated) return;
-    _isLoadingMyPosts = true;
-    notifyListeners();
+    if (!silent) {
+      _isLoadingMyPosts = true;
+      notifyListeners();
+    }
 
     try {
       final prevMyPosts = _myPosts;
@@ -501,13 +675,15 @@ class CommunityViewModel extends ChangeNotifier {
         _service.fetchMyQuota(),
       ]);
       final fetchedPosts = results[0] as List<CommunityPost>;
-      _myPosts = fetchedPosts;
+      _myPosts = List<CommunityPost>.of(fetchedPosts);
       _quota = results[1] as CommunityQuota?;
       await _reconcileMyPostApprovals(prevMyPosts, fetchedPosts);
     } catch (e) {
       debugPrint('Community user space load error: $e');
     } finally {
-      _isLoadingMyPosts = false;
+      if (!silent) {
+        _isLoadingMyPosts = false;
+      }
       notifyListeners();
     }
   }
@@ -668,22 +844,53 @@ class CommunityViewModel extends ChangeNotifier {
   }
 
   Future<bool> deleteMyPost(String postId) async {
-    final deleted = await _service.deleteMyPost(postId);
-    if (deleted) {
-      _myPosts.removeWhere((p) => p.id == postId);
-      _feedPosts.removeWhere((p) => p.id == postId);
+    final prevMyPosts = List<CommunityPost>.of(_myPosts);
+    final prevFeedPosts = List<CommunityPost>.of(_feedPosts);
+    final prevOrderIds = List<String>.of(_feedOrderIds);
+    final wasWatched = _watchedPendingIds.contains(postId);
+
+    _myPosts = _myPosts.where((p) => p.id != postId).toList();
+    _feedPosts = _feedPosts.where((p) => p.id != postId).toList();
+    _feedOrderIds = _feedOrderIds.where((id) => id != postId).toList();
+    _watchedPendingIds.remove(postId);
+    _invalidateFilteredFeedCache();
+    notifyListeners();
+
+    bool deleted = false;
+    try {
+      deleted = await _service.deleteMyPost(postId);
+    } catch (_) {
+      _myPosts = prevMyPosts;
+      _feedPosts = prevFeedPosts;
+      _feedOrderIds = prevOrderIds;
+      if (wasWatched) _watchedPendingIds.add(postId);
       _invalidateFilteredFeedCache();
-      if (_watchedPendingIds.remove(postId)) {
-        await _persistApprovalTracking();
-        _syncPendingPollTimer();
-        if (_watchedPendingIds.isEmpty) {
-          await AppNotificationService().cancelCommunityPendingCheckAlarm();
-        }
+      notifyListeners();
+      rethrow;
+    }
+
+    if (!deleted) {
+      _myPosts = prevMyPosts;
+      _feedPosts = prevFeedPosts;
+      _feedOrderIds = prevOrderIds;
+      if (wasWatched) _watchedPendingIds.add(postId);
+      _invalidateFilteredFeedCache();
+      notifyListeners();
+      return false;
+    }
+
+    if (wasWatched) {
+      await _persistApprovalTracking();
+      _syncPendingPollTimer();
+      if (_watchedPendingIds.isEmpty) {
+        await AppNotificationService().cancelCommunityPendingCheckAlarm();
       }
+    }
+    try {
       _quota = await _service.fetchMyQuota();
       notifyListeners();
-    }
-    return deleted;
+    } catch (_) {}
+    return true;
   }
 
   Future<bool> reportPost(String postId, String reason) {

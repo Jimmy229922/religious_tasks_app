@@ -418,6 +418,86 @@ class AdhanPlaybackService : Service() {
         }
 
         try {
+            val selectedId = getSelectedSalawatVoiceId(this)
+            if (selectedId == "system") {
+                playSystemSalawatSound()
+                return
+            }
+
+            val customFile = if (selectedId != "default") {
+                resolveSalawatCustomFile(this, selectedId)
+            } else {
+                null
+            }
+
+            cancelSalawatFadeIn()
+            salawatPlayer?.release()
+            salawatPlayer = MediaPlayer().apply {
+                val attributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                setAudioAttributes(attributes)
+                setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setVolume(0.06f, 0.06f)
+
+                if (customFile != null) {
+                    setDataSource(customFile.absolutePath)
+                } else {
+                    val descriptor = resources.openRawResourceFd(R.raw.salawat_sound)
+                        ?: run {
+                            release()
+                            playSystemSalawatSound()
+                            return
+                        }
+                    setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
+                    descriptor.close()
+                }
+                setOnCompletionListener {
+                    cancelSalawatFadeIn()
+                    salawatPlayer?.release()
+                    salawatPlayer = null
+                    isSalawatActive = false
+                    onSalawatAudioFinished()
+                }
+                setOnErrorListener { player, _, _ ->
+                    cancelSalawatFadeIn()
+                    player.release()
+                    if (salawatPlayer === player) {
+                        salawatPlayer = null
+                        isSalawatActive = false
+                        if (customFile != null) {
+                            playBundledSalawatFallback()
+                        } else {
+                            playSystemSalawatSound()
+                        }
+                    }
+                    true
+                }
+                setOnPreparedListener { player ->
+                    if (salawatPlayer !== player) {
+                        try {
+                            player.release()
+                        } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    playbackStartedElapsedMs = SystemClock.elapsedRealtime()
+                    isSalawatActive = true
+                    player.start()
+                    startSalawatFadeIn(player)
+                }
+                isSalawatActive = true
+                prepareAsync()
+            }
+        } catch (_: Exception) {
+            isSalawatActive = false
+            Log.e("AdhanService", "Error playing salawat audio, falling back to bundled/system sound")
+            playBundledSalawatFallback()
+        }
+    }
+
+    private fun playBundledSalawatFallback() {
+        try {
             val descriptor = resources.openRawResourceFd(R.raw.salawat_sound)
             if (descriptor == null) {
                 playSystemSalawatSound()
@@ -433,7 +513,6 @@ class AdhanPlaybackService : Service() {
                 setAudioAttributes(attributes)
                 setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setVolume(0.06f, 0.06f)
-
                 setDataSource(descriptor.fileDescriptor, descriptor.startOffset, descriptor.length)
                 descriptor.close()
                 setOnCompletionListener {
@@ -469,8 +548,6 @@ class AdhanPlaybackService : Service() {
                 prepareAsync()
             }
         } catch (_: Exception) {
-            isSalawatActive = false
-            Log.e("AdhanService", "Error playing salawat audio, falling back to system notification sound")
             playSystemSalawatSound()
         }
     }
@@ -885,9 +962,13 @@ class AdhanPlaybackService : Service() {
         private const val NATIVE_PREFS_NAME = "AdhanNativeSettings"
         private const val KEY_NATIVE_STOP_ADHAN = "stop_adhan_on_volume_btn"
         private const val KEY_NATIVE_STOP_SALAWAT = "stop_salawat_on_volume_btn"
+        private const val KEY_NATIVE_SALAWAT_VOICE_ID = "selected_salawat_voice_id"
+        private const val KEY_NATIVE_SALAWAT_FILE_PATH = "selected_salawat_file_path"
         private const val FLUTTER_PREFS_NAME = "FlutterSharedPreferences"
         private const val KEY_FLUTTER_STOP_ADHAN = "flutter.stop_adhan_on_volume_btn_v1"
         private const val KEY_FLUTTER_STOP_SALAWAT = "flutter.stop_salawat_on_volume_btn_v1"
+        private const val KEY_FLUTTER_SALAWAT_VOICE_ID = "flutter.selected_salawat_voice_id_v1"
+        private const val MIN_SALAWAT_AUDIO_BYTES = 4096L
 
         @Volatile
         var isAdhanActive: Boolean = false
@@ -1072,6 +1153,51 @@ class AdhanPlaybackService : Service() {
             }
             val flutterPrefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
             return flutterPrefs.getBoolean(KEY_FLUTTER_STOP_SALAWAT, false)
+        }
+
+        fun saveSelectedSalawatVoice(
+            context: Context,
+            voiceId: String,
+            filePath: String?
+        ) {
+            val prefs = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().apply {
+                putString(KEY_NATIVE_SALAWAT_VOICE_ID, voiceId)
+                if (filePath.isNullOrBlank()) {
+                    remove(KEY_NATIVE_SALAWAT_FILE_PATH)
+                } else {
+                    putString(KEY_NATIVE_SALAWAT_FILE_PATH, filePath)
+                }
+            }.apply()
+        }
+
+        fun getSelectedSalawatVoiceId(context: Context): String {
+            val nativePrefs = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
+            val nativeVal = nativePrefs.getString(KEY_NATIVE_SALAWAT_VOICE_ID, null)
+            if (!nativeVal.isNullOrBlank()) return nativeVal
+            val flutterPrefs = context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+            return flutterPrefs.getString(KEY_FLUTTER_SALAWAT_VOICE_ID, "default") ?: "default"
+        }
+
+        fun resolveSalawatCustomFile(context: Context, voiceId: String): File? {
+            if (voiceId.isBlank() || voiceId == "default" || voiceId == "system") return null
+            val nativePrefs = context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE)
+            val savedPath = nativePrefs.getString(KEY_NATIVE_SALAWAT_FILE_PATH, null)
+            if (!savedPath.isNullOrBlank()) {
+                val f = File(savedPath)
+                if (f.exists() && f.length() >= MIN_SALAWAT_AUDIO_BYTES) return f
+            }
+            val dir = File(context.filesDir, "salawat_audio")
+            if (dir.exists()) {
+                val match = dir.listFiles()?.firstOrNull { file ->
+                    file.isFile &&
+                        !file.name.endsWith(".part") &&
+                        file.nameWithoutExtension == voiceId &&
+                        file.length() >= MIN_SALAWAT_AUDIO_BYTES
+                }
+                if (match != null) return match
+            }
+            return null
         }
 
         fun shouldStopOnVolumeKey(context: Context): Boolean {

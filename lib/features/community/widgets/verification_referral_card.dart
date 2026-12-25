@@ -40,6 +40,11 @@ class _VerificationReferralCardState extends State<VerificationReferralCard> {
   @override
   void initState() {
     super.initState();
+    final pendingCode =
+        ReferralVerificationService.instance.pendingInstallReferralCode;
+    if (pendingCode != null) {
+      _codeController.text = pendingCode;
+    }
     if (widget.isLinked) {
       unawaited(_refreshProfile());
     }
@@ -101,10 +106,13 @@ class _VerificationReferralCardState extends State<VerificationReferralCard> {
 
   Future<void> _shareInvite(ReferralProfileStatus profile) async {
     HapticFeedback.selectionClick();
+    final inviteUrl = ReferralVerificationService.buildInviteStoreUrl(
+      baseUrl: profile.playStoreUrl,
+      referralCode: profile.referralCode,
+    );
     final msg = 'انضمّ معي في تطبيق «رفيق المسلم» للطاعات والقرآن والأذكار بدون إعلانات 🌙✨\n\n'
-        'حمّل التطبيق من Google Play:\n${profile.playStoreUrl}\n\n'
-        'وبعد ربط حساب Gmail من الإعدادات، استخدم رمز الدعوة الخاص بي:\n'
-        '🔑 ${profile.referralCode}';
+        'حمّل التطبيق من رابط دعوتي — الدعوة هتتسجّل تلقائياً بعد ربط حساب Gmail:\n$inviteUrl\n\n'
+        'لو التطبيق متثبّت عندك قبل كده، اكتب كود دعوتي يدوياً: 🔑 ${profile.referralCode}';
     await SharePlus.instance.share(
       ShareParams(
         text: msg,

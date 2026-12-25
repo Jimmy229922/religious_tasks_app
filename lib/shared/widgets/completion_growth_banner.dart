@@ -88,15 +88,17 @@ class _CompletionGrowthActionsState extends State<CompletionGrowthActions> {
 
   Future<void> _shareInvite(ReferralProfileStatus? profile) async {
     HapticFeedback.selectionClick();
-    final url = (profile?.playStoreUrl ?? '').trim().isNotEmpty
-        ? profile!.playStoreUrl.trim()
-        : _fallbackStoreUrl;
     final code = profile?.referralCode.trim() ?? '';
+    final url = ReferralVerificationService.buildInviteStoreUrl(
+      baseUrl: (profile?.playStoreUrl ?? '').trim().isNotEmpty
+          ? profile!.playStoreUrl.trim()
+          : _fallbackStoreUrl,
+      referralCode: code,
+    );
     final msg = code.isNotEmpty
         ? 'انضمّ معي في تطبيق «رفيق المسلم» للطاعات والقرآن والأذكار بدون إعلانات 🌙✨\n\n'
-            'حمّل التطبيق من Google Play:\n$url\n\n'
-            'وبعد ربط حساب Gmail من الإعدادات، استخدم رمز الدعوة الخاص بي:\n'
-            '🔑 $code'
+            'حمّل التطبيق من رابط دعوتي — الدعوة هتتسجّل تلقائياً بعد ربط حساب Gmail:\n$url\n\n'
+            'لو التطبيق متثبّت عندك قبل كده، اكتب كود دعوتي يدوياً: 🔑 $code'
         : 'تطبيق «رفيق المسلم» يجمع لك القرآن والأذكار ومواقيت الصلاة والسنن بدون إعلانات 🌿✨\n\n'
             'حمّله الآن وشاركه كصدقة جارية:\n$url';
     await SharePlus.instance.share(

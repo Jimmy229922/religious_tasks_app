@@ -7,6 +7,9 @@ import { buildChallengeOverviewPayload, handleChallengeCallback, handleChallenge
 import { buildCirclesOverviewPayload, handleCirclesCallback, handleCirclesReply, notifyCircleBanToTelegram } from './circles.ts';
 import { buildVideosOverviewPayload, handleVideosCallback, handleVideosReply } from './videos.ts';
 import { buildTabsOverviewPayload, handleTabsCallback } from './tabs.ts';
+import { buildVersionOverviewPayload, handleVersionCallback, handleVersionReply } from './version.ts';
+import { buildBannerOverviewPayload, handleBannerCallback, handleBannerReply } from './banner.ts';
+import { buildSalawatOverviewPayload, handleSalawatCallback, handleSalawatReply } from './salawat.ts';
 import { notifyMultiDeviceLoginToTelegram } from './session_alerts.ts';
 import { buildErrorsOverviewPayload, handleErrorsCallback, handleErrorsReply, notifyErrorToTelegram } from './errors.ts';
 import {
@@ -30,6 +33,9 @@ const BOT_COMMANDS = [
   { command: 'tasbeeh', description: '📿 إدارة وحظر تحدي المليون (السبحة الإلكترونية)' },
   { command: 'circles', description: '🤲 إدارة وحظر حلقات الصدقة الجارية والذكر' },
   { command: 'tabs', description: '📱 إظهار وإخفاء عناصر الشريط السفلي' },
+  { command: 'version', description: '🚀 إدارة تحديثات التطبيق والتحديث الإجباري' },
+  { command: 'banner', description: '📣 شريط الرسائل العام أعلى الصفحة الرئيسية' },
+  { command: 'salawat', description: '🕌 إدارة أصوات الصلاة على النبي ﷺ' },
   { command: 'manage', description: '🛠️ إدارة وإخفاء الإشعارات النشطة (عامة وخاصة)' },
   { command: 'stats', description: '📊 عرض إحصائيات التفاعل وسورة الكهف' },
   { command: 'dashboard', description: '🖥️ إصدار رمز دخول سريع للوحة إدارة الويب' },
@@ -491,6 +497,9 @@ async function handleTelegramMessage(
         '• /tasbeeh — إدارة وحظر تحدي المليون (السبحة الإلكترونية)',
         '• /circles — إدارة وحظر حلقات الصدقة الجارية والذكر',
         '• /tabs — إظهار وإخفاء عناصر الشريط السفلي لكل المستخدمين',
+        '• /version — إدارة تنبيه تحديث التطبيق والتحديث الإجباري',
+        '• /banner — شريط الرسائل العام أعلى الصفحة الرئيسية',
+        '• /salawat — رفع وتعديل وحذف أصوات الصلاة على النبي ﷺ',
         '• /manage — إدارة وإخفاء الإشعارات العامة والخاصة',
         '• /stats — عرض تفاعل وعدد من فتحوا الإشعارات أو أتمّوا سورة الكهف',
         '• /help — عرض قائمة الأوامر والتفاصيل',
@@ -644,6 +653,62 @@ async function handleTelegramMessage(
     });
   }
 
+  if (
+    cmd === '/version' ||
+    cmd === '/update' ||
+    cmd === '/التحديث' ||
+    cmd === '/الاصدار' ||
+    cmd === '/الإصدار'
+  ) {
+    const panel = await buildVersionOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (
+    cmd === '/banner' ||
+    cmd === '/شريط' ||
+    cmd === '/تنويه' ||
+    cmd === '/اعلان' ||
+    cmd === '/إعلان'
+  ) {
+    const panel = await buildBannerOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (
+    cmd === '/salawat' ||
+    cmd === '/صلاة' ||
+    cmd === '/الصلاة' ||
+    cmd === '/الصلوات'
+  ) {
+    const panel = await buildSalawatOverviewPayload();
+    await callTelegram(botToken, 'sendMessage', {
+      chat_id: allowedChatId,
+      text: panel.text,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: panel.inlineKeyboard },
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   if (cmd === '/manage' || cmd === '/ادارة') {
     const panel = await buildManagePanelPayload();
     await callTelegram(botToken, 'sendMessage', {
@@ -769,6 +834,41 @@ async function handleTelegramMessage(
     return handleSupportReply({
       text,
       replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (
+    replyText.includes('#ver_set') ||
+    replyText.includes('#ver_notes') ||
+    replyText.includes('#ver_min')
+  ) {
+    return handleVersionReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (replyText.includes('#bnr_msg')) {
+    return handleBannerReply({
+      text,
+      replyText,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (
+    replyText.includes('#slw_add') ||
+    /#slw_(title|desc|rep):/i.test(replyText)
+  ) {
+    return handleSalawatReply({
+      text,
+      replyText,
+      message,
       botToken,
       allowedChatId,
     });
@@ -1754,6 +1854,39 @@ async function handleTelegramCallback(
 
   if (action.startsWith('nav_')) {
     return handleTabsCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('ver_')) {
+    return handleVersionCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('bnr_')) {
+    return handleBannerCallback({
+      action,
+      targetId,
+      callbackId,
+      messageId,
+      botToken,
+      allowedChatId,
+    });
+  }
+
+  if (action.startsWith('slw_')) {
+    return handleSalawatCallback({
       action,
       targetId,
       callbackId,

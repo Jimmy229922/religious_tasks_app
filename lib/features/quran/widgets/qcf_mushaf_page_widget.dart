@@ -14,6 +14,7 @@ import 'package:religious_tasks_app/features/quran/widgets/qcf_opening_page_fram
 class QcfMushafPageWidget extends StatefulWidget {
   final QcfMushafPageData pageData;
   final String? highlightedVerseKey;
+  final Set<String>? highlightedVerseKeys;
   final bool isPageBookmarked;
   final double topInset;
   final bool isDark;
@@ -25,6 +26,7 @@ class QcfMushafPageWidget extends StatefulWidget {
     super.key,
     required this.pageData,
     required this.highlightedVerseKey,
+    this.highlightedVerseKeys,
     this.isPageBookmarked = false,
     this.topInset = 0.0,
     required this.isDark,
@@ -90,23 +92,53 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
     with SingleTickerProviderStateMixin {
   late final AnimationController _highlightFadeController;
   _PreparedPageEntry? _preparedEntry;
+  Set<String> _renderedHighlightKeys = const <String>{};
+
+  Set<String> _resolveKeys(QcfMushafPageWidget w) {
+    final multi = w.highlightedVerseKeys;
+    if (multi != null && multi.isNotEmpty) return multi;
+    final single = w.highlightedVerseKey;
+    if (single != null && single.isNotEmpty) return <String>{single};
+    return const <String>{};
+  }
 
   @override
   void initState() {
     super.initState();
+    _renderedHighlightKeys = _resolveKeys(widget);
     _highlightFadeController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
-      value: 1.0,
+      duration: const Duration(milliseconds: 280),
+      reverseDuration: const Duration(milliseconds: 480),
+      value: _renderedHighlightKeys.isNotEmpty ? 1.0 : 0.0,
     );
+    _highlightFadeController.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed &&
+          mounted &&
+          _resolveKeys(widget).isEmpty &&
+          _renderedHighlightKeys.isNotEmpty) {
+        setState(() {
+          _renderedHighlightKeys = const <String>{};
+        });
+      }
+    });
+    if (_renderedHighlightKeys.isNotEmpty) {
+      _highlightFadeController.forward(from: 0.0);
+    }
   }
 
   @override
   void didUpdateWidget(covariant QcfMushafPageWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.highlightedVerseKey != null &&
-        widget.highlightedVerseKey != oldWidget.highlightedVerseKey) {
-      _highlightFadeController.forward(from: 0.0);
+    final nextKeys = _resolveKeys(widget);
+    final prevKeys = _resolveKeys(oldWidget);
+    if (!setEquals(nextKeys, prevKeys)) {
+      if (nextKeys.isNotEmpty) {
+        _renderedHighlightKeys = nextKeys;
+        _highlightFadeController.forward(from: 0.0);
+      } else if (_renderedHighlightKeys.isNotEmpty) {
+        _highlightFadeController.reverse();
+      }
     }
   }
 
@@ -259,7 +291,7 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
                       : _QcfCompactLineCanvas(
                           line: prepared,
                           isDark: isDark,
-                          highlightedVerseKey: widget.highlightedVerseKey,
+                          highlightedVerseKeys: _renderedHighlightKeys,
                           highlightColor: highlightBg,
                           highlightBorderColor: highlightBorderColor,
                           highlightFade: _highlightFadeController,
@@ -336,7 +368,7 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
                                 lines: preparedLines,
                                 isDark: isDark,
                                 accentColor: widget.accentColor,
-                                highlightedVerseKey: widget.highlightedVerseKey,
+                                highlightedVerseKeys: _renderedHighlightKeys,
                                 highlightColor: highlightBg,
                                 highlightBorderColor: highlightBorderColor,
                                 highlightFade: _highlightFadeController,
@@ -1015,7 +1047,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
   final List<_PreparedQcfLine> lines;
   final bool isDark;
   final Color accentColor;
-  final String? highlightedVerseKey;
+  final Set<String> highlightedVerseKeys;
   final Color highlightColor;
   final Color highlightBorderColor;
   final Animation<double> highlightFade;
@@ -1027,7 +1059,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
     required this.lines,
     required this.isDark,
     required this.accentColor,
-    required this.highlightedVerseKey,
+    required this.highlightedVerseKeys,
     required this.highlightColor,
     required this.highlightBorderColor,
     required this.highlightFade,
@@ -1064,9 +1096,11 @@ class _QcfStandardVersesSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final activeKey = highlightedVerseKey;
-    final hasHighlight = activeKey != null &&
-        lines.any((l) => l.verseCharRanges.containsKey(activeKey));
+    final activeKeys = highlightedVerseKeys;
+    final hasHighlight = activeKeys.isNotEmpty &&
+        lines.any(
+          (l) => activeKeys.any((k) => l.verseCharRanges.containsKey(k)),
+        );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1101,7 +1135,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
                     size: areaSize,
                     painter: _QcfPageHighlightPainter(
                       lines: lines,
-                      verseKey: activeKey,
+                      verseKeys: activeKeys,
                       fillColor: highlightColor,
                       borderColor: highlightBorderColor,
                       fade: highlightFade,
@@ -1216,14 +1250,14 @@ class _QcfStaticLinesPainter extends CustomPainter {
 
 class _QcfPageHighlightPainter extends CustomPainter {
   final List<_PreparedQcfLine> lines;
-  final String verseKey;
+  final Set<String> verseKeys;
   final Color fillColor;
   final Color borderColor;
   final Animation<double> fade;
 
   _QcfPageHighlightPainter({
     required this.lines,
-    required this.verseKey,
+    required this.verseKeys,
     required this.fillColor,
     required this.borderColor,
     required this.fade,
@@ -1231,9 +1265,14 @@ class _QcfPageHighlightPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (lines.isEmpty || size.width <= 0 || size.height <= 0) return;
+    if (lines.isEmpty ||
+        verseKeys.isEmpty ||
+        size.width <= 0 ||
+        size.height <= 0) {
+      return;
+    }
     if (!kReleaseMode) {
-      developer.Timeline.startSync('QCF.paintHighlight($verseKey)');
+      developer.Timeline.startSync('QCF.paintHighlight(${verseKeys.length})');
     }
     try {
       final slotH = size.height / lines.length;
@@ -1241,8 +1280,7 @@ class _QcfPageHighlightPainter extends CustomPainter {
 
       for (int i = 0; i < lines.length; i++) {
         final line = lines[i];
-        final rrect = line.highlightRRectFor(verseKey);
-        if (rrect == null || line.naturalWidth <= 0 || line.naturalHeight <= 0) {
+        if (line.naturalWidth <= 0 || line.naturalHeight <= 0) {
           continue;
         }
         final scale = math.min(
@@ -1252,19 +1290,29 @@ class _QcfPageHighlightPainter extends CustomPainter {
         final dx = (size.width - line.naturalWidth * scale) / 2.0;
         final dy = (i * slotH) + (slotH - line.naturalHeight * scale) / 2.0;
 
-        canvas.save();
-        canvas.translate(dx, dy);
-        if (scale != 1.0) {
-          canvas.scale(scale);
+        bool saved = false;
+        for (final key in verseKeys) {
+          final rrect = line.highlightRRectFor(key);
+          if (rrect == null) continue;
+          if (!saved) {
+            canvas.save();
+            canvas.translate(dx, dy);
+            if (scale != 1.0) {
+              canvas.scale(scale);
+            }
+            saved = true;
+          }
+          _PreparedQcfLine.paintHighlightRRect(
+            canvas,
+            rrect,
+            fillColor,
+            borderColor,
+            fade.value,
+          );
         }
-        _PreparedQcfLine.paintHighlightRRect(
-          canvas,
-          rrect,
-          fillColor,
-          borderColor,
-          fade.value,
-        );
-        canvas.restore();
+        if (saved) {
+          canvas.restore();
+        }
       }
     } finally {
       if (!kReleaseMode) {
@@ -1276,7 +1324,7 @@ class _QcfPageHighlightPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _QcfPageHighlightPainter oldDelegate) {
     return !identical(oldDelegate.lines, lines) ||
-        oldDelegate.verseKey != verseKey ||
+        !setEquals(oldDelegate.verseKeys, verseKeys) ||
         oldDelegate.fillColor != fillColor ||
         oldDelegate.borderColor != borderColor ||
         oldDelegate.fade != fade;
@@ -1286,7 +1334,7 @@ class _QcfPageHighlightPainter extends CustomPainter {
 class _QcfCompactLineCanvas extends StatelessWidget {
   final _PreparedQcfLine line;
   final bool isDark;
-  final String? highlightedVerseKey;
+  final Set<String> highlightedVerseKeys;
   final Color highlightColor;
   final Color highlightBorderColor;
   final Animation<double> highlightFade;
@@ -1296,7 +1344,7 @@ class _QcfCompactLineCanvas extends StatelessWidget {
   const _QcfCompactLineCanvas({
     required this.line,
     required this.isDark,
-    required this.highlightedVerseKey,
+    required this.highlightedVerseKeys,
     required this.highlightColor,
     required this.highlightBorderColor,
     required this.highlightFade,
@@ -1306,8 +1354,12 @@ class _QcfCompactLineCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hasLineHighlight = highlightedVerseKey != null &&
-        line.verseCharRanges.containsKey(highlightedVerseKey);
+    final matchingKeys = highlightedVerseKeys.isEmpty
+        ? const <String>{}
+        : highlightedVerseKeys
+            .where((k) => line.verseCharRanges.containsKey(k))
+            .toSet();
+    final hasLineHighlight = matchingKeys.isNotEmpty;
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -1332,7 +1384,7 @@ class _QcfCompactLineCanvas extends StatelessWidget {
         painter: _QcfCompactLinePainter(
           line: line,
           isDark: isDark,
-          verseKey: hasLineHighlight ? highlightedVerseKey : null,
+          verseKeys: matchingKeys,
           fillColor: highlightColor,
           borderColor: highlightBorderColor,
           fade: hasLineHighlight ? highlightFade : null,
@@ -1345,7 +1397,7 @@ class _QcfCompactLineCanvas extends StatelessWidget {
 class _QcfCompactLinePainter extends CustomPainter {
   final _PreparedQcfLine line;
   final bool isDark;
-  final String? verseKey;
+  final Set<String> verseKeys;
   final Color fillColor;
   final Color borderColor;
   final Animation<double>? fade;
@@ -1353,7 +1405,7 @@ class _QcfCompactLinePainter extends CustomPainter {
   _QcfCompactLinePainter({
     required this.line,
     required this.isDark,
-    required this.verseKey,
+    required this.verseKeys,
     required this.fillColor,
     required this.borderColor,
     required this.fade,
@@ -1361,15 +1413,18 @@ class _QcfCompactLinePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rrect = line.highlightRRectFor(verseKey);
-    if (rrect != null) {
-      _PreparedQcfLine.paintHighlightRRect(
-        canvas,
-        rrect,
-        fillColor,
-        borderColor,
-        fade?.value ?? 1.0,
-      );
+    final fadeValue = fade?.value ?? 1.0;
+    for (final key in verseKeys) {
+      final rrect = line.highlightRRectFor(key);
+      if (rrect != null) {
+        _PreparedQcfLine.paintHighlightRRect(
+          canvas,
+          rrect,
+          fillColor,
+          borderColor,
+          fadeValue,
+        );
+      }
     }
     line.paintStaticContent(canvas, isDark);
   }
@@ -1378,7 +1433,7 @@ class _QcfCompactLinePainter extends CustomPainter {
   bool shouldRepaint(covariant _QcfCompactLinePainter oldDelegate) {
     return !identical(oldDelegate.line, line) ||
         oldDelegate.isDark != isDark ||
-        oldDelegate.verseKey != verseKey ||
+        !setEquals(oldDelegate.verseKeys, verseKeys) ||
         oldDelegate.fillColor != fillColor ||
         oldDelegate.borderColor != borderColor ||
         oldDelegate.fade != fade;

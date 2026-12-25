@@ -106,7 +106,10 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
   void _onFeedScroll() {
     if (_selectedSegment != 0 || !_feedScrollController.hasClients) return;
     final pos = _feedScrollController.position;
-    if (pos.pixels >= pos.maxScrollExtent - 280) {
+    final prefetchDistance = pos.viewportDimension * 2.5 < 1400
+        ? 1400.0
+        : pos.viewportDimension * 2.5;
+    if (pos.pixels >= pos.maxScrollExtent - prefetchDistance) {
       try {
         final vm = Provider.of<CommunityViewModel>(context, listen: false);
         if (vm.hasMoreFeed && !vm.isLoadingMoreFeed && !vm.isLoadingFeed) {
@@ -127,7 +130,7 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
         _selectedSegment == 0 ? vm.isLoadingFeed : vm.isLoadingMyPosts;
 
     final body = AppRefreshIndicator(
-      onRefresh: vm.refreshAll,
+      onRefresh: () => vm.refreshAll(reshuffle: true),
       child: CustomScrollView(
         controller: _feedScrollController,
         physics: kAppPullToRefreshPhysics,
@@ -753,35 +756,37 @@ class _CommunityPostsScreenState extends State<CommunityPostsScreen> {
                             : (isDark ? Colors.white60 : const Color(0xFF475569)),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6.5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? (isDark
-                                ? _gold.withValues(alpha: 0.2)
-                                : accent.withValues(alpha: 0.12))
-                            : (isDark
-                                ? Colors.white.withValues(alpha: 0.08)
-                                : Colors.black.withValues(alpha: 0.06)),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        item.$3,
-                        style: GoogleFonts.cairo(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.bold,
+                    if (idx == 1) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6.5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
                           color: selected
-                              ? (isDark ? _goldLight : accent)
+                              ? (isDark
+                                  ? _gold.withValues(alpha: 0.2)
+                                  : accent.withValues(alpha: 0.12))
                               : (isDark
-                                  ? Colors.white60
-                                  : const Color(0xFF64748B)),
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : Colors.black.withValues(alpha: 0.06)),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          item.$3,
+                          style: GoogleFonts.cairo(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: selected
+                                ? (isDark ? _goldLight : accent)
+                                : (isDark
+                                    ? Colors.white60
+                                    : const Color(0xFF64748B)),
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -2181,11 +2186,19 @@ class _RenderSafeSliverFloatingHeader extends RenderSliverSingleBoxAdapter {
     }
   }
 
-  double get childExtent {
-    if (child == null || !child!.hasSize) return 0.0;
-    return switch (constraints.axis) {
-      Axis.vertical => child!.size.height,
-      Axis.horizontal => child!.size.width,
+  double _cachedChildExtent = 0.0;
+
+  double get childExtent => _cachedChildExtent;
+
+  void _updateCachedChildExtent() {
+    final box = child;
+    if (box == null || !box.hasSize) {
+      _cachedChildExtent = 0.0;
+      return;
+    }
+    _cachedChildExtent = switch (constraints.axis) {
+      Axis.vertical => box.size.height,
+      Axis.horizontal => box.size.width,
     };
   }
 
@@ -2223,6 +2236,7 @@ class _RenderSafeSliverFloatingHeader extends RenderSliverSingleBoxAdapter {
     }
 
     child?.layout(constraints.asBoxConstraints(), parentUsesSize: true);
+    _updateCachedChildExtent();
     final paintExtent = childExtent - effectiveScrollOffset;
     final layoutExtent = switch (snapMode ?? FloatingHeaderSnapMode.overlay) {
       FloatingHeaderSnapMode.overlay => childExtent - constraints.scrollOffset,

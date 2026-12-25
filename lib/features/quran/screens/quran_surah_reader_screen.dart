@@ -26,6 +26,8 @@ import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.da
 class QuranSurahReaderScreen extends StatefulWidget {
   final SurahInfo surah;
   final int? initialPage;
+  final int? initialHighlightStartAyah;
+  final int? initialHighlightEndAyah;
   final bool singleSurahOnly;
   final bool khatmahMode;
   final bool isCompleted;
@@ -35,6 +37,8 @@ class QuranSurahReaderScreen extends StatefulWidget {
     super.key,
     required this.surah,
     this.initialPage,
+    this.initialHighlightStartAyah,
+    this.initialHighlightEndAyah,
     this.singleSurahOnly = false,
     this.khatmahMode = false,
     this.isCompleted = false,
@@ -81,6 +85,10 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
   String? _inspectingVerse;
   int? _inspectingPage;
   int? _inspectingSurahNumber;
+
+  int? _tempHighlightPage;
+  Set<String> _tempHighlightKeys = const <String>{};
+  Timer? _tempHighlightTimer;
 
   String _currentSurahName = "";
   KhatmahPlan? _khatmahPlan;
@@ -140,6 +148,7 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
     }
     _currentPageNotifier.value = _currentPage;
     _currentSurahNameNotifier.value = _currentSurahName;
+    _initTemporaryDuaHighlight();
     _loadGlobalBookmark();
     if (widget.khatmahMode) {
       _loadKhatmahPlan();
@@ -169,8 +178,41 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
     );
   }
 
+  void _initTemporaryDuaHighlight() {
+    final start = widget.initialHighlightStartAyah;
+    if (start == null || start <= 0) return;
+    final rawEnd = widget.initialHighlightEndAyah ?? start;
+    final end = rawEnd < start ? start : rawEnd;
+    final keys = <String>{
+      for (int a = start; a <= end; a++) '${widget.surah.number}:$a',
+    };
+    _tempHighlightPage = _currentPage;
+    _tempHighlightKeys = keys;
+    _tempHighlightTimer?.cancel();
+    _tempHighlightTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      _clearTemporaryDuaHighlight();
+    });
+  }
+
+  void _clearTemporaryDuaHighlight({bool notify = true}) {
+    _tempHighlightTimer?.cancel();
+    _tempHighlightTimer = null;
+    if (_tempHighlightKeys.isEmpty && _tempHighlightPage == null) return;
+    if (notify && mounted) {
+      setState(() {
+        _tempHighlightPage = null;
+        _tempHighlightKeys = const <String>{};
+      });
+    } else {
+      _tempHighlightPage = null;
+      _tempHighlightKeys = const <String>{};
+    }
+  }
+
   @override
   void dispose() {
+    _tempHighlightTimer?.cancel();
     _audioService.stateNotifier.removeListener(_onAudioStateChanged);
     unawaited(_audioService.stop());
     _saveLastReadDebounce?.cancel();
@@ -441,6 +483,7 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
     int ayahNumber,
   ) async {
     final verseNum = ayahNumber.toString();
+    _clearTemporaryDuaHighlight(notify: false);
     final isAlreadySelected = (_selectedPage == tappedPage &&
             _selectedSurahNumber == surahNumber &&
             _selectedAyahNumber == ayahNumber) ||
@@ -1339,6 +1382,10 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                   _currentSurahName = nextSurahName;
                   _currentPageNotifier.value = newPage;
                   _currentSurahNameNotifier.value = nextSurahName;
+                  if (_tempHighlightPage != null &&
+                      _tempHighlightPage != newPage) {
+                    _clearTemporaryDuaHighlight();
+                  }
                   if (!widget.singleSurahOnly) {
                     _pendingLastReadPage = newPage;
                     _pendingLastReadSurahNum = meta.number;
@@ -1402,6 +1449,13 @@ class _QuranSurahReaderScreenState extends State<QuranSurahReaderScreen> {
                     if (ayahInt != null) {
                       return '$surahNum:$ayahInt';
                     }
+                  }
+                  return null;
+                },
+                highlightedVerseKeysBuilder: (pageNumber, pageData) {
+                  if (_tempHighlightPage == pageNumber &&
+                      _tempHighlightKeys.isNotEmpty) {
+                    return _tempHighlightKeys;
                   }
                   return null;
                 },

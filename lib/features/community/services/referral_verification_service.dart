@@ -1,13 +1,18 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:religious_tasks_app/core/services/storage_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/verification_badge.dart';
 
 class ReferralException implements Exception {
   final String message;
+  final bool isRetryable;
 
-  const ReferralException(this.message);
+  const ReferralException(this.message, {this.isRetryable = false});
 
   @override
   String toString() => message;
@@ -21,10 +26,25 @@ class ReferralVerificationService {
   static const MethodChannel _nativeChannel =
       MethodChannel('religious_tasks_app/native_adhan');
 
+  static const String defaultPlayStoreUrl =
+      'https://play.google.com/store/apps/details?id=com.jimmy.religiousapp';
+  static const String _pendingReferralCodeKey =
+      'pending_install_referral_code_v1';
+  static const String _installReferrerCheckedKey =
+      'install_referrer_checked_v1';
+  static const String _installReferrerAttemptsKey =
+      'install_referrer_attempts_v1';
+  static const int _maxInstallReferrerAttempts = 6;
+  static final RegExp _referralCodePattern = RegExp(r'^[A-Z0-9-]{4,24}$');
+
   final ValueNotifier<ReferralProfileStatus?> profileNotifier =
       ValueNotifier<ReferralProfileStatus?>(null);
+  final ValueNotifier<String?> autoRedeemedCodeNotifier =
+      ValueNotifier<String?>(null);
 
   String? _cachedDeviceId;
+  bool _isAutoRedeeming = false;
+  bool _isCapturingReferrer = false;
 
   SupabaseClient? get _client {
     try {
@@ -35,6 +55,134 @@ class ReferralVerificationService {
   }
 
   bool get hasAuthenticatedSession => _client?.auth.currentSession != null;
+
+  static String normalizeReferralCode(String raw) =>
+      raw.trim().replaceAll(RegExp(r'\s+'), '').toUpperCase();
+
+  static String buildInviteStoreUrl({
+    String? baseUrl,
+    String? referralCode,
+  }) {
+    final rawBase = baseUrl?.trim() ?? '';
+    final base = rawBase.isNotEmpty ? rawBase : defaultPlayStoreUrl;
+    final code = normalizeReferralCode(referralCode ?? '');
+    if (code.isEmpty || !_referralCodePattern.hasMatch(code)) return base;
+    final uri = Uri.tryParse(base);
+    if (uri == null || !uri.hasScheme) return base;
+    final params = Map<String, String>.from(uri.queryParameters)
+      ..remove('referrer');
+    params['referrer'] = code;
+    return uri.replace(queryParameters: params).toString();
+  }
+
+  String get myInviteStoreUrl {
+    final profile = profileNotifier.value;
+    return buildInviteStoreUrl(
+      baseUrl: profile?.playStoreUrl,
+      referralCode: profile?.referralCode,
+    );
+  }
+
+  static String? parseReferralCodeFromReferrer(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (!trimmed.contains('=')) {
+      String decoded;
+      try {
+        decoded = Uri.decodeComponent(trimmed);
+      } catch (_) {
+        decoded = trimmed;
+      }
+      final direct = normalizeReferralCode(decoded);
+      return _referralCodePattern.hasMatch(direct) ? direct : null;
+    }
+    Map<String, String> params;
+    try {
+      params = Uri.splitQueryString(trimmed);
+    } catch (_) {
+      return null;
+    }
+    final candidate =
+        normalizeReferralCode(params['rm_ref'] ?? params['utm_content'] ?? '');
+    if (candidate.isEmpty || !_referralCodePattern.hasMatch(candidate)) {
+      return null;
+    }
+    return candidate;
+  }
+
+  String? get pendingInstallReferralCode {
+    if (!StorageService.isInitialized) return null;
+    final code =
+        StorageService.instance.prefs.getString(_pendingReferralCodeKey) ?? '';
+    final normalized = normalizeReferralCode(code);
+    return normalized.isEmpty ? null : normalized;
+  }
+
+  Future<void> _clearPendingReferralCode() async {
+    if (!StorageService.isInitialized) return;
+    await StorageService.instance.prefs.remove(_pendingReferralCodeKey);
+  }
+
+  Future<void> captureInstallReferrer() async {
+    if (kIsWeb || !Platform.isAndroid || !StorageService.isInitialized) return;
+    if (_isCapturingReferrer) return;
+    final prefs = StorageService.instance.prefs;
+    if (prefs.getBool(_installReferrerCheckedKey) ?? false) {
+      unawaited(tryAutoRedeemPendingReferral());
+      return;
+    }
+    final attempts = prefs.getInt(_installReferrerAttemptsKey) ?? 0;
+    if (attempts >= _maxInstallReferrerAttempts) {
+      await prefs.setBool(_installReferrerCheckedKey, true);
+      return;
+    }
+    _isCapturingReferrer = true;
+    try {
+      final raw = await _nativeChannel
+          .invokeMethod<String>('getInstallReferrer')
+          .timeout(const Duration(seconds: 12));
+      final code = parseReferralCodeFromReferrer(raw ?? '');
+      if (code != null) {
+        await prefs.setString(_pendingReferralCodeKey, code);
+      }
+      await prefs.setBool(_installReferrerCheckedKey, true);
+    } catch (e) {
+      await prefs.setInt(_installReferrerAttemptsKey, attempts + 1);
+      debugPrint('Install referrer capture skipped: $e');
+      return;
+    } finally {
+      _isCapturingReferrer = false;
+    }
+    await tryAutoRedeemPendingReferral();
+  }
+
+  Future<void> tryAutoRedeemPendingReferral() async {
+    if (_isAutoRedeeming) return;
+    final code = pendingInstallReferralCode;
+    if (code == null || !hasAuthenticatedSession) return;
+    _isAutoRedeeming = true;
+    try {
+      final profile = profileNotifier.value ?? await fetchMyProfile();
+      if (profile == null) return;
+      if ((profile.email ?? '').trim().isEmpty) return;
+      if (profile.hasRedeemedReferral ||
+          normalizeReferralCode(profile.referralCode) == code) {
+        await _clearPendingReferralCode();
+        return;
+      }
+      await redeemReferralCode(code);
+      await _clearPendingReferralCode();
+      autoRedeemedCodeNotifier.value = code;
+    } on ReferralException catch (e) {
+      if (!e.isRetryable) {
+        await _clearPendingReferralCode();
+      }
+    } catch (e) {
+      debugPrint('Auto referral redeem skipped: $e');
+    } finally {
+      _isAutoRedeeming = false;
+    }
+  }
 
   void clearCachedProfile() {
     profileNotifier.value = null;
@@ -79,6 +227,9 @@ class ReferralVerificationService {
           Map<String, dynamic>.from(res),
         );
         profileNotifier.value = parsed;
+        if (!_isAutoRedeeming && pendingInstallReferralCode != null) {
+          unawaited(tryAutoRedeemPendingReferral());
+        }
         return parsed;
       }
       return null;
@@ -124,11 +275,29 @@ class ReferralVerificationService {
         profileNotifier.value = parsed;
         return parsed;
       }
-      throw const ReferralException('تعذر التحقق من رمز الدعوة الآن.');
+      throw const ReferralException(
+        'تعذر التحقق من رمز الدعوة الآن.',
+        isRetryable: true,
+      );
     } catch (e) {
       if (e is ReferralException) rethrow;
-      throw ReferralException(_mapError(e));
+      throw ReferralException(
+        _mapError(e),
+        isRetryable: _isRetryableError(e),
+      );
     }
+  }
+
+  bool _isRetryableError(Object error) {
+    final raw = error.toString();
+    const terminalCodes = <String>[
+      'REFERRAL_ALREADY_USED',
+      'INVALID_REFERRAL_CODE',
+      'SELF_REFERRAL_NOT_ALLOWED',
+      'CIRCULAR_REFERRAL_NOT_ALLOWED',
+      'DEVICE_ALREADY_REFERRED',
+    ];
+    return !terminalCodes.any(raw.contains);
   }
 
   Future<Map<String, AccountBadgeStatus>> fetchAuthorBadges(

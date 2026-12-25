@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:religious_tasks_app/core/constants/app_constants.dart';
 import 'package:religious_tasks_app/core/navigation/app_route_tracker.dart';
 import 'package:religious_tasks_app/core/services/app_navigation_config_service.dart';
+import 'package:religious_tasks_app/core/services/home_announcement_service.dart';
 import 'package:religious_tasks_app/core/services/backup_service.dart';
 import 'package:religious_tasks_app/core/theme/theme_provider.dart';
 import 'package:religious_tasks_app/core/widgets/quran_text_formatter.dart';
@@ -30,7 +31,9 @@ import 'package:religious_tasks_app/shared/widgets/support_announcement_dialog.d
 import '../models/task_item.dart';
 import '../providers/tasks_view_model.dart';
 import '../widgets/daily_inspiration_card.dart';
+import '../widgets/home_announcement_banner.dart';
 import '../widgets/islamic_home_dashboard.dart';
+import '../widgets/islamic_nav_icon.dart';
 import '../widgets/task_item_widget.dart';
 
 import '../../athkar/screens/athkar_details_screen.dart';
@@ -84,6 +87,8 @@ class _TasksScreenState extends State<TasksScreen>
   int _lanternReplayTick = 0;
   DateTime? _lastBackPressTime;
   bool _isAutoAthkarOpen = false;
+  bool _isUpdateDialogOpen = false;
+  DateTime? _lastUpdateCheckAt;
 
   @override
   void initState() {
@@ -94,7 +99,10 @@ class _TasksScreenState extends State<TasksScreen>
         .addListener(_onNavConfigChanged);
     BackupService.linkedGoogleEmailNotifier.addListener(_onLinkedGoogleChanged);
     BackupService.backupRestoredTickNotifier.addListener(_onBackupRestoredSync);
+    ReferralVerificationService.instance.autoRedeemedCodeNotifier
+        .addListener(_onReferralAutoRedeemed);
     unawaited(AppNavigationConfigService.instance.refreshFromCloud());
+    unawaited(HomeAnnouncementService.instance.refreshFromCloud());
     WidgetsBinding.instance.addObserver(this);
     FcmPushService.instance.pendingTapDataNotifier.addListener(
       _onFcmNotificationTapped,
@@ -128,6 +136,7 @@ class _TasksScreenState extends State<TasksScreen>
       SystemNavigator.setFrameworkHandlesBack(true);
       _syncCommunityBadgeOnStartup();
       _runStartupChecks();
+      _onReferralAutoRedeemed();
       if (FcmPushService.instance.pendingTapDataNotifier.value != null) {
         _onFcmNotificationTapped();
       }
@@ -266,7 +275,10 @@ class _TasksScreenState extends State<TasksScreen>
           communityVm.setTabVisible(true);
         });
       } else {
-        communityVm.setTabVisible(false);
+        Future<void>.delayed(const Duration(milliseconds: 320), () {
+          if (!mounted || _currentTabIndexNotifier.value == 3) return;
+          communityVm.setTabVisible(false);
+        });
       }
     } catch (_) {}
     if (_currentTabIndexNotifier.value != 4 &&
@@ -318,7 +330,7 @@ class _TasksScreenState extends State<TasksScreen>
     if (!mounted) return;
     await Future<void>.delayed(const Duration(milliseconds: 1200));
     if (!mounted) return;
-    await _checkAndShowAppUpdateNotice();
+    await _checkAndShowAppUpdateNotice(force: true);
     if (!mounted) return;
     await _checkAndShowSupportAnnouncement();
     if (!mounted) return;
@@ -377,10 +389,18 @@ class _TasksScreenState extends State<TasksScreen>
     } catch (_) {}
   }
 
-  Future<void> _checkAndShowAppUpdateNotice() async {
+  Future<void> _checkAndShowAppUpdateNotice({bool force = false}) async {
+    if (_isUpdateDialogOpen) return;
+    final now = DateTime.now();
+    if (!force &&
+        _lastUpdateCheckAt != null &&
+        now.difference(_lastUpdateCheckAt!) < const Duration(minutes: 15)) {
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final updateInfo = await AppUpdateService.checkForUpdate();
+      _lastUpdateCheckAt = DateTime.now();
       if (!mounted) return;
       if (updateInfo == null) {
         await AppUpdateService.clearSnooze(prefs);
@@ -390,13 +410,23 @@ class _TasksScreenState extends State<TasksScreen>
         Provider.of<UpdateViewModel>(context, listen: false)
             .setUpdateInfo(updateInfo);
       } catch (_) {}
-      if (!AppUpdateService.shouldShowUpdateDialog(prefs)) return;
-      if (!mounted) return;
-      await showAppUpdateNoticeDialog(
-        context,
+      if (!AppUpdateService.shouldShowUpdateDialog(
+        prefs,
         updateInfo: updateInfo,
-        prefs: prefs,
-      );
+      )) {
+        return;
+      }
+      if (!mounted || _isUpdateDialogOpen) return;
+      _isUpdateDialogOpen = true;
+      try {
+        await showAppUpdateNoticeDialog(
+          context,
+          updateInfo: updateInfo,
+          prefs: prefs,
+        );
+      } finally {
+        _isUpdateDialogOpen = false;
+      }
     } catch (_) {}
   }
 
@@ -680,6 +710,26 @@ class _TasksScreenState extends State<TasksScreen>
     });
   }
 
+  void _onReferralAutoRedeemed() {
+    final notifier = ReferralVerificationService.instance.autoRedeemedCodeNotifier;
+    final code = notifier.value;
+    if (code == null || !mounted) return;
+    notifier.value = null;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: context.primaryColor,
+        content: Text(
+          'تم تسجيل دعوة صديقك تلقائياً من رابط التحميل 🤍✓',
+          style: GoogleFonts.cairo(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+
   void _onLinkedGoogleChanged() {
     if (!mounted) return;
     unawaited(_refreshGoogleLinkBanner());
@@ -722,6 +772,8 @@ class _TasksScreenState extends State<TasksScreen>
         .removeListener(_onLinkedGoogleChanged);
     BackupService.backupRestoredTickNotifier
         .removeListener(_onBackupRestoredSync);
+    ReferralVerificationService.instance.autoRedeemedCodeNotifier
+        .removeListener(_onReferralAutoRedeemed);
     AppNavigationConfigService.instance.configNotifier
         .removeListener(_onNavConfigChanged);
     FcmPushService.instance.pendingTapDataNotifier.removeListener(
@@ -747,6 +799,8 @@ class _TasksScreenState extends State<TasksScreen>
       unawaited(DhikrGardenService.instance.consumeOverlayDeltas());
       unawaited(DhikrGardenService.instance.refreshOverlayActiveState());
       unawaited(AppNavigationConfigService.instance.refreshFromCloud());
+      unawaited(HomeAnnouncementService.instance.refreshFromCloud());
+      unawaited(_checkAndShowAppUpdateNotice());
       try {
         Provider.of<CommunityViewModel>(context, listen: false)
             .refreshFeedIfStale();
@@ -1069,6 +1123,7 @@ class _TasksScreenState extends State<TasksScreen>
       vm.refreshAll(),
       athkarVm.loadDailyData(),
       AppNavigationConfigService.instance.refreshFromCloud(force: true),
+      HomeAnnouncementService.instance.refreshFromCloud(force: true),
     ]);
     if (!mounted) return;
     setState(() => _lanternReplayTick++);
@@ -1143,21 +1198,22 @@ class _TasksScreenState extends State<TasksScreen>
     if (!_tabPageController.hasClients) return;
     _programmaticTargetTab = targetPageIdx;
     if (distance > 1) {
-      _tabPageController.jumpToPage(targetPageIdx);
-      _programmaticTargetTab = null;
-    } else {
-      _tabPageController
-          .animateToPage(
-        targetPageIdx,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      )
-          .whenComplete(() {
-        if (_programmaticTargetTab == targetPageIdx) {
-          _programmaticTargetTab = null;
-        }
-      });
+      final adjacentPageIdx = targetPageIdx > currentPageIdx
+          ? targetPageIdx - 1
+          : targetPageIdx + 1;
+      _tabPageController.jumpToPage(adjacentPageIdx);
     }
+    _tabPageController
+        .animateToPage(
+      targetPageIdx,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    )
+        .whenComplete(() {
+      if (_programmaticTargetTab == targetPageIdx) {
+        _programmaticTargetTab = null;
+      }
+    });
   }
 
   void _handleRootBackPress(bool isDark) {
@@ -1269,26 +1325,32 @@ class _TasksScreenState extends State<TasksScreen>
                   itemBuilder: (context, pageIdx) {
                     final tabIdx = visibleTabs[pageIdx];
                     if (tabIdx == 3) {
-                      return const _KeepAliveTabPage(
-                        key: ValueKey<int>(3),
-                        child: RepaintBoundary(
-                          child: CommunityPostsScreen(embedded: true),
+                      return _KeepAliveTabPage(
+                        key: const ValueKey<int>(3),
+                        child: _wrapPageWithDepthTransition(
+                          pageIdx,
+                          const RepaintBoundary(
+                            child: CommunityPostsScreen(embedded: true),
+                          ),
                         ),
                       );
                     }
                     if (tabIdx == 4) {
                       return _KeepAliveTabPage(
                         key: const ValueKey<int>(4),
-                        child: RepaintBoundary(
-                          child: ValueListenableBuilder<int>(
-                            valueListenable: _currentTabIndexNotifier,
-                            builder: (context, currentTab, child) {
-                              return TickerMode(
-                                enabled: currentTab == 4,
-                                child: child!,
-                              );
-                            },
-                            child: const DhikrGardenScreen(embedded: true),
+                        child: _wrapPageWithDepthTransition(
+                          pageIdx,
+                          RepaintBoundary(
+                            child: ValueListenableBuilder<int>(
+                              valueListenable: _currentTabIndexNotifier,
+                              builder: (context, currentTab, child) {
+                                return TickerMode(
+                                  enabled: currentTab == 4,
+                                  child: child!,
+                                );
+                              },
+                              child: const DhikrGardenScreen(embedded: true),
+                            ),
                           ),
                         ),
                       );
@@ -1296,53 +1358,59 @@ class _TasksScreenState extends State<TasksScreen>
                     if (tabIdx == 2) {
                       return _KeepAliveTabPage(
                         key: const ValueKey<int>(2),
-                        child: RepaintBoundary(
-                          child: AllFeaturesScreen(
-                            vm: Provider.of<TasksViewModel>(
-                              context,
-                              listen: false,
+                        child: _wrapPageWithDepthTransition(
+                          pageIdx,
+                          RepaintBoundary(
+                            child: AllFeaturesScreen(
+                              vm: Provider.of<TasksViewModel>(
+                                context,
+                                listen: false,
+                              ),
+                              embedded: true,
+                              themeProvider: widget.themeProvider,
                             ),
-                            embedded: true,
-                            themeProvider: widget.themeProvider,
                           ),
                         ),
                       );
                     }
                     return _KeepAliveTabPage(
                       key: ValueKey<int>(tabIdx),
-                      child: RepaintBoundary(
-                        child: ValueListenableBuilder<int>(
-                          valueListenable: _currentTabIndexNotifier,
-                          builder: (context, currentTab, child) {
-                            return TickerMode(
-                              enabled: currentTab == tabIdx,
-                              child: child!,
-                            );
-                          },
-                          child: Consumer<TasksViewModel>(
-                            builder: (context, vm, _) {
-                              final allSunnah = tabIdx == 1
-                                  ? vm.otherTasks
-                                  : const <TaskItem>[];
-                              final displayedSunnah = tabIdx == 1
-                                  ? (_showRemainingSunnahOnly
-                                      ? allSunnah
-                                          .where((t) => !t.isCompleted)
-                                          .toList()
-                                      : allSunnah)
-                                  : const <TaskItem>[];
-                              return _buildTabContent(
-                                tabIndex: tabIdx,
-                                context: context,
-                                vm: vm,
-                                isDark: isDark,
-                                backgroundColor: backgroundColor,
-                                iconColor: iconColor,
-                                textScale: textScale,
-                                allSunnah: allSunnah,
-                                displayedSunnah: displayedSunnah,
+                      child: _wrapPageWithDepthTransition(
+                        pageIdx,
+                        RepaintBoundary(
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: _currentTabIndexNotifier,
+                            builder: (context, currentTab, child) {
+                              return TickerMode(
+                                enabled: currentTab == tabIdx,
+                                child: child!,
                               );
                             },
+                            child: Consumer<TasksViewModel>(
+                              builder: (context, vm, _) {
+                                final allSunnah = tabIdx == 1
+                                    ? vm.otherTasks
+                                    : const <TaskItem>[];
+                                final displayedSunnah = tabIdx == 1
+                                    ? (_showRemainingSunnahOnly
+                                        ? allSunnah
+                                            .where((t) => !t.isCompleted)
+                                            .toList()
+                                        : allSunnah)
+                                    : const <TaskItem>[];
+                                return _buildTabContent(
+                                  tabIndex: tabIdx,
+                                  context: context,
+                                  vm: vm,
+                                  isDark: isDark,
+                                  backgroundColor: backgroundColor,
+                                  iconColor: iconColor,
+                                  textScale: textScale,
+                                  allSunnah: allSunnah,
+                                  displayedSunnah: displayedSunnah,
+                                );
+                              },
+                            ),
                           ),
                         ),
                       ),
@@ -1355,6 +1423,27 @@ class _TasksScreenState extends State<TasksScreen>
       ),
     ),
     ),
+    );
+  }
+
+  Widget _wrapPageWithDepthTransition(int pageIdx, Widget child) {
+    return AnimatedBuilder(
+      animation: _tabPageController,
+      child: child,
+      builder: (context, pageChild) {
+        double delta = 0.0;
+        if (_tabPageController.hasClients &&
+            _tabPageController.position.haveDimensions) {
+          final currentPage = _tabPageController.page ??
+              _tabPageController.initialPage.toDouble();
+          delta = (currentPage - pageIdx).abs().clamp(0.0, 1.0);
+        }
+        final scale = delta < 0.002 ? 1.0 : 1.0 - (delta * 0.035);
+        return Transform.scale(
+          scale: scale,
+          child: pageChild,
+        );
+      },
     );
   }
 
@@ -1411,6 +1500,48 @@ class _TasksScreenState extends State<TasksScreen>
                   ),
                 ),
               if (tabIndex == 0) ...[
+                SliverToBoxAdapter(
+                  child: ValueListenableBuilder<HomeAnnouncementConfig?>(
+                    valueListenable:
+                        HomeAnnouncementService.instance.activeAnnouncementNotifier,
+                    builder: (context, announcement, _) {
+                      return AnimatedSize(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: announcement == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 6),
+                                child: HomeAnnouncementBanner(
+                                  config: announcement,
+                                  isDark: isDark,
+                                  onDismiss: () {
+                                    unawaited(
+                                      HomeAnnouncementService.instance
+                                          .dismissCurrent(),
+                                    );
+                                  },
+                                  onTap: () {
+                                    final target = announcement.actionTarget;
+                                    if (target == 'play_store') {
+                                      unawaited(UpdateViewModel.openPlayStore());
+                                      return;
+                                    }
+                                    unawaited(
+                                      openAppInboxRouteTarget(
+                                        context,
+                                        target: target,
+                                        onSwitchTab: _switchToTab,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                      );
+                    },
+                  ),
+                ),
                 if (_showMoazzenSetupBanner)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -1569,6 +1700,21 @@ class _TasksScreenState extends State<TasksScreen>
   Widget _buildBottomNavigationBar(BuildContext context, bool isDark) {
     const gold = Color(0xFFD4AF37);
     const goldLight = Color(0xFFFDE68A);
+    final selectedLabelColor = isDark ? goldLight : const Color(0xFF064E3B);
+    final inactiveLabelColor =
+        isDark ? Colors.white60 : const Color(0xFF475569);
+    final selectedLabelStyle = GoogleFonts.cairo(
+      fontSize: 9.8,
+      height: 1.15,
+      fontWeight: FontWeight.w800,
+      color: selectedLabelColor,
+    );
+    final unselectedLabelStyle = GoogleFonts.cairo(
+      fontSize: 9.8,
+      height: 1.15,
+      fontWeight: FontWeight.w600,
+      color: inactiveLabelColor,
+    );
 
     return ValueListenableBuilder<AppNavigationConfig>(
       valueListenable: AppNavigationConfigService.instance.configNotifier,
@@ -1576,120 +1722,223 @@ class _TasksScreenState extends State<TasksScreen>
         final items = _allBottomNavItems
             .where((item) => navConfig.isLogicalTabVisible(item.logicalIndex))
             .toList(growable: false);
+        if (items.isEmpty) return const SizedBox.shrink();
 
         return Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: context.appCardGradient,
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-            ),
-            border: Border(
-              top: BorderSide(
-                color: gold.withValues(alpha: isDark ? 0.45 : 0.65),
-                width: 1.2,
-              ),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
-                blurRadius: 16,
-                offset: const Offset(0, -4),
-              ),
-            ],
-          ),
+          color: context.appScaffoldBg,
           child: SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              child: ValueListenableBuilder<int>(
-                valueListenable: _currentTabIndexNotifier,
-                builder: (context, currentTab, _) {
-                  return Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: List.generate(items.length, (idx) {
-                      final item = items[idx];
-                      final selected = currentTab == item.logicalIndex;
-                      return Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            if (currentTab == item.logicalIndex) return;
-                            HapticFeedback.selectionClick();
-                            _switchToTab(item.logicalIndex);
-                          },
-                          behavior: HitTestBehavior.opaque,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 240),
-                            curve: Curves.easeOutCubic,
-                            margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                            padding: const EdgeInsets.symmetric(
-                                vertical: 7, horizontal: 2),
-                            decoration: BoxDecoration(
-                              gradient: selected
-                                  ? const LinearGradient(
-                                      colors: [goldLight, gold],
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                    )
-                                  : null,
-                              color: selected ? null : Colors.transparent,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: selected ? gold : Colors.transparent,
-                                width: 1.1,
-                              ),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                AnimatedScale(
-                                  scale: selected ? 1.08 : 1.0,
-                                  duration: const Duration(milliseconds: 220),
-                                  curve: Curves.easeOutBack,
-                                  child: item.logicalIndex == 3
-                                      ? _buildCommunityNavIcon(
-                                          context,
-                                          icon: item.icon,
-                                          selected: selected,
-                                          isDark: isDark,
-                                        )
-                                      : Icon(
-                                          item.icon,
-                                          size: 20,
-                                          color: selected
-                                              ? const Color(0xFF041D16)
-                                              : (isDark
-                                                  ? Colors.white60
-                                                  : const Color(0xFF475569)),
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+              child: RepaintBoundary(
+                child: Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: isDark
+                          ? const [Color(0xFF0B221C), Color(0xFF061511)]
+                          : const [Color(0xFFFFFDF8), Color(0xFFF6EFE0)],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                    ),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: gold.withValues(alpha: isDark ? 0.50 : 0.65),
+                      width: 1.25,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color:
+                            Colors.black.withValues(alpha: isDark ? 0.42 : 0.10),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                      BoxShadow(
+                        color: gold.withValues(alpha: isDark ? 0.08 : 0.10),
+                        blurRadius: 12,
+                        offset: const Offset(0, -1),
+                      ),
+                    ],
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final slotWidth = constraints.maxWidth / items.length;
+                      final maxPage = (items.length - 1).toDouble();
+
+                      return SizedBox(
+                        height: 56,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            RepaintBoundary(
+                              child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: AnimatedBuilder(
+                                animation: _tabPageController,
+                                child: RepaintBoundary(
+                                  child: SizedBox(
+                                  width: slotWidth,
+                                  height: 56,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                    ),
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          colors: isDark
+                                              ? const [
+                                                  Color(0xFF144738),
+                                                  Color(0xFF0D2F26),
+                                                ]
+                                              : const [
+                                                  Color(0xFFFFF8E1),
+                                                  Color(0xFFF7E5B4),
+                                                ],
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
                                         ),
-                                ),
-                                const SizedBox(height: 3),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    item.label,
-                                    maxLines: 1,
-                                    style: GoogleFonts.cairo(
-                                      fontSize: 10,
-                                      fontWeight: selected
-                                          ? FontWeight.bold
-                                          : FontWeight.w600,
-                                      color: selected
-                                          ? const Color(0xFF041D16)
-                                          : (isDark
-                                              ? Colors.white60
-                                              : const Color(0xFF475569)),
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(
+                                          color: isDark
+                                              ? goldLight.withValues(alpha: 0.72)
+                                              : gold.withValues(alpha: 0.85),
+                                          width: 1.15,
+                                        ),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: gold.withValues(
+                                              alpha: isDark ? 0.24 : 0.22,
+                                            ),
+                                            blurRadius: 10,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Align(
+                                        alignment: Alignment.topCenter,
+                                        child: Container(
+                                          margin: const EdgeInsets.only(top: 3),
+                                          width: 24,
+                                          height: 2.5,
+                                          decoration: BoxDecoration(
+                                            color: isDark
+                                                ? goldLight
+                                                : const Color(0xFFB45309),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ],
+                                ),
+                                builder: (context, capsuleChild) {
+                                  final currentTab =
+                                      _currentTabIndexNotifier.value;
+                                  final fallbackIdx = items
+                                      .indexWhere(
+                                        (e) => e.logicalIndex == currentTab,
+                                      )
+                                      .clamp(0, items.length - 1);
+                                  final pageValue = (_tabPageController
+                                              .hasClients &&
+                                          _tabPageController
+                                              .position.haveDimensions)
+                                      ? (_tabPageController.page ??
+                                              fallbackIdx.toDouble())
+                                          .clamp(0.0, maxPage)
+                                      : fallbackIdx.toDouble();
+                                  return Transform.translate(
+                                    offset: Offset(-pageValue * slotWidth, 0),
+                                    child: capsuleChild,
+                                  );
+                                },
+                              ),
+                              ),
                             ),
-                          ),
+                            RepaintBoundary(
+                              child: ValueListenableBuilder<int>(
+                              valueListenable: _currentTabIndexNotifier,
+                              builder: (context, currentTab, _) {
+                                return Row(
+                                  children: List.generate(items.length, (idx) {
+                                    final item = items[idx];
+                                    final selected =
+                                        currentTab == item.logicalIndex;
+                                    return Expanded(
+                                      child: GestureDetector(
+                                        onTap: () {
+                                          if (selected) return;
+                                          HapticFeedback.selectionClick();
+                                          _switchToTab(item.logicalIndex);
+                                        },
+                                        behavior: HitTestBehavior.opaque,
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            AnimatedSlide(
+                                              offset: selected
+                                                  ? const Offset(0, -0.06)
+                                                  : Offset.zero,
+                                              duration: const Duration(
+                                                milliseconds: 220,
+                                              ),
+                                              curve: Curves.easeOutCubic,
+                                              child: AnimatedScale(
+                                                scale: selected ? 1.12 : 0.96,
+                                                duration: const Duration(
+                                                  milliseconds: 240,
+                                                ),
+                                                curve: Curves.easeOutBack,
+                                                child: item.logicalIndex == 3
+                                                    ? _buildCommunityNavIcon(
+                                                        context,
+                                                        selected: selected,
+                                                        isDark: isDark,
+                                                      )
+                                                    : IslamicNavIcon(
+                                                        logicalIndex:
+                                                            item.logicalIndex,
+                                                        selected: selected,
+                                                        isDark: isDark,
+                                                        size: 24,
+                                                      ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              child: AnimatedDefaultTextStyle(
+                                                duration: const Duration(
+                                                  milliseconds: 180,
+                                                ),
+                                                style: selected
+                                                    ? selectedLabelStyle
+                                                    : unselectedLabelStyle,
+                                                child: Text(
+                                                  item.label,
+                                                  maxLines: 1,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                );
+                              },
+                              ),
+                            ),
+                          ],
                         ),
                       );
-                    }),
-                  );
-                },
+                    },
+                  ),
+                ),
               ),
             ),
           ),
@@ -1700,16 +1949,14 @@ class _TasksScreenState extends State<TasksScreen>
 
   Widget _buildCommunityNavIcon(
     BuildContext context, {
-    required IconData icon,
     required bool selected,
     required bool isDark,
   }) {
-    final baseIcon = Icon(
-      icon,
-      size: 22,
-      color: selected
-          ? const Color(0xFF041D16)
-          : (isDark ? Colors.white60 : const Color(0xFF475569)),
+    final baseIcon = IslamicNavIcon(
+      logicalIndex: 3,
+      selected: selected,
+      isDark: isDark,
+      size: 24,
     );
 
     CommunityViewModel? communityVm;

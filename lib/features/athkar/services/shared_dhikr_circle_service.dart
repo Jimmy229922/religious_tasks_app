@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:religious_tasks_app/core/services/storage_service.dart';
+import 'package:religious_tasks_app/features/community/services/referral_verification_service.dart';
 import 'package:religious_tasks_app/shared/services/anti_spam_guard.dart';
 import '../models/shared_dhikr_circle.dart';
 
@@ -176,17 +177,15 @@ class SharedDhikrCircleService {
     }
   }
 
-  static const String _playStoreUrl =
-      'https://play.google.com/store/apps/details?id=com.jimmy.religiousapp';
-
   String buildShareMessage(SharedDhikrCircle circle) {
     final intentionLine = circle.intentionText.trim().isNotEmpty
         ? '\n🤍 ${circle.intentionText.trim()}'
         : '';
+    final storeUrl = ReferralVerificationService.instance.myInviteStoreUrl;
     return '🤲 شارك معنا في «${circle.title}»$intentionLine\n'
         '🔑 كود الحلقة: ${circle.shareCode}\n\n'
         'حمّل تطبيق «رفيق المسلم» وادخل على «حلقات الصدقة الجارية» بالكود:\n'
-        '$_playStoreUrl';
+        '$storeUrl';
   }
 
   Future<String> _getDeviceId() async {

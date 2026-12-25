@@ -47,6 +47,7 @@ class NotificationPreferencesService {
   static const String quietHoursEndMinuteKey = 'quiet_hours_end_minute_v1';
   static const String selectedMoazzenIdKey = 'selected_moazzen_id_v1';
   static const String moazzenUserSelectedKey = 'moazzen_user_selected_v1';
+  static const String selectedSalawatVoiceIdKey = 'selected_salawat_voice_id_v1';
   static const String salawatReminderEnabledKey = 'salawat_reminder_enabled_v1';
   static const String salawatIntervalKey = 'salawat_interval_minutes_v1';
   static const String stopAdhanOnVolumeButtonKey =
@@ -151,6 +152,8 @@ class NotificationPreferencesService {
           .clamp(0, 59),
       selectedMoazzenId:
           prefs.getString(selectedMoazzenIdKey) ?? defaults.selectedMoazzenId,
+      selectedSalawatVoiceId: prefs.getString(selectedSalawatVoiceIdKey) ??
+          defaults.selectedSalawatVoiceId,
       salawatReminderEnabled:
           prefs.getBool(salawatReminderEnabledKey) ??
               defaults.salawatReminderEnabled,
@@ -320,6 +323,23 @@ class NotificationPreferencesService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(selectedMoazzenIdKey, moazzenId);
     await prefs.setBool(moazzenUserSelectedKey, true);
+  }
+
+  Future<void> setSelectedSalawatVoiceId(
+    String voiceId, {
+    String? filePath,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(selectedSalawatVoiceIdKey, voiceId);
+    try {
+      await _nativeAdhanChannel.invokeMethod<void>(
+        'setSelectedSalawatVoice',
+        <String, dynamic>{
+          'voiceId': voiceId,
+          'filePath': filePath,
+        },
+      );
+    } catch (_) {}
   }
 
   Future<void> setSalawatReminderEnabled(bool value) async {

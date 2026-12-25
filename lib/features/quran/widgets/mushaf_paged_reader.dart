@@ -25,6 +25,8 @@ class MushafPagedReader extends StatefulWidget {
   ) onPageChanged;
   final String? Function(int pageNumber, QcfMushafPageData pageData)
       highlightedVerseKeyBuilder;
+  final Set<String>? Function(int pageNumber, QcfMushafPageData pageData)?
+      highlightedVerseKeysBuilder;
   final ValueListenable<String?>? playbackHighlightListenable;
   final void Function(int pageNumber, int surahNumber, int ayahNumber)?
       onTapVerse;
@@ -46,6 +48,7 @@ class MushafPagedReader extends StatefulWidget {
     required this.onToggleControls,
     required this.onPageChanged,
     required this.highlightedVerseKeyBuilder,
+    this.highlightedVerseKeysBuilder,
     this.playbackHighlightListenable,
     this.onTapVerse,
     this.onLongPressVerse,
@@ -255,6 +258,8 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
                       isPageBookmarked: widget.bookmarkedPage == pageNumber,
                       topInset: topInset,
                       highlightedVerseKeyBuilder: widget.highlightedVerseKeyBuilder,
+                      highlightedVerseKeysBuilder:
+                          widget.highlightedVerseKeysBuilder,
                       playbackHighlightListenable:
                           widget.playbackHighlightListenable,
                       onTapVerse: widget.onTapVerse,
@@ -291,6 +296,8 @@ class _MushafPageFutureSlot extends StatefulWidget {
   final double topInset;
   final String? Function(int pageNumber, QcfMushafPageData pageData)
       highlightedVerseKeyBuilder;
+  final Set<String>? Function(int pageNumber, QcfMushafPageData pageData)?
+      highlightedVerseKeysBuilder;
   final ValueListenable<String?>? playbackHighlightListenable;
   final void Function(int pageNumber, int surahNumber, int ayahNumber)?
       onTapVerse;
@@ -307,6 +314,7 @@ class _MushafPageFutureSlot extends StatefulWidget {
     required this.isPageBookmarked,
     required this.topInset,
     required this.highlightedVerseKeyBuilder,
+    this.highlightedVerseKeysBuilder,
     this.playbackHighlightListenable,
     this.onTapVerse,
     this.onLongPressVerse,
@@ -403,10 +411,13 @@ class _MushafPageFutureSlotState extends State<_MushafPageFutureSlot> {
     final pageNumber = widget.pageNumber;
     final activeHighlight =
         widget.highlightedVerseKeyBuilder(pageNumber, pageData);
+    final activeHighlights =
+        widget.highlightedVerseKeysBuilder?.call(pageNumber, pageData);
     _lastResolvedHighlightKey = activeHighlight;
     return QcfMushafPageWidget(
       pageData: pageData,
       highlightedVerseKey: activeHighlight,
+      highlightedVerseKeys: activeHighlights,
       isPageBookmarked: widget.isPageBookmarked,
       topInset: widget.topInset,
       isDark: widget.isDark,
