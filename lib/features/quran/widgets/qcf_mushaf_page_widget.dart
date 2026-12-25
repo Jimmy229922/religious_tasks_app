@@ -59,6 +59,38 @@ class QcfMushafPageWidget extends StatefulWidget {
     );
   }
 
+  static bool hasRasterReady({
+    required QcfMushafPageData pageData,
+    required bool isDark,
+    required TextScaler textScaler,
+  }) {
+    if (pageData.pageNumber == 1 || pageData.pageNumber == 2) return true;
+    return _PreparedPageCache.hasRasterReady(
+      pageData: pageData,
+      isDark: isDark,
+      textScaler: textScaler,
+    );
+  }
+
+  static Future<void> rasterizeInBackground({
+    required QcfMushafPageData pageData,
+    required bool isDark,
+    required TextScaler textScaler,
+  }) {
+    if (pageData.pageNumber == 1 || pageData.pageNumber == 2) {
+      return Future<void>.value();
+    }
+    return _PreparedPageCache.rasterizeCachedIfPossible(
+      pageData: pageData,
+      isDark: isDark,
+      textScaler: textScaler,
+    );
+  }
+
+  static void clearRasterCache() {
+    _PreparedPageCache.clearAllRasters();
+  }
+
   static List<QcfMushafLine> _renderableLines(QcfMushafPageData pageData) {
     final pageNumber = pageData.pageNumber;
     if (pageNumber == 1 || pageNumber == 2) {
@@ -122,7 +154,8 @@ class _QcfMushafPageWidgetState extends State<QcfMushafPageWidget>
         });
       }
     });
-    if (_renderedHighlightKeys.isNotEmpty) {
+    if (widget.highlightedVerseKeys != null &&
+        widget.highlightedVerseKeys!.isNotEmpty) {
       _highlightFadeController.forward(from: 0.0);
     }
   }
@@ -443,10 +476,27 @@ class _PreparedPageEntry {
   ui.Picture? _cachedStaticPicture;
   Size? _cachedStaticSize;
   bool? _cachedStaticIsDark;
+  ui.Image? _cachedRasterImage;
+  Size? _cachedRasterSize;
+  double? _cachedRasterDpr;
+  bool? _cachedRasterIsDark;
+  bool _isRasterizing = false;
 
   _PreparedPageEntry({required this.key, required this.lines});
 
-  void drawStaticPicture(Canvas canvas, Size size, bool isDark) {
+  bool hasMatchingRaster(Size size, double dpr, bool isDark) {
+    final img = _cachedRasterImage;
+    if (img == null) return false;
+    final sz = _cachedRasterSize;
+    final cachedDpr = _cachedRasterDpr;
+    if (sz == null || cachedDpr == null) return false;
+    return _cachedRasterIsDark == isDark &&
+        (sz.width - size.width).abs() < 0.5 &&
+        (sz.height - size.height).abs() < 0.5 &&
+        (cachedDpr - dpr).abs() < 0.05;
+  }
+
+  void ensureStaticPicture(Size size, bool isDark) {
     if (lines.isEmpty || size.width <= 0 || size.height <= 0) return;
     if (_cachedStaticPicture == null ||
         _cachedStaticSize != size ||
@@ -459,10 +509,90 @@ class _PreparedPageEntry {
       _cachedStaticSize = size;
       _cachedStaticIsDark = isDark;
     }
-    canvas.drawPicture(_cachedStaticPicture!);
+  }
+
+  void drawStaticOrRaster(
+    Canvas canvas,
+    Size size,
+    double dpr,
+    bool isDark,
+  ) {
+    if (lines.isEmpty || size.width <= 0 || size.height <= 0) return;
+    final img = _cachedRasterImage;
+    if (img != null && hasMatchingRaster(size, dpr, isDark)) {
+      canvas.drawImageRect(
+        img,
+        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+        Rect.fromLTWH(0, 0, size.width, size.height),
+        _QcfStaticLinesPainter._rasterBlitPaint,
+      );
+      return;
+    }
+    ensureStaticPicture(size, isDark);
+    final pic = _cachedStaticPicture;
+    if (pic != null) {
+      canvas.drawPicture(pic);
+    }
+  }
+
+  Future<void> rasterizeAsync(Size size, double dpr, bool isDark) async {
+    if (lines.isEmpty ||
+        size.width <= 0 ||
+        size.height <= 0 ||
+        _isRasterizing ||
+        hasMatchingRaster(size, dpr, isDark)) {
+      return;
+    }
+    _isRasterizing = true;
+    try {
+      final safeDpr = dpr.clamp(1.0, 3.0);
+      final maxScaleW = 1600.0 / size.width;
+      final maxScaleH = 2600.0 / size.height;
+      final effectiveScale = math.min(safeDpr, math.min(maxScaleW, maxScaleH));
+      final pxW = (size.width * effectiveScale).round().clamp(1, 1600);
+      final pxH = (size.height * effectiveScale).round().clamp(1, 2600);
+
+      final recorder = ui.PictureRecorder();
+      final recordingCanvas = Canvas(recorder);
+      recordingCanvas.scale(pxW / size.width, pxH / size.height);
+      _QcfStaticLinesPainter.drawLines(recordingCanvas, size, lines, isDark);
+      final pic = recorder.endRecording();
+      try {
+        final rasterGen = _PreparedPageCache._rasterGeneration;
+        final image = await pic.toImage(pxW, pxH);
+        if (!_PreparedPageCache.isEntryLive(this, rasterGen)) {
+          image.dispose();
+          return;
+        }
+        _cachedRasterImage?.dispose();
+        _cachedRasterImage = image;
+        _cachedRasterSize = size;
+        _cachedRasterDpr = dpr;
+        _cachedRasterIsDark = isDark;
+        _cachedStaticPicture?.dispose();
+        _cachedStaticPicture = null;
+        _cachedStaticSize = null;
+        _cachedStaticIsDark = null;
+        _PreparedPageCache.trackRasterEntry(this);
+      } finally {
+        pic.dispose();
+      }
+    } catch (_) {
+    } finally {
+      _isRasterizing = false;
+    }
+  }
+
+  void disposeRasterOnly() {
+    _cachedRasterImage?.dispose();
+    _cachedRasterImage = null;
+    _cachedRasterSize = null;
+    _cachedRasterDpr = null;
+    _cachedRasterIsDark = null;
   }
 
   void disposeLines() {
+    disposeRasterOnly();
     _cachedStaticPicture?.dispose();
     _cachedStaticPicture = null;
     _cachedStaticSize = null;
@@ -474,21 +604,84 @@ class _PreparedPageEntry {
 }
 
 class _PreparedPageCache {
-  static const int _capacity = 30;
-  static const int _maxPartials = 4;
+  static const int _capacity = 24;
+  static const int _maxPartials = 3;
+  static const int _maxRasters = 7;
   static final LinkedHashMap<String, _PreparedPageEntry> _entries =
       LinkedHashMap<String, _PreparedPageEntry>();
   static final LinkedHashMap<String, _PartialPagePreparation> _partials =
       LinkedHashMap<String, _PartialPagePreparation>();
+  static final LinkedHashMap<String, _PreparedPageEntry> _rasterLru =
+      LinkedHashMap<String, _PreparedPageEntry>();
+  static Size? _lastSheetSize;
+  static double? _lastSheetDpr;
+  static int _rasterGeneration = 0;
+
+  static bool isEntryLive(_PreparedPageEntry entry, int rasterGen) =>
+      _rasterGeneration == rasterGen && identical(_entries[entry.key], entry);
+
+  static void recordViewportMetrics(Size size, double dpr) {
+    if (size.width <= 0 || size.height <= 0 || dpr <= 0) return;
+    _lastSheetSize = size;
+    _lastSheetDpr = dpr;
+  }
+
+  static void trackRasterEntry(_PreparedPageEntry entry) {
+    _rasterLru.remove(entry.key);
+    _rasterLru[entry.key] = entry;
+    while (_rasterLru.length > _maxRasters) {
+      final oldestKey = _rasterLru.keys.first;
+      final oldest = _rasterLru.remove(oldestKey);
+      if (oldest != null && !identical(oldest, entry)) {
+        oldest.disposeRasterOnly();
+      }
+    }
+  }
+
+  static void clearAllRasters() {
+    _rasterGeneration++;
+    for (final entry in _rasterLru.values) {
+      entry.disposeRasterOnly();
+    }
+    _rasterLru.clear();
+  }
 
   static String keyFor(
     QcfMushafPageData pageData,
     bool isDark,
     TextScaler textScaler,
   ) =>
-      '${pageData.pageNumber}_${identityHashCode(pageData)}_${isDark}_${textScaler.scale(100).toStringAsFixed(2)}';
+      '${pageData.pageNumber}_${pageData.surahNumber}_${pageData.lines.length}_${isDark}_${textScaler.scale(100).toStringAsFixed(1)}';
 
   static bool contains(String key) => _entries.containsKey(key);
+
+  static bool hasRasterReady({
+    required QcfMushafPageData pageData,
+    required bool isDark,
+    required TextScaler textScaler,
+  }) {
+    final size = _lastSheetSize;
+    final dpr = _lastSheetDpr;
+    if (size == null || dpr == null) return true;
+    final key = keyFor(pageData, isDark, textScaler);
+    final entry = _entries[key];
+    if (entry == null) return false;
+    return entry.hasMatchingRaster(size, dpr, isDark);
+  }
+
+  static Future<void> rasterizeCachedIfPossible({
+    required QcfMushafPageData pageData,
+    required bool isDark,
+    required TextScaler textScaler,
+  }) async {
+    final size = _lastSheetSize;
+    final dpr = _lastSheetDpr;
+    if (size == null || dpr == null) return;
+    final key = keyFor(pageData, isDark, textScaler);
+    final entry = _entries[key];
+    if (entry == null) return;
+    await entry.rasterizeAsync(size, dpr, isDark);
+  }
 
   static bool prepareIncrementally({
     required QcfMushafPageData pageData,
@@ -555,6 +748,7 @@ class _PreparedPageCache {
     for (final e in removable) {
       if (_entries.length <= _capacity) break;
       _entries.remove(e.key);
+      _rasterLru.remove(e.key);
       e.disposeLines();
     }
   }
@@ -605,6 +799,12 @@ class _PreparedQcfLine {
   static final RegExp _surahPrefixRegex = RegExp(r'^سورة\s+');
   static final Paint _lightOrnamentPaint = Paint()
     ..color = const Color(0xFFFFFFFF);
+  static final Paint _darkOrnamentFillPaint = Paint()
+    ..color = const Color(0xFF1A222C);
+  static final Paint _darkOrnamentRingPaint = Paint()
+    ..color = const Color(0x38C9A354)
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.6;
   static final Paint _highlightFillPaint = Paint();
   static final Paint _highlightBorderPaint = Paint()
     ..style = PaintingStyle.stroke
@@ -620,7 +820,6 @@ class _PreparedQcfLine {
   final QcfMushafLine rawLine;
   final TextPainter? textPainter;
   final List<Rect> ornamentRects;
-  final List<({Offset center, double radius, Paint paint})> darkOrnamentPaints;
   final Rect? sajdahRect;
   final Map<String, ({int start, int end})> verseCharRanges;
   final List<_AyahRef?> _charToAyah;
@@ -630,8 +829,6 @@ class _PreparedQcfLine {
     required this.rawLine,
     required this.textPainter,
     required this.ornamentRects,
-    this.darkOrnamentPaints =
-        const <({Offset center, double radius, Paint paint})>[],
     required this.sajdahRect,
     required this.verseCharRanges,
     required List<_AyahRef?> charToAyah,
@@ -858,34 +1055,10 @@ class _PreparedQcfLine {
       }
     }
 
-    final darkOrnamentPaints = isDark && ornamentRects.isNotEmpty
-        ? <({Offset center, double radius, Paint paint})>[
-            for (final rect in ornamentRects)
-              if (math.min(rect.width - 6.0, rect.height - 12.0) / 2.0 > 0.5)
-                (
-                  center: rect.center,
-                  radius: math.min(rect.width - 6.0, rect.height - 12.0) / 2.0,
-                  paint: Paint()
-                    ..shader = ui.Gradient.radial(
-                      rect.center,
-                      math.min(rect.width - 6.0, rect.height - 12.0) / 2.0,
-                      const <Color>[
-                        Color(0xFF1A222C),
-                        Color(0xFF1A222C),
-                        Color(0x33C9A354),
-                        Colors.transparent,
-                      ],
-                      const <double>[0.0, 0.46, 0.76, 1.0],
-                    ),
-                ),
-          ]
-        : const <({Offset center, double radius, Paint paint})>[];
-
     return _PreparedQcfLine._(
       rawLine: line,
       textPainter: tp,
       ornamentRects: ornamentRects,
-      darkOrnamentPaints: darkOrnamentPaints,
       sajdahRect: sajdahRect,
       verseCharRanges: verseCharRanges,
       charToAyah: charToAyah,
@@ -948,8 +1121,12 @@ class _PreparedQcfLine {
     if (tp == null) return;
 
     if (isDark) {
-      for (final entry in darkOrnamentPaints) {
-        canvas.drawCircle(entry.center, entry.radius, entry.paint);
+      for (final rect in ornamentRects) {
+        final radius = math.min(rect.width - 6.0, rect.height - 12.0) / 2.0;
+        if (radius <= 0.5) continue;
+        final innerRadius = radius * 0.72;
+        canvas.drawCircle(rect.center, innerRadius, _darkOrnamentFillPaint);
+        canvas.drawCircle(rect.center, innerRadius + 0.8, _darkOrnamentRingPaint);
       }
     } else {
       for (final rect in ornamentRects) {
@@ -1096,6 +1273,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
     final activeKeys = highlightedVerseKeys;
     final hasHighlight = activeKeys.isNotEmpty &&
         lines.any(
@@ -1105,6 +1283,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final areaSize = Size(constraints.maxWidth, constraints.maxHeight);
+        _PreparedPageCache.recordViewportMetrics(areaSize, dpr);
         final slotH =
             lines.isEmpty ? 0.0 : constraints.maxHeight / lines.length;
 
@@ -1150,6 +1329,7 @@ class _QcfStandardVersesSheet extends StatelessWidget {
                     willChange: false,
                     painter: _QcfStaticLinesPainter(
                       entry: entry,
+                      dpr: dpr,
                       isDark: isDark,
                     ),
                   ),
@@ -1187,11 +1367,17 @@ class _QcfStandardVersesSheet extends StatelessWidget {
 }
 
 class _QcfStaticLinesPainter extends CustomPainter {
+  static final Paint _rasterBlitPaint = Paint()
+    ..filterQuality = FilterQuality.low
+    ..isAntiAlias = false;
+
   final _PreparedPageEntry entry;
+  final double dpr;
   final bool isDark;
 
   const _QcfStaticLinesPainter({
     required this.entry,
+    required this.dpr,
     required this.isDark,
   });
 
@@ -1238,13 +1424,14 @@ class _QcfStaticLinesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    entry.drawStaticPicture(canvas, size, isDark);
+    entry.drawStaticOrRaster(canvas, size, dpr, isDark);
   }
 
   @override
   bool shouldRepaint(covariant _QcfStaticLinesPainter oldDelegate) {
     return !identical(oldDelegate.entry, entry) ||
-        oldDelegate.isDark != isDark;
+        oldDelegate.isDark != isDark ||
+        (oldDelegate.dpr - dpr).abs() >= 0.05;
   }
 }
 

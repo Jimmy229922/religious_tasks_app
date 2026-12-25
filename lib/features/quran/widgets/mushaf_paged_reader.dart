@@ -68,6 +68,8 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
   TextScaler _textScaler = TextScaler.noScaling;
   List<int> _prepareQueue = const <int>[];
   bool _prepareScheduled = false;
+  bool _isPreparingPage = false;
+  int _prepareGeneration = 0;
 
   @override
   void initState() {
@@ -95,7 +97,9 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
 
   @override
   void dispose() {
+    _prepareGeneration++;
     QcfMushafRepository.setScrollActive(false);
+    QcfMushafPageWidget.clearRasterCache();
     if (!kReleaseMode) {
       SchedulerBinding.instance.removeTimingsCallback(_onFrameTimings);
     }
@@ -131,13 +135,20 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
   }
 
   void _queueProgressivePreparation() {
+    _prepareGeneration++;
     final pageList = widget.pages;
     final itemCount = pageList != null ? pageList.length : 604;
     final queue = <int>[];
-    for (final step in const <int>[1, 2, 3, 4, 5, 6, 7, -1, -2, -3]) {
+    if (_currentIndex >= 0 && _currentIndex < itemCount) {
+      queue.add(_pageAt(_currentIndex));
+    }
+    for (final step in const <int>[1, -1, 2, 3, -2, 4]) {
       final idx = _currentIndex + (_readingDirection * step);
       if (idx < 0 || idx >= itemCount) continue;
-      queue.add(_pageAt(idx));
+      final p = _pageAt(idx);
+      if (!queue.contains(p)) {
+        queue.add(p);
+      }
     }
     _prepareQueue = queue;
     if (!_isScrolling) {
@@ -146,43 +157,65 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
   }
 
   void _ensurePrepareTask() {
-    if (_prepareScheduled || !mounted || _isScrolling) return;
+    if (_prepareScheduled || _isPreparingPage || !mounted || _isScrolling) {
+      return;
+    }
     _prepareScheduled = true;
+    final gen = _prepareGeneration;
     SchedulerBinding.instance.scheduleTask<void>(
-      _runPrepareSlice,
+      () => _runPrepareSlice(gen),
       Priority.idle,
-      debugLabel: 'QCF progressive page preparation',
+      debugLabel: 'QCF sequential page preparation',
     );
   }
 
-  void _runPrepareSlice() {
+  void _runPrepareSlice(int gen) {
     _prepareScheduled = false;
-    if (!mounted || _isScrolling) return;
+    if (!mounted || _isScrolling || gen != _prepareGeneration) return;
     for (final page in _prepareQueue) {
-      if (!mounted || _isScrolling) return;
+      if (!mounted || _isScrolling || gen != _prepareGeneration) return;
       final pageData = QcfMushafRepository.getCachedPage(
         page,
         onlySurahNumber: widget.onlySurahNumber,
       );
       if (pageData == null) {
+        _isPreparingPage = true;
         QcfMushafRepository.loadPage(
           page,
           onlySurahNumber: widget.onlySurahNumber,
           origin: 'PROGRESSIVE',
-        ).then((_) {
+        ).whenComplete(() {
+          _isPreparingPage = false;
           if (mounted && !_isScrolling) _ensurePrepareTask();
-        }, onError: (_) {});
-        continue;
+        });
+        return;
       }
-      final done = QcfMushafPageWidget.prepareInBackground(
+      final linesDone = QcfMushafPageWidget.prepareInBackground(
         pageData: pageData,
         isDark: widget.isDark,
         textScaler: _textScaler,
       );
-      if (!done) {
+      if (!linesDone) {
         if (!_isScrolling) _ensurePrepareTask();
         return;
       }
+      if (QcfMushafPageWidget.hasRasterReady(
+        pageData: pageData,
+        isDark: widget.isDark,
+        textScaler: _textScaler,
+      )) {
+        continue;
+      }
+      _isPreparingPage = true;
+      QcfMushafPageWidget.rasterizeInBackground(
+        pageData: pageData,
+        isDark: widget.isDark,
+        textScaler: _textScaler,
+      ).whenComplete(() {
+        _isPreparingPage = false;
+        if (mounted && !_isScrolling) _ensurePrepareTask();
+      });
+      return;
     }
   }
 
@@ -220,25 +253,16 @@ class _MushafPagedReaderState extends State<MushafPagedReader> {
                   _currentIndex = pageIndex;
                   _queueProgressivePreparation();
                   final newPage = _pageAt(pageIndex);
-                  final prevToastValue =
-                      widget.toastPageNotifier.value + widget.toastPageIndexOffset;
-                  final readingDirection = newPage.compareTo(prevToastValue);
                   final cached = QcfMushafRepository.getCachedPage(
                     newPage,
                     onlySurahNumber: widget.onlySurahNumber,
                   );
                   if (!kReleaseMode) {
                     debugPrint(
-                      '[QCF_PERF] onPageChanged index=$pageIndex page=$newPage dir=$readingDirection cached=${cached != null}',
+                      '[QCF_PERF] onPageChanged index=$pageIndex page=$newPage cached=${cached != null}',
                     );
                   }
                   widget.onPageChanged(pageIndex, newPage, cached);
-                  QcfMushafRepository.prefetchAdjacentPages(
-                    newPage,
-                    direction: readingDirection,
-                    onlySurahNumber: widget.onlySurahNumber,
-                    allowedPages: pageList,
-                  );
                 },
                 itemBuilder: (context, index) {
                   final pageNumber = _pageAt(index);

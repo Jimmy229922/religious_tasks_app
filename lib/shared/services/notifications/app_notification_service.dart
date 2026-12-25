@@ -609,7 +609,6 @@ class AppNotificationService {
     await _ensureBackgroundRefreshScheduled();
 
     final preferences = await _preferencesService.load();
-    final now = tz.TZDateTime.now(tz.local);
 
     // We will schedule for today, tomorrow, and optionally afterTomorrow
     final days = [
@@ -677,8 +676,9 @@ class AppNotificationService {
 
         if (prayerTime == null) continue;
 
+        final currentNow = tz.TZDateTime.now(tz.local);
         final tzPrayerTime = tz.TZDateTime.from(prayerTime, tz.local);
-        final isPrayerInFuture = !tzPrayerTime.isBefore(now);
+        final isPrayerInFuture = tzPrayerTime.isAfter(currentNow);
 
         if (key == 'sunrise') {
           if (preferences.isAdhanEnabled('sunrise') && isPrayerInFuture) {
@@ -702,7 +702,7 @@ class AppNotificationService {
         final reminderMinutes = preferences.preAdhanReminderMinutes;
         final reminderTime =
             tzPrayerTime.subtract(Duration(minutes: reminderMinutes));
-        if (reminderTime.isAfter(now)) {
+        if (reminderTime.isAfter(currentNow)) {
           final unit = reminderMinutes >= 11 ? 'دَقِيقَةً' : 'دَقَائِقَ';
           await _safeZonedSchedule(
             baseId + suffix,
@@ -718,7 +718,7 @@ class AppNotificationService {
         if (preferences.postAdhanReminderEnabled) {
           final postMinutes = preferences.postAdhanReminderMinutes;
           final postTime = tzPrayerTime.add(Duration(minutes: postMinutes));
-          if (postTime.isAfter(now)) {
+          if (postTime.isAfter(currentNow)) {
             final postUnit = postMinutes >= 11 ? 'دَقِيقَةً' : 'دَقَائِقَ';
             await _safeZonedSchedule(
               baseId + 200 + suffix,
@@ -1412,9 +1412,8 @@ class AppNotificationService {
   Future<void> _configureLocalTimeZone() async {
     tz_data.initializeTimeZones();
     try {
-      final dynamic res = await FlutterTimezone.getLocalTimezone();
-      final String timeZoneName =
-          (res is String ? res : res.name.toString()).trim();
+      final TimezoneInfo tzInfo = await FlutterTimezone.getLocalTimezone();
+      final String timeZoneName = tzInfo.identifier.trim();
 
       try {
         tz.setLocalLocation(tz.getLocation(timeZoneName));
@@ -1461,6 +1460,10 @@ class AppNotificationService {
     var appliedModeFallback = false;
 
     while (true) {
+      if (matchDateTimeComponents == null &&
+          !scheduledDate.isAfter(DateTime.now())) {
+        return;
+      }
       try {
         await _plugin.zonedSchedule(
           id,
@@ -1473,6 +1476,13 @@ class AppNotificationService {
         );
         return;
       } catch (e) {
+        if (e is ArgumentError &&
+            matchDateTimeComponents == null &&
+            !scheduledDate.isAfter(
+              DateTime.now().add(const Duration(seconds: 1)),
+            )) {
+          return;
+        }
         if (_isInvalidSoundError(e) && !appliedSoundFallback) {
           appliedSoundFallback = true;
           activeDetails = invalidSoundFallback ??
