@@ -16,6 +16,7 @@ class AdhanBootReceiver : BroadcastReceiver() {
         ) {
             NativeAdhanScheduler.reschedulePersistedAlarms(context)
             refreshAllHomeWidgets(context)
+            AthkarFocusGuardService.syncState(context.applicationContext)
         }
     }
 }

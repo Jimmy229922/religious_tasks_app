@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:religious_tasks_app/features/athkar/data/athkar_data.dart';
 import 'package:religious_tasks_app/features/athkar/models/dhikr_item.dart';
+import 'package:religious_tasks_app/shared/services/notifications/athkar_focus_guard_service.dart';
 import 'storage_service.dart';
 
 class AthkarTrackingService {
@@ -22,6 +24,7 @@ class AthkarTrackingService {
     if (dates.add(dayKey)) {
       await _writeDateSet(key, dates);
     }
+    unawaited(AthkarFocusGuardService.instance.markCompleted(isMorning: isMorning));
   }
 
   static Future<Set<String>> loadCompletedDays({

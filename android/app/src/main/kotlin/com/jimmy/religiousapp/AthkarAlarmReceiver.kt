@@ -59,6 +59,9 @@ class AthkarAlarmReceiver : BroadcastReceiver() {
         }
 
         if (!NativeOverlayController.canDrawOverlays(appContext)) {
+            if (mode == MODE_MORNING || mode == MODE_EVENING) {
+                AthkarFocusGuardService.syncState(appContext)
+            }
             return
         }
 
@@ -68,5 +71,8 @@ class AthkarAlarmReceiver : BroadcastReceiver() {
             .apply()
 
         NativeOverlayController.showAthkarBubble(appContext, mode)
+        if (mode == MODE_MORNING || mode == MODE_EVENING) {
+            AthkarFocusGuardService.syncState(appContext)
+        }
     }
 }

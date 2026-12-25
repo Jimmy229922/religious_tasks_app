@@ -685,6 +685,13 @@ class _TasksScreenState extends State<TasksScreen>
       );
     } else if (target == 'dhikr_garden') {
       _switchToTab(4);
+    } else if (target == 'focus_guard_settings') {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const SettingsScreen(initialTabIndex: 1),
+        ),
+      );
     } else if (target == 'prayer' || target == 'verse') {
       if (_currentTabIndexNotifier.value != 0 && _tabPageController.hasClients) {
         _tabPageController.jumpToPage(0);

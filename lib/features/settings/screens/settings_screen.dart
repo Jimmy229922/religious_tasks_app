@@ -31,9 +31,11 @@ import 'package:religious_tasks_app/features/tasks/providers/tasks_view_model.da
 import 'package:religious_tasks_app/shared/services/notifications/app_notification_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/moazzen_audio_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/salawat_audio_service.dart';
+import 'package:religious_tasks_app/shared/services/notifications/athkar_focus_guard_service.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences.dart';
 import 'package:religious_tasks_app/shared/services/notifications/notification_preferences_service.dart';
 import 'package:religious_tasks_app/features/settings/widgets/salawat_voice_picker_sheet.dart';
+import 'package:religious_tasks_app/features/settings/widgets/athkar_focus_guard_card.dart';
 import 'package:religious_tasks_app/shared/services/updates/app_update_service.dart';
 import 'package:religious_tasks_app/shared/services/updates/update_view_model.dart';
 import 'package:religious_tasks_app/shared/widgets/app_update_notice_dialog.dart';
@@ -571,6 +573,9 @@ class _SettingsScreenState extends State<SettingsScreen>
         prayerTimes: tasksVm.prayerTimes,
         settings: _prefs,
       );
+      if (kind == 'morning' || kind == 'evening') {
+        unawaited(AthkarFocusGuardService.instance.syncWithNative());
+      }
       _showAthkarSnack("تم تحديث الموعد وربطه بـ Firebase بنجاح");
     } finally {
       if (mounted) setState(() => _isApplyingAthkar = false);
@@ -615,6 +620,9 @@ class _SettingsScreenState extends State<SettingsScreen>
         prayerTimes: tasksVm.prayerTimes,
         settings: _prefs,
       );
+      if (kind == 'morning' || kind == 'evening') {
+        unawaited(AthkarFocusGuardService.instance.syncWithNative());
+      }
       _showAthkarSnack("تمت إعادة التوقيت الافتراضي بنجاح");
     } finally {
       if (mounted) setState(() => _isApplyingAthkar = false);
@@ -3157,6 +3165,15 @@ class _SettingsScreenState extends State<SettingsScreen>
           eveningLabel: eveningLabel,
           mulkLabel: mulkLabel,
         ),
+
+        const SizedBox(height: 18),
+
+        _buildSectionHeader(
+          Icons.shield_moon_rounded,
+          "وضع الالتزام بالأذكار",
+          badgeText: "اختياري",
+        ),
+        const AthkarFocusGuardCard(),
 
         const SizedBox(height: 20),
 

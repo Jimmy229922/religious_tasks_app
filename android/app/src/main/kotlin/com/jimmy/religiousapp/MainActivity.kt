@@ -772,6 +772,39 @@ class MainActivity : AudioServiceActivity() {
                         stopSalawatPreviewPlayer()
                         result.success(null)
                     }
+                    "getFocusGuardPermissions" -> {
+                        result.success(
+                            mapOf(
+                                "usageAccess" to AthkarFocusGuardService.hasUsageAccess(this@MainActivity),
+                                "overlay" to NativeOverlayController.canDrawOverlays(this@MainActivity),
+                            )
+                        )
+                    }
+                    "openUsageAccessSettings" -> {
+                        AthkarFocusGuardService.openUsageAccessSettings(this@MainActivity)
+                        result.success(null)
+                    }
+                    "syncFocusGuardConfig" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val morningStartMinutes = call.argument<Int>("morningStartMinutes") ?: (6 * 60)
+                        val eveningStartMinutes = call.argument<Int>("eveningStartMinutes") ?: (16 * 60)
+                        val morningDoneToday = call.argument<Boolean>("morningDoneToday")
+                        val eveningDoneToday = call.argument<Boolean>("eveningDoneToday")
+                        AthkarFocusGuardService.saveConfig(
+                            context = this@MainActivity,
+                            enabled = enabled,
+                            morningStartMinutes = morningStartMinutes,
+                            eveningStartMinutes = eveningStartMinutes,
+                            morningDoneToday = morningDoneToday,
+                            eveningDoneToday = eveningDoneToday,
+                        )
+                        result.success(null)
+                    }
+                    "markFocusGuardAthkarDone" -> {
+                        val isMorning = call.argument<Boolean>("isMorning") ?: true
+                        AthkarFocusGuardService.markCompleted(this@MainActivity, isMorning)
+                        result.success(null)
+                    }
                     "scheduleAthkarAutoAlarms" -> {
                         val morningAt = call.argument<Number>("morningAtMillis")?.toLong()
                         val eveningAt = call.argument<Number>("eveningAtMillis")?.toLong()
